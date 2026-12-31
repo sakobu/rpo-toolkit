@@ -4,7 +4,7 @@ import { Line } from '@react-three/drei';
 import { pipe } from '@railway-ts/pipelines/composition';
 import { flatMapWith, mapWith, match } from '@railway-ts/pipelines/result';
 
-import type { StateVectorInput } from '@/schemas/stateVector';
+import type { StateVectorInput } from '@/domain/stateVector';
 import type { Vec3 } from '@/viewport3d/types';
 import { sampleOrbitEci, stateToKeplerian } from '@/wasm/elements';
 

@@ -2,7 +2,6 @@ import { useForm } from '@railway-ts/use-form';
 
 import type { SafetyRequirements } from 'rpo-wasm';
 
-import { useAchievableCap } from '@/hooks/useAchievableCap';
 import {
   ALIGNMENT_LABELS,
   ALIGNMENT_VALUES,
@@ -11,7 +10,8 @@ import {
   MIN_SEPARATION_STEP_KM,
   type SafetyRequirementsFormValues,
   safetyRequirementsSchema,
-} from '@/schemas/safetyRequirements';
+} from '@/features/safety/safetyRequirements';
+import { useAchievableCap } from '@/features/safety/useAchievableCap';
 import { Button } from '@/ui/Button';
 import { FormField } from '@/ui/FormField';
 import { Select } from '@/ui/Select';

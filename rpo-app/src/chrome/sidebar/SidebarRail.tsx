@@ -1,7 +1,7 @@
 import { useShallow } from 'zustand/react/shallow';
 
 import { SIDEBAR_RAIL_WIDTH_CLASS } from '@/chrome/constants';
-import { EditConfigButton } from '@/chrome/EditConfigButton';
+import { EditConfigButton } from '@/chrome/sidebar/EditConfigButton';
 import { PHASE_DEFINITIONS, PHASE_KEYS, type PhaseState, usePlanner } from '@/stores/planner';
 import { useUI } from '@/stores/ui';
 import { withBlur } from '@/utils/blur';

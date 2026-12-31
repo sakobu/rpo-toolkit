@@ -24,7 +24,7 @@ import {
   QNS_LABELS,
   REVOLUTIONS_MAX,
   REVOLUTIONS_MIN,
-} from '@/schemas/lambertRequest';
+} from '@/features/transfer/lambertRequest';
 import { useConfig } from '@/stores/configuration';
 import { selectProximityConfig, selectTransferSubSurface, usePlanner } from '@/stores/planner';
 import { Callout } from '@/ui/Callout';

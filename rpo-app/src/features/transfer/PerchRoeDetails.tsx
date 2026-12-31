@@ -1,6 +1,6 @@
 import type { QuasiNonsingularROE } from 'rpo-wasm';
 
-import { QNS_COMPONENTS, QNS_LABELS } from '@/schemas/lambertRequest';
+import { QNS_COMPONENTS, QNS_LABELS } from '@/features/transfer/lambertRequest';
 import { formatRoeComponent } from '@/utils/format';
 
 export function PerchRoeDetails({

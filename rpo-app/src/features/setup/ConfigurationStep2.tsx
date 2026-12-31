@@ -1,7 +1,7 @@
 import { useShallow } from 'zustand/react/shallow';
 
-import { ClassificationResult } from '@/features/classification/ClassificationResult';
-import { ThresholdAdvisories } from '@/features/classification/ThresholdAdvisories';
+import { ClassificationResult } from '@/features/setup/ClassificationResult';
+import { ThresholdAdvisories } from '@/features/setup/ThresholdAdvisories';
 import { loadedVector, useConfig } from '@/stores/configuration';
 import { Callout } from '@/ui/Callout';
 

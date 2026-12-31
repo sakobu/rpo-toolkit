@@ -1,6 +1,6 @@
 import { GripHorizontal } from 'lucide-react';
 
-import { useResizeDrag } from '@/hooks/useResizeDrag';
+import { useResizeDrag } from '@/chrome/dock/useResizeDrag';
 
 type Props = {
   initialHeight: number;

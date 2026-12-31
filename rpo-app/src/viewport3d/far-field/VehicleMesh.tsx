@@ -1,8 +1,8 @@
 import { useMemo } from 'react';
 
+import type { SpacecraftConfig } from '@/domain/spacecraft';
+import type { StateVectorInput } from '@/domain/stateVector';
 import { type Vehicle, VEHICLE_LABELS } from '@/domain/vehicle';
-import type { SpacecraftConfig } from '@/schemas/spacecraft';
-import type { StateVectorInput } from '@/schemas/stateVector';
 import { configToSpacecraftProps, Spacecraft, TINTS } from '@/viewport3d/spacecraft';
 
 import {

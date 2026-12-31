@@ -2,7 +2,6 @@ import { type ChangeEvent, useEffect } from 'react';
 
 import { useForm } from '@railway-ts/use-form';
 
-import { type Vehicle, VEHICLE_LABELS } from '@/domain/vehicle';
 import {
   FIELD_BOUNDS,
   FIELD_LABELS,
@@ -12,7 +11,8 @@ import {
   PRESETS,
   type SpacecraftConfig,
   spacecraftSchema,
-} from '@/schemas/spacecraft';
+} from '@/domain/spacecraft';
+import { type Vehicle, VEHICLE_LABELS } from '@/domain/vehicle';
 import { useConfig } from '@/stores/configuration';
 import { FormField } from '@/ui/FormField';
 import { Input } from '@/ui/Input';

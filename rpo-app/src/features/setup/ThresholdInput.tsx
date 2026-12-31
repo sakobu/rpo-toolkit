@@ -3,7 +3,7 @@ import { type ChangeEvent, useMemo, useState } from 'react';
 import { match } from '@railway-ts/pipelines/result';
 import { validate } from '@railway-ts/pipelines/schema';
 
-import { proximityConfigSchema, ROE_THRESHOLD_MIN } from '@/schemas/proximityConfig';
+import { proximityConfigSchema, ROE_THRESHOLD_MIN } from '@/features/setup/proximityConfig';
 import { selectProximityConfig, usePlanner } from '@/stores/planner';
 import { FieldErrorContext } from '@/ui/FieldErrorContext';
 import { Input } from '@/ui/Input';
