@@ -6,7 +6,7 @@ type Props = {
 
 export function StatTable({ caption, columns, rows }: Props) {
   return (
-    <table className="w-full border-collapse font-mono text-[10px] tabular-nums">
+    <table className="w-full border-collapse font-mono text-xs tabular-nums">
       <caption className="pb-1 text-left tracking-wider text-text-dim uppercase">{caption}</caption>
       <thead>
         <tr className="border-b border-border text-text-dim">

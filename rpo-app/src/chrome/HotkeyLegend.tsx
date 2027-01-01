@@ -59,11 +59,11 @@ export function HotkeyLegend() {
           className="flex cursor-pointer items-center gap-1.5 text-left"
           aria-label={`cycle ${r.label} · currently ${r.state}`}
         >
-          <span className="rounded-xs border border-border-strong bg-surface-2 px-1.5 py-px font-mono text-[9px] text-text-muted">
+          <span className="rounded-xs border border-border-strong bg-surface-2 px-1.5 py-px font-mono text-xs text-text-muted">
             {r.key}
           </span>
           <Caps>{r.label}</Caps>
-          <span className={`font-mono text-[10px] leading-none ${STATE_COLOR[r.state]}`}>
+          <span className={`font-mono text-xs leading-none ${STATE_COLOR[r.state]}`}>
             {STATE_GLYPH[r.state]}
           </span>
         </button>

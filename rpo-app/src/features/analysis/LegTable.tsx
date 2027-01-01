@@ -5,7 +5,7 @@ type LegTableProps = {
 
 export function LegTable({ columns, rows }: LegTableProps) {
   return (
-    <table className="w-full font-mono text-[10px]">
+    <table className="w-full font-mono text-xs">
       <thead>
         <tr className="text-text-dim">
           {columns.map((column, i) => (

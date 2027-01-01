@@ -38,7 +38,7 @@ export function PlanViewSwitch() {
           <Caps>start perch</Caps>
           <Chip tone="hold">fallback</Chip>
         </div>
-        <span className="font-mono text-[10px] text-signal-hold lowercase">
+        <span className="font-mono text-xs text-signal-hold lowercase">
           {`using the baseline perch. ${enrichment.message}`}
         </span>
       </div>
@@ -55,7 +55,7 @@ export function PlanViewSwitch() {
     <div className="flex flex-col gap-1 rounded-xs border border-border bg-surface-2 px-2 py-1.5">
       <div className="flex items-center justify-between">
         <Caps>start perch</Caps>
-        <div className="flex gap-0.5 text-[9px]">
+        <div className="flex gap-0.5 text-xs">
           {PLAN_VIEWS.map((view) => (
             <SegControl
               key={view}
@@ -69,7 +69,7 @@ export function PlanViewSwitch() {
           ))}
         </div>
       </div>
-      <span className="font-mono text-[10px] leading-relaxed text-text-dim">
+      <span className="font-mono text-xs leading-relaxed text-text-dim">
         {planView === 'enriched'
           ? `${formatDistanceKm(separation)} passive separation, ${ALIGNMENT_LABELS[alignment].toLowerCase()}. transfer ${formatDvKmS(transfers.enriched.lambert_dv_km_s)}, baseline ${formatDvKmS(transfers.baseline.lambert_dv_km_s)}.`
           : 'requested perch, without the safety adjustment.'}

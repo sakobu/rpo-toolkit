@@ -18,7 +18,7 @@ export function FarFieldReadout() {
   const tof = transfer?.plan.transfer?.tof_s;
 
   return (
-    <div className="flex flex-col gap-2 font-mono text-[11px] text-text-dim">
+    <div className="flex flex-col gap-2 font-mono text-xs text-text-dim">
       <KV k="range to chief" v={separationKm !== null ? formatDistanceKm(separationKm) : '—'} />
       <KV k="transfer time" v={tof !== undefined ? formatDurationShort(tof) : '—'} />
       <KV k="Δv transfer" v={transfer ? formatDvKmS(transfer.lambert_dv_km_s) : '—'} />

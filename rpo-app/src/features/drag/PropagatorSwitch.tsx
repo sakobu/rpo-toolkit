@@ -57,7 +57,7 @@ export function PropagatorSwitch({ chiefSmaKm }: { chiefSmaKm: number | null }) 
     <div className="flex flex-col gap-1 rounded-xs border border-border bg-surface-2 px-2 py-1.5">
       <div className="flex items-center justify-between">
         <Caps>dynamics</Caps>
-        <div className="flex gap-0.5 text-[9px]">
+        <div className="flex gap-0.5 text-xs">
           {MODELS.map((option) => (
             <SegControl
               key={option}
@@ -73,7 +73,7 @@ export function PropagatorSwitch({ chiefSmaKm }: { chiefSmaKm: number | null }) 
       <div className="flex items-start justify-between gap-2">
         <span
           role="status"
-          className={`font-mono text-[10px] leading-relaxed lowercase ${failed ? 'text-signal-hold' : 'text-text-dim'}`}
+          className={`font-mono text-xs leading-relaxed lowercase ${failed ? 'text-signal-hold' : 'text-text-dim'}`}
         >
           {describe(estimate, chiefSmaKm, waitReason)}
         </span>

@@ -85,7 +85,7 @@ export function WaypointsPanel() {
       </div>
 
       {waypoints.length === 0 ? (
-        <p className="font-mono text-[10px] leading-relaxed text-text-dim">
+        <p className="font-mono text-xs leading-relaxed text-text-dim">
           add a waypoint here, or shift-click the grid to place one. drag a waypoint to move it.
           both work in the plane you are viewing.
         </p>
@@ -125,7 +125,7 @@ function PlanReadout({ plan, verdict }: { plan: MissionPlan; verdict: SafetyVerd
         <Callout tone="abort">
           <div className="flex flex-col gap-1">
             <span className="tracking-wider uppercase">plan unavailable</span>
-            <span className="text-[10px] lowercase">{plan.message}</span>
+            <span className="text-xs lowercase">{plan.message}</span>
           </div>
         </Callout>
       );
@@ -169,7 +169,7 @@ function RangeAdvisory({
   if (outside.length === 0) return null;
   return (
     <Callout tone="hold">
-      <span className="text-[10px] lowercase">
+      <span className="text-xs lowercase">
         {`${outside.join(', ')} beyond ${limitKm.toFixed(0)} km, outside the proximity range. the plan loses accuracy there.`}
       </span>
     </Callout>
@@ -196,7 +196,7 @@ function AcceptPlanButton({
       onClick={withBlur(acceptProximity)}
       disabled={!ready || keepOutViolated || awaitingDrag}
       title={disabledReason}
-      className="mt-1 flex cursor-pointer items-center justify-center gap-1.5 rounded-xs border border-accent bg-accent-dim px-2 py-1.5 font-mono text-[10px] tracking-wider text-accent uppercase transition-colors hover:bg-accent/10 disabled:cursor-not-allowed disabled:border-border disabled:bg-surface-2 disabled:text-text-dim disabled:hover:bg-surface-2"
+      className="mt-1 flex cursor-pointer items-center justify-center gap-1.5 rounded-xs border border-accent bg-accent-dim px-2 py-1.5 font-mono text-xs tracking-wider text-accent uppercase transition-colors hover:bg-accent/10 disabled:cursor-not-allowed disabled:border-border disabled:bg-surface-2 disabled:text-text-dim disabled:hover:bg-surface-2"
     >
       accept plan
       <ArrowRight size={11} strokeWidth={1.75} />

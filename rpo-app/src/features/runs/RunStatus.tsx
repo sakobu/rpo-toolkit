@@ -29,7 +29,7 @@ function RunningStatus({ runKey, run }: { runKey: RunKey; run: Running }) {
         <Caps color="text-text-muted">
           {run.cancelling ? 'cancelling' : (run.progress.detail ?? 'waiting for server')}
         </Caps>
-        <span className="font-mono text-[11px] text-text tabular-nums">
+        <span className="font-mono text-xs text-text tabular-nums">
           {formatDurationShort(elapsed)}
         </span>
       </div>
@@ -73,7 +73,7 @@ export function RunStatus({ runKey, run }: { runKey: RunKey; run: RunState<unkno
         <Callout tone="abort">
           <div className="flex flex-col gap-1">
             <span className="tracking-wider uppercase">run failed</span>
-            <span className="text-[10px] break-words">{run.error.message}</span>
+            <span className="text-xs break-words">{run.error.message}</span>
           </div>
         </Callout>
       );

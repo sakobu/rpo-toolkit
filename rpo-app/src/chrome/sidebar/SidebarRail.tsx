@@ -25,7 +25,7 @@ export function SidebarRail() {
         type="button"
         onClick={withBlur(() => expand('sidebar'))}
         aria-label="expand sidebar"
-        className="cursor-pointer rounded-xs border border-border px-1 py-0.5 font-mono text-[9px] text-text-muted hover:text-text"
+        className="cursor-pointer rounded-xs border border-border px-1 py-0.5 font-mono text-xs text-text-muted hover:text-text"
       >
         ›
       </button>
@@ -35,7 +35,7 @@ export function SidebarRail() {
       ))}
       <div className="flex-1" />
       <EditConfigButton variant="rail" />
-      <span className="font-mono text-[8px] tracking-wider text-text-dim">S</span>
+      <span className="font-mono text-xs tracking-wider text-text-dim">S</span>
     </aside>
   );
 }
@@ -51,10 +51,10 @@ function RailPhase({ label, state }: { label: string; state: PhaseState }) {
 
   return (
     <div
-      className={`flex h-5 w-6 flex-col items-center justify-center gap-0.5 rounded-xs ${containerClass}`}
+      className={`flex h-8 w-9 flex-col items-center justify-center gap-0.5 rounded-xs ${containerClass}`}
       title={label}
     >
-      <span className={`font-mono text-[8px] font-semibold tracking-wide uppercase ${textColor}`}>
+      <span className={`font-mono text-xs font-semibold tracking-wide uppercase ${textColor}`}>
         {label}
       </span>
       <span className={`h-1 w-1 rounded-full ${DOT_VARIANT[state]}`} aria-hidden />

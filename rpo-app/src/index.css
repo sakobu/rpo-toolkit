@@ -16,8 +16,9 @@
   --color-border-focus: #4fd1c5;
 
   --color-text: #e6e9ef;
-  --color-text-muted: #9099ad;
-  --color-text-dim: #5c657a;
+  --color-text-muted: #a8b1c4;
+  /* Labels and notes. At least 4.5:1 on every surface color. */
+  --color-text-dim: #838da3;
   --color-text-inverse: #0a0d12;
 
   --color-signal-go: #4ade80;
@@ -46,7 +47,11 @@
   --font-mono: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, monospace;
   --font-display: 'Inter Tight', ui-sans-serif, sans-serif;
 
-  --text-xs: 0.6875rem;
+  /* Compact spacing, set apart from the text size. */
+  --spacing: 0.2rem;
+
+  /* Smallest text in the app. */
+  --text-xs: 0.75rem;
   --text-sm: 0.8125rem;
   --text-base: 0.9375rem;
   --text-lg: 1.125rem;
@@ -78,6 +83,10 @@
     background: var(--color-bg);
     color: var(--color-text);
     font-family: var(--font-sans);
+  }
+
+  /* Not on html: every rem in the theme would scale with it. */
+  body {
     font-size: var(--text-sm);
     line-height: var(--leading-normal);
     font-feature-settings: 'ss01', 'cv11';
@@ -94,30 +103,5 @@
   :focus-visible {
     outline: 2px solid var(--color-border-focus);
     outline-offset: 2px;
-  }
-}
-
-/* Phase list cascade: pure CSS, no JS hover handlers. Keys off data-* attributes
-   owned by PhaseCard so nothing here depends on a stable class name. */
-@layer utilities {
-  [data-phase='xfr'][data-editable='true']:hover ~ [data-dimmed-by~='xfr'],
-  [data-phase='px'][data-editable='true']:hover ~ [data-dimmed-by~='px'] {
-    opacity: 0.28;
-  }
-
-  [data-reveal='edit'] {
-    opacity: 0;
-    transition: opacity var(--duration-fast) var(--ease-out);
-  }
-  [data-phase][data-editable='true']:hover [data-reveal='edit'],
-  [data-reveal='edit']:focus-visible {
-    opacity: 1;
-  }
-
-  [data-reveal='cascade'] {
-    display: none;
-  }
-  [data-phase][data-editable='true']:hover [data-reveal='cascade'] {
-    display: block;
   }
 }

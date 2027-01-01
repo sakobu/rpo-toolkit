@@ -41,12 +41,12 @@ export function MissionTimeline() {
         </div>
       </div>
       <Track label={null}>
-        <div className="flex justify-between text-[10px]">
+        <div className="flex justify-between text-xs">
           {Array.from({ length: TICK_COUNT }, (_, i) => (
             <span key={i}>{formatDurationShort(Math.round((totalS * i) / (TICK_COUNT - 1)))}</span>
           ))}
         </div>
-        <ul className="mt-1 flex gap-4 text-[10px] text-text-muted">
+        <ul className="mt-1 flex gap-4 text-xs text-text-muted">
           <LegendItem swatch={SHADOW_COLORS.umbra} label="umbra" />
           <LegendItem swatch={SHADOW_COLORS.penumbra} label="penumbra" />
         </ul>
@@ -93,7 +93,7 @@ function Track({
     <div className="flex items-center">
       <div className={`${LABEL_WIDTH_CLASS} flex shrink-0 flex-col`}>
         {label ? <Caps>{label}</Caps> : null}
-        {value ? <span className="text-[10px] text-text">{value}</span> : null}
+        {value ? <span className="text-xs text-text">{value}</span> : null}
       </div>
       <div className={`relative flex-1 rounded-xs ${className}`}>{children}</div>
     </div>
@@ -104,7 +104,7 @@ function Bar({ bar, totalS }: { bar: TimelineBar; totalS: number }) {
   return (
     <div
       title={bar.title}
-      className={`absolute inset-y-0 overflow-hidden border-l border-surface-1 px-1 text-[10px] leading-5 whitespace-nowrap text-text ${bar.color}`}
+      className={`absolute inset-y-0 overflow-hidden border-l border-surface-1 px-1 text-xs leading-5 whitespace-nowrap text-text ${bar.color}`}
       style={{ left: percent(bar.startS, totalS), width: percent(bar.endS - bar.startS, totalS) }}
     >
       {bar.text}
@@ -122,7 +122,7 @@ function Tick({ tick, totalS }: { tick: TimelineTick; totalS: number }) {
       style={{ left: percent(tick.atS, totalS) }}
     >
       <span className={`w-1 ${tick.color}`} style={{ height: `${tick.height * 100}%` }} />
-      <span className="text-[10px] leading-4 text-text">{tick.text}</span>
+      <span className="text-xs leading-4 text-text">{tick.text}</span>
     </div>
   );
 }

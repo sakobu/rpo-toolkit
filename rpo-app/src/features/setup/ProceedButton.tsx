@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router';
 
-import { usePlanner } from '@/stores/planner';
+import { selectViewPath, usePlanner } from '@/stores/planner';
 import { Button } from '@/ui/Button';
 
 type ProceedTarget =
@@ -10,10 +10,11 @@ type ProceedTarget =
 
 export function ProceedButton() {
   const classification = usePlanner((s) => s.classification);
+  const viewPath = usePlanner(selectViewPath);
   const navigate = useNavigate();
   const ref = useRef<HTMLButtonElement>(null);
 
-  const target = resolveTarget(classification);
+  const target = resolveTarget(classification, viewPath);
 
   useEffect(() => {
     if (target.enabled) ref.current?.focus();
@@ -32,6 +33,7 @@ export function ProceedButton() {
 
 function resolveTarget(
   classification: ReturnType<typeof usePlanner.getState>['classification'],
+  viewPath: ReturnType<typeof selectViewPath>,
 ): ProceedTarget {
   if (classification.status === 'idle') {
     return { enabled: false, label: 'complete setup to proceed' };
@@ -39,8 +41,7 @@ function resolveTarget(
   if (classification.status === 'err') {
     return { enabled: false, label: 'fix classification error to proceed' };
   }
-  const isProximity = 'proximity' in classification.phase;
-  return isProximity
-    ? { enabled: true, label: 'Proceed to proximity view →', to: '/proximity' }
-    : { enabled: true, label: 'Proceed to far-field view →', to: '/far-field' };
+  return viewPath === '/proximity'
+    ? { enabled: true, label: 'Proceed to proximity view →', to: viewPath }
+    : { enabled: true, label: 'Proceed to far-field view →', to: viewPath };
 }

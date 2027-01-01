@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import { devtools } from 'zustand/middleware';
 
 const DOCK_DEFAULT_HEIGHT_PX = 300;
-// Keep in sync with DOCK_COLLAPSED_HEIGHT_CLASS in chrome/constants.ts (h-7 = 1.75rem = 28px).
+// Keep in sync with DOCK_COLLAPSED_HEIGHT_CLASS in chrome/constants.ts (28px).
 const DOCK_COLLAPSED_HEIGHT_PX = 28;
 
 export type ChromeState = 'expanded' | 'collapsed' | 'hidden';
