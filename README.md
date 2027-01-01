@@ -2,12 +2,12 @@
 
 RPO Toolkit is a paper-traceable implementation of spacecraft rendezvous and proximity-operations mission design in Rust. Every algorithm — quasi-nonsingular ROE, J2 and DMF-drag analytical STMs, e/i-separation passive safety, null-space-projected formation design, Brent-refined closest-approach — cites its source equation (Koenig 2017, D'Amico 2010, Meeus) and is validated against nyx-space full-physics propagation to the meter.
 
-The workspace is split into two engines: a microsecond, browser-deployable analytical core (MIT/Apache) and a full-physics numerical engine (AGPL, via nyx-space) for drag extraction, validation, and Monte Carlo. The same mission designer that plans a formation in a browser tab runs Monte Carlo on a server.
+The workspace is split into two engines: a fast, browser-deployable analytical core (MIT/Apache) and a full-physics numerical engine (AGPL, via nyx-space) for drag extraction, validation, and Monte Carlo. The same mission designer that plans a formation in a browser tab runs Monte Carlo on a server.
 
 ## Who this is for
 
 - **Formation-flying and proximity-ops researchers** — paper-traceable implementations of quasi-nonsingular ROE methods (Koenig 2017, D'Amico 2010) with equation-level provenance and full-physics validation.
-- **Rust and frontend engineers building interactive mission-design tools** — microsecond analytical planning in the browser via WASM and full-physics Monte Carlo on the server, both from the same code.
+- **Rust and frontend engineers building interactive mission-design tools** — millisecond analytical planning in the browser via WASM and full-physics Monte Carlo on the server, both from the same code.
 
 This is a **ground-based mission-design assistant for human analysts** — interactive, advisory, dual-plan — not an autonomous flight-software stack. See _Formation Design_ below for the distinction.
 
@@ -27,10 +27,10 @@ rpo-nyx (AGPL-3.0)  <--  rpo-cli (AGPL-3.0)
 | **Crates**        | rpo-core, rpo-wasm                                      | rpo-nyx, rpo-cli, rpo-api                  |
 | **License**       | MIT OR Apache-2.0                                       | AGPL-3.0-or-later (nyx-space)              |
 | **WASM**          | Yes (`wasm32-unknown-unknown`)                          | No (requires nyx/anise/rayon)              |
-| **Speed**         | Microseconds                                            | Seconds to minutes                         |
+| **Speed**         | Microseconds to milliseconds                            | Seconds to minutes                         |
 | **Perturbations** | J2 + differential drag (DMF)                            | Full: gravity field, drag, SRP, 3rd-body   |
 | **Use cases**     | Lambert transfers, formation design, targeting, covariance, interactive UI | Drag extraction, validation, Monte Carlo |
-| **Valid regime**  | ROE-linear (delta-r/r < 0.5%)                           | Any separation                             |
+| **Valid regime**  | Relative motion: delta-r/r < 0.5%                       | Any separation                             |
 
 ## Quick Start
 
@@ -113,7 +113,7 @@ flowchart TD
     D -- "lock in" --> E1["Drag estimation\nfrom perch states\n(~3 s, async)"]
     E1 --> S["Formation safety\nrequirements\n(optional)"]
     E2 --> S
-    S --> F["Waypoint planning\nformation design . safety . POCA . COLA . free-drift . covariance + mahalanobis . eclipse\n(microseconds)"]
+    S --> F["Waypoint planning\nformation design . safety . POCA . COLA . free-drift . covariance + mahalanobis . eclipse\n(milliseconds)"]
     F -- "iterate" --> F
     F --> G["Validate\nnyx full-physics\n(seconds)"]
     G -- "adjust" --> F
@@ -126,13 +126,13 @@ flowchart TD
 | Lambert transfer (two-body)  | `solve_lambert()`                                                                      | Analytical | microseconds |
 | Transfer to perch (J2)       | `compute_transfer()`                                                                   | Numerical  | milliseconds |
 | Drag estimation              | `extract_dmf_rates()`                                                                  | nyx-space  | ~3 s         |
-| Waypoint targeting + eclipse | `plan_waypoint_mission()`                                                              | Analytical | microseconds |
+| Waypoint targeting + eclipse | `plan_waypoint_mission()`                                                              | Analytical | milliseconds |
 | Formation design             | `suggest_enrichment_from_parts()`, `enrich_waypoint()`, `accept_waypoint_enrichment()` | Analytical | microseconds |
 | Safety analysis              | `assess_safety()`                                                                      | Analytical | microseconds |
 | Free-drift abort analysis    | `compute_free_drift_analysis()`                                                        | Analytical | microseconds |
 | Closest approach (POCA)      | `compute_poca_analysis()`                                                              | Analytical | microseconds |
-| Collision avoidance          | `assess_cola()`                                                                        | Analytical | microseconds |
-| Covariance + Mahalanobis     | `propagate_mission_covariance()`                                                       | Analytical | microseconds |
+| Collision avoidance          | `assess_cola()`                                                                        | Analytical | milliseconds |
+| Covariance + Mahalanobis     | `propagate_mission_covariance()`                                                       | Analytical | milliseconds |
 | Full-physics validation      | `validate_mission_nyx()`                                                               | nyx-space  | seconds      |
 | Monte Carlo ensemble         | `run_monte_carlo()`                                                                    | nyx-space  | minutes      |
 
@@ -187,7 +187,7 @@ cargo run -p rpo-cli -- validate --input examples/validate.json --auto-drag  # J
 | J2 + DMF drag, 3 legs (auto-drag)             | **18 m**   | 11 m   | 12 m |
 | J2, same legs, same spacecraft on both sides  | **0.3 m**  | 0.1 m  | 0.2 m |
 | Eclipse Sun direction (Meeus vs ANISE DE440s) | **0.005°** | 0.005° | —    |
-| Eclipse entry/exit timing                     | 83 s       | 32 s   | —    |
+| Eclipse entry/exit timing                     | 83 s       | 42 s   | —    |
 
 Velocity error stays under 40 mm/s (no-drag) and 10 mm/s (auto-drag) across the same run. The no-drag error is the differential drag that model leaves out: the two example spacecraft have different ballistic coefficients. With the same spacecraft on both sides the maximum is 0.3 m, so what remains in the auto-drag row is the drag model too, not the relative motion or the burns.
 
@@ -252,7 +252,7 @@ if (!("proximity" in phase)) {
   // ... use `transfer` as the departure for the proximity-ops loop below.
 }
 
-// Plan — a 2-waypoint approach in microseconds
+// Plan — a 2-waypoint approach in milliseconds
 const mission = plan_waypoint_mission(
   departure,
   [
@@ -271,7 +271,7 @@ const safety = compute_safety_analysis(
   "j2",
 );
 
-// Everything above runs in ~1 ms in the browser. See docs/WASM.md for POCA,
+// Everything above runs in about 10 ms in the browser. See docs/WASM.md for POCA,
 // COLA, covariance, eclipse, formation enrichment, and the full API.
 ```
 
@@ -290,10 +290,11 @@ The CLI provides batch execution and shell-composable plumbing for scripting. Th
 
 ## Testing
 
-733 tests across 5 crates (481 rpo-core, 111 rpo-nyx, 79 rpo-cli, 51 rpo-wasm, 11 rpo-api). 40 slow tests, 38 of them full-physics, are `#[ignore]` by default and run in their own CI job — running `validate`, `mc`, or `cargo test -- --ignored` downloads ~50 MB of ANISE kernels (DE440s, PCK) on first use and caches them. Analytical-only operations (`mission` without `--auto-drag`, all WASM functions) have no external dependencies.
+The slow tests, most of them full-physics, are `#[ignore]` by default and run in their own CI job. Running `validate`, `mc`, or `cargo test -- --ignored` downloads ~50 MB of ANISE kernels (DE440s, PCK) on first use and caches them. Analytical-only operations (`mission` without `--auto-drag`, all WASM functions) have no external dependencies.
 
 ```bash
 cargo test                      # full suite (5 crates)
+cargo test -- --ignored         # slow and full-physics tests
 cargo test -p rpo-core          # analytical engine only
 cargo bench -p rpo-core         # criterion benchmarks
 cargo clippy --workspace -- -D warnings   # lint (pedantic)

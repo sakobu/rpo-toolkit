@@ -42,7 +42,7 @@ The test `koenig_table2_j2_accuracy` lives in `rpo-nyx/tests/regression_tests.rs
 Eclipse geometry is validated along two axes:
 
 1. **Sun/Moon direction**: Meeus-series positions are cross-checked against ANISE DE440s ephemerides. Gate: `SUN_DIRECTION_VALIDATION_TOL_RAD` (≈ 0.02°). Observed: ~0.005°.
-2. **Entry/exit timing**: shadow transition epochs are cross-checked against a full-physics propagation with conical shadow geometry. Gate: `ECLIPSE_TIMING_VALIDATION_TOL_S = 120 s`. Observed: ~32 s mean, 83 s max.
+2. **Entry/exit timing**: shadow transition epochs are cross-checked against a full-physics propagation with conical shadow geometry. Gate: `ECLIPSE_TIMING_VALIDATION_TOL_S = 120 s`. Observed: ~42 s mean, 83 s max.
 
 Both gates live in `rpo-core/src/constants.rs`.
 

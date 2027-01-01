@@ -16,7 +16,7 @@ use crate::types::Matrix6;
 /// Navigation accuracy specification in RIC frame.
 ///
 /// Users specify 1-sigma position and velocity accuracy per RIC axis.
-/// Converted to ROE-space covariance internally via the T matrix inverse.
+/// Converted to ROE-space covariance internally with the inverse of the ROE to RIC Jacobian.
 ///
 /// Defaults to typical LEO proximity operations navigation accuracy:
 /// 100 m position, 0.1 m/s velocity per axis.
@@ -95,7 +95,8 @@ pub struct CovarianceState {
     /// Serializes as a flat array of 36 numbers.
     #[cfg_attr(feature = "wasm", tsify(type = "number[]"))]
     pub covariance_roe: Matrix6,
-    /// 3×3 RIC position covariance (km²), projected from ROE via `T_pos`.
+    /// 3×3 RIC position covariance (km²), projected from ROE with the
+    /// position rows of the ROE to RIC Jacobian.
     /// Serializes as a flat array of 9 numbers.
     #[cfg_attr(feature = "wasm", tsify(type = "number[]"))]
     pub covariance_ric_position_km2: SMatrix<f64, 3, 3>,
