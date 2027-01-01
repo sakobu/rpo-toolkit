@@ -87,11 +87,12 @@ pub const DEFAULT_COLA_BUDGET_KM_S: f64 = 0.01;
 pub const COVARIANCE_SYMMETRY_TOL: f64 = 1e-12;
 
 /// Default 1-sigma position accuracy per RIC axis (km).
-/// 100 m is typical for GPS-based navigation in LEO proximity ops.
+/// A coarse assumption, not a sensor model. Relative GPS does far better: PRISMA
+/// required 0.2 m and 0.2 mm/s (3D RMS; D'Amico, Ch. 3).
 pub const DEFAULT_NAV_POSITION_SIGMA_KM: f64 = 0.1;
 
 /// Default 1-sigma velocity accuracy per RIC axis (km/s).
-/// 0.1 m/s = 1e-4 km/s, typical for GPS-based navigation.
+/// 0.1 m/s = 1e-4 km/s, a coarse assumption like [`DEFAULT_NAV_POSITION_SIGMA_KM`].
 pub const DEFAULT_NAV_VELOCITY_SIGMA_KM_S: f64 = 1e-4;
 
 /// Default 1-sigma maneuver magnitude error (proportional). 1% = 0.01.
@@ -112,11 +113,6 @@ pub const DEFAULT_COVARIANCE_SAMPLES_PER_LEG: usize = 100;
 pub const DV_NORM_ZERO_THRESHOLD_KM_S: f64 = 1e-15;
 
 // --- Monte Carlo constants ---
-
-/// Singularity threshold for random rotation axis normalization in Rodrigues' formula.
-/// If the sampled 3D Gaussian axis has norm below this, a default axis is used.
-/// Set to 1e-30 (well below f64 precision) to catch only near-zero vectors.
-pub const RODRIGUES_AXIS_NORM_THRESHOLD: f64 = 1e-30;
 
 /// Division-by-zero guard for covariance sigma in MC vs covariance comparison.
 /// If predicted 1-sigma is below this, sigma ratio defaults to 1.0.

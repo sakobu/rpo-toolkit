@@ -6,6 +6,7 @@ import type {
   NavigationAccuracy,
   SpacecraftConfig as WireSpacecraftConfig,
   SpacecraftDispersion,
+  StateDispersion,
 } from 'rpo-wasm';
 
 import type { MissionSlot } from '@/domain/missionPlan';
@@ -84,28 +85,36 @@ function toSpacecraftDispersion(
   };
 }
 
+function toStateDispersion(navigation: NavigationAccuracy): StateDispersion {
+  const [radial, inTrack, crossTrack] = navigation.position_sigma_ric_km;
+  const [radialRate, inTrackRate, crossTrackRate] = navigation.velocity_sigma_ric_km_s;
+  return {
+    position_radial_km: { gaussian: { sigma: radial } },
+    position_intrack_km: { gaussian: { sigma: inTrack } },
+    position_crosstrack_km: { gaussian: { sigma: crossTrack } },
+    velocity_radial_km_s: { gaussian: { sigma: radialRate } },
+    velocity_intrack_km_s: { gaussian: { sigma: inTrackRate } },
+    velocity_crosstrack_km_s: { gaussian: { sigma: crossTrackRate } },
+  };
+}
+
 function toMonteCarloConfig(
   form: MonteCarloFormValues,
   deputy: SpacecraftConfig,
   navigation: NavigationAccuracy,
   maneuver: ManeuverUncertainty,
 ): MonteCarloConfig {
-  const [radial, inTrack, crossTrack] = navigation.position_sigma_ric_km;
-  const [radialRate, inTrackRate, crossTrackRate] = navigation.velocity_sigma_ric_km_s;
+  const navigationError = toStateDispersion(navigation);
   return {
     num_samples: form.num_samples,
     mode: form.mode,
     seed: form.seed,
     trajectory_steps: form.trajectory_steps,
     dispersions: {
-      state: {
-        position_radial_km: { gaussian: { sigma: radial } },
-        position_intrack_km: { gaussian: { sigma: inTrack } },
-        position_crosstrack_km: { gaussian: { sigma: crossTrack } },
-        velocity_radial_km_s: { gaussian: { sigma: radialRate } },
-        velocity_intrack_km_s: { gaussian: { sigma: inTrackRate } },
-        velocity_crosstrack_km_s: { gaussian: { sigma: crossTrackRate } },
-      },
+      // The plan was made from a state known this well, and each fix in flight
+      // is as good.
+      state: navigationError,
+      navigation: navigationError,
       maneuver,
       spacecraft: toSpacecraftDispersion(form, deputy),
     },

@@ -1,4 +1,10 @@
-import type { DispersionEnvelope, MonteCarloReport, PercentileStats, SafetyConfig } from 'rpo-wasm';
+import type {
+  DispersionEnvelope,
+  MonteCarloConfig,
+  MonteCarloReport,
+  PercentileStats,
+  SafetyConfig,
+} from 'rpo-wasm';
 
 import { KV } from '@/ui/KV';
 import { Label } from '@/ui/Label';
@@ -10,6 +16,7 @@ import {
   formatDvKmS,
   formatNumber,
   formatPercent,
+  formatVelocityErrorKmS,
 } from '@/utils/format';
 
 import { MC_MODE_LABELS } from './monteCarloRequest';
@@ -38,6 +45,15 @@ const percentileRow = (
 const alertColor = (rate: number): string | undefined =>
   rate > 0 ? 'text-signal-abort' : undefined;
 
+/// The app sends the same gaussian for each axis, and for the start and each fix.
+function formatNavigationError({ dispersions }: MonteCarloConfig): string {
+  const position = dispersions.state?.position_radial_km;
+  const velocity = dispersions.state?.velocity_radial_km_s;
+  return position && 'gaussian' in position && velocity && 'gaussian' in velocity
+    ? `${formatDistanceKm(position.gaussian.sigma)}, ${formatVelocityErrorKmS(velocity.gaussian.sigma)}`
+    : 'None';
+}
+
 type Props = {
   report: MonteCarloReport;
   /// Limits the run was judged against. The server reports a 0% violation rate
@@ -63,11 +79,17 @@ export function MonteCarloReportView({ report, limits, missionDurationS }: Props
           color={hasSafety ? alertColor(stats.collision_probability) : 'text-text-dim'}
         />
         <KV
-          k="Keep-out violations"
+          k="Keep-out sphere violations"
           v={hasSafety && limits ? formatPercent(stats.keepout_violation_rate) : 'No limit set'}
           color={hasSafety && limits ? alertColor(stats.keepout_violation_rate) : 'text-text-dim'}
         />
-        <KV k="Converged" v={formatPercent(stats.convergence_rate)} />
+        {config.mode === 'closed_loop' ? (
+          <KV k="Re-plans converged" v={formatPercent(stats.convergence_rate)} />
+        ) : null}
+        <KV
+          k={config.mode === 'closed_loop' ? 'Navigation error per fix' : 'Start state error'}
+          v={formatNavigationError(config)}
+        />
         <KV
           k="Failed samples"
           v={`${report.num_failures} / ${config.num_samples}`}
@@ -77,7 +99,7 @@ export function MonteCarloReportView({ report, limits, missionDurationS }: Props
         <KV k="Run time" v={formatDurationShort(report.elapsed_wall_s)} />
       </div>
       <LineChart
-        title="Spread (1 sigma)"
+        title="Dispersion (1σ)"
         series={AXES.map(({ label, color, read }) => ({
           label,
           color,
@@ -88,7 +110,7 @@ export function MonteCarloReportView({ report, limits, missionDurationS }: Props
       />
       {spreadEndS < missionDurationS * FULL_COVERAGE ? (
         <span className="font-mono text-xs text-signal-hold">
-          The server reported spread for the first {formatDurationShort(spreadEndS)} of{' '}
+          The server reported dispersion for the first {formatDurationShort(spreadEndS)} of{' '}
           {formatDurationShort(missionDurationS)}.
         </span>
       ) : null}
@@ -99,9 +121,9 @@ export function MonteCarloReportView({ report, limits, missionDurationS }: Props
           percentileRow('Total Δv', stats.total_dv_km_s, formatDvKmS),
           ...(hasSafety
             ? [
-                percentileRow('Min 3D', stats.min_3d_distance_km, formatDistanceKm),
+                percentileRow('POCA', stats.min_3d_distance_km, formatDistanceKm),
                 percentileRow('Min R/C', stats.min_rc_distance_km, formatDistanceKm),
-                percentileRow('Min e/i', stats.min_ei_separation_km, formatDistanceKm),
+                percentileRow('Passive sep.', stats.min_ei_separation_km, formatDistanceKm),
               ]
             : []),
         ]}
@@ -116,12 +138,12 @@ export function MonteCarloReportView({ report, limits, missionDurationS }: Props
       {crossCheck ? (
         <div className="flex flex-col gap-1 rounded-xs border border-border bg-surface-2 px-2 py-1.5">
           <Label>Covariance cross-check</Label>
-          <KV k="Inside 3 sigma at end" v={formatPercent(crossCheck.terminal_3sigma_containment)} />
+          <KV k="Inside 3σ at end" v={formatPercent(crossCheck.terminal_3sigma_containment)} />
           <KV
-            k="Ratio (R I C)"
+            k="σ ratio (R I C)"
             v={crossCheck.sigma_ratio_ric.map((r) => formatNumber(r)).join('  ')}
           />
-          <KV k="Closest approach (sigma)" v={formatNumber(crossCheck.min_mahalanobis_distance)} />
+          <KV k="Min Mahalanobis distance" v={formatNumber(crossCheck.min_mahalanobis_distance)} />
         </div>
       ) : null}
     </div>

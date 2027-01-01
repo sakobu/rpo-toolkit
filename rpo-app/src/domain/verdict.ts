@@ -98,10 +98,13 @@ export function judgeMonteCarlo(report: MonteCarloReport, limits: SafetyConfig):
   if (stats.keepout_violation_rate > 0) {
     return {
       level: 'fail',
-      text: `${formatPercent(stats.keepout_violation_rate)} of ${flown} runs enter the ${formatDistanceKm(limits.min_distance_3d_km)} keep-out.`,
+      text: `${formatPercent(stats.keepout_violation_rate)} of ${flown} runs enter the ${formatDistanceKm(limits.min_distance_3d_km)} keep-out sphere.`,
     };
   }
   return failures > 0
-    ? { level: 'warn', text: `No run enters the keep-out, but ${failures} could not be flown.` }
-    : { level: 'pass', text: `None of ${flown} runs enters the keep-out.` };
+    ? {
+        level: 'warn',
+        text: `No run enters the keep-out sphere, but ${failures} could not be flown.`,
+      }
+    : { level: 'pass', text: `None of ${flown} runs enters the keep-out sphere.` };
 }

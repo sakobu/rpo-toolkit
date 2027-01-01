@@ -16,11 +16,13 @@ import { send } from '@/ws/client';
 import { nextRequestId } from '@/ws/wsProtocol';
 
 import {
+  MC_EXECUTION_FIELDS,
   MC_FIELD_LABELS,
   MC_MODE_LABELS,
+  MC_MODE_NOTES,
   MC_MODE_VALUES,
+  MC_NAVIGATION_FIELDS,
   MC_RUN_FIELDS,
-  MC_SIGMA_FIELDS,
   MONTE_CARLO_REQUEST_DEFAULTS,
   type MonteCarloFormValues,
   type MonteCarloNumericField,
@@ -94,9 +96,16 @@ export function MonteCarloPanel() {
             </SegControl>
           ))}
         </div>
+        <p className="text-xs leading-relaxed text-text-dim">{MC_MODE_NOTES[form.values.mode]}</p>
         <div className="grid grid-cols-2 items-end gap-1.5">{MC_RUN_FIELDS.map(renderField)}</div>
-        <Label>Dispersions (1 sigma)</Label>
-        <div className="grid grid-cols-2 items-end gap-1.5">{MC_SIGMA_FIELDS.map(renderField)}</div>
+        <Label>Navigation error (1σ per RIC axis)</Label>
+        <div className="grid grid-cols-2 items-end gap-1.5">
+          {MC_NAVIGATION_FIELDS.map(renderField)}
+        </div>
+        <Label>Burn execution and deputy (1σ)</Label>
+        <div className="grid grid-cols-2 items-end gap-1.5">
+          {MC_EXECUTION_FIELDS.map(renderField)}
+        </div>
       </form>
       <RunStatus runKey="mc" run={run} />
     </SidePanel>
