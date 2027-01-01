@@ -57,6 +57,50 @@ wasm-pack build rpo-wasm --target web
 
 See [CLI Reference](docs/CLI.md) for all commands and flags.
 
+## Run the app
+
+The mission planner is a React and React Three Fiber app (`rpo-app`) with an interactive 3D view, backed by a WebSocket server (`rpo-api`). On first start the server downloads about 50 MB of orbital data and caches it. Waypoint planning runs in the browser; drag estimation, validation and Monte Carlo need the server.
+
+### For development
+
+You need Node 22 (see `rpo-app/.nvmrc`), Rust through [rustup](https://rustup.rs), and `wasm-pack`:
+
+```bash
+cargo +stable install wasm-pack --locked
+```
+
+Then, from the repository root:
+
+```bash
+cd rpo-app
+npm run dev:all
+```
+
+This builds the WASM package, installs the npm dependencies if `node_modules` is missing, builds the server if its Rust sources changed, and starts the server and Vite together. The first run compiles everything, so it takes several minutes. Open the address Vite prints, normally <http://localhost:5173>. `Ctrl+C` stops both.
+
+Changes in `rpo-app/src` show up immediately. After changing a Rust crate, restart the command. After pulling changes to `package-lock.json`, run `npm ci`.
+
+### With Docker
+
+To try the app or deploy it, without installing Rust or Node:
+
+```bash
+docker compose up --build
+```
+
+Then open <http://localhost:3001>. The orbital data is kept in a volume, so only the first start downloads it. Every code change needs a rebuild. This uses the same port as the development server, so run one or the other.
+
+### Load a scenario
+
+Upload a chief and a deputy state from `rpo-app/public/samples`:
+
+| Chief            | Deputy                   | What it shows                                                    |
+| ---------------- | ------------------------ | ---------------------------------------------------------------- |
+| `chief.json`     | `deputy-proximity.json`  | 5 km apart, goes straight to waypoint planning                   |
+| `chief.json`     | `deputy-far-field.json`  | 1,790 km apart, needs a Lambert transfer first                   |
+| `chief.json`     | `deputy-borderline.json` | Just under the proximity threshold, shows the borderline warning |
+| `bad-chief.json` | any of the above         | Epochs do not match, shows the error and blocks the next step    |
+
 ## Mission Pipeline
 
 ```mermaid
@@ -270,9 +314,8 @@ Solo-authored, actively developed, research-grade Rust. Not on `crates.io` — b
 
 **In progress / next:**
 
-1. **React Three Fiber frontend** — interactive 3D mission designer running in the browser via the WASM analytical engine, WebSocket to `rpo-api` for nyx-dependent operations (drag extraction, validation, Monte Carlo). Analytical ops stay sub-frame; numerical ops stream progress.
-2. **Drag-aware formation design** — DMF-rate feedback into waypoint null-space enrichment so drift compensation happens upstream of the analyst advisory rather than as a post-hoc warning.
-3. **Extended orbit regimes** — GEO and HEO validation; appropriate STM extensions; finite-burn modeling for maneuvers that cannot be treated as impulsive.
+1. **Drag-aware formation design** — DMF-rate feedback into waypoint null-space enrichment so drift compensation happens upstream of the analyst advisory rather than as a post-hoc warning.
+2. **Extended orbit regimes** — GEO and HEO validation; appropriate STM extensions; finite-burn modeling for maneuvers that cannot be treated as impulsive.
 
 ## Contact & Citation
 
