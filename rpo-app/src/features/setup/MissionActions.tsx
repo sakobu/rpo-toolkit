@@ -16,8 +16,8 @@ export function MissionActions() {
   return (
     <div className="flex flex-wrap items-center justify-between gap-3">
       <p className="text-sm text-text-muted">
-        Load a state file for each spacecraft below, or try a sample. Your mission is saved in this
-        browser.
+        Open a demo mission, load a state file for each spacecraft below, or start from a sample.
+        Your mission is saved in this browser.
       </p>
       <div className="flex items-center gap-2">
         {SAMPLES.map(({ label, deputyFile }) => (

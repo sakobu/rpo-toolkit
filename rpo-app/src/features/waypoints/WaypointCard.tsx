@@ -17,6 +17,7 @@ import {
   ARRIVAL_HINTS,
   ARRIVAL_LABELS,
   ARRIVAL_VALUES,
+  isGivenArrival,
   isSafeArrival,
   RIC_AXIS_LABELS,
   WAYPOINT_TOF_DEFAULT_S,
@@ -85,7 +86,7 @@ export function WaypointCard({
         <span className="text-sm font-semibold whitespace-nowrap text-text">{`WP${number}`}</span>
         <span className="flex-1 truncate text-xs text-text-muted">
           {[
-            formatDistanceKm(vectorMag(position)),
+            waypoint.label ?? formatDistanceKm(vectorMag(position)),
             ...(leg ? [formatDurationShort(leg.tof_s)] : []),
           ].join(', ')}
         </span>
@@ -122,6 +123,7 @@ export function WaypointCard({
                 </SegControl>
               ))}
               {isSafeArrival(arrival) ? <Chip tone="go">safe</Chip> : null}
+              {isGivenArrival(arrival) ? <Chip>given</Chip> : null}
             </div>
           </div>
 

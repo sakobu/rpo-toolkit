@@ -1,0 +1,115 @@
+import { pipeAsync } from '@railway-ts/pipelines/composition';
+import {
+  flatMapWith,
+  fromPromise,
+  fromTry,
+  mapErrWith,
+  mapWith,
+  type Result,
+} from '@railway-ts/pipelines/result';
+import { validate } from '@railway-ts/pipelines/schema';
+
+import { MONTE_CARLO_REQUEST_DEFAULTS } from '@/features/monte-carlo/monteCarloRequest';
+import { LAMBERT_REQUEST_DEFAULTS } from '@/features/transfer/lambertRequest';
+import type { VehicleState, VehicleStateSlot } from '@/stores/configuration';
+import { openMission, type Snapshot } from '@/stores/savedMission';
+
+import {
+  type MissionFile,
+  missionFileSchema,
+  toAvoidanceSettings,
+  toSigmas,
+  toSpacecraftConfig,
+  toTransferForm,
+  toWaypoints,
+} from './missionFile';
+
+export type DemoMission = { file: string; title: string; text: string };
+
+/// What each text promises is checked in rpo-nyx/tests/demo_missions.rs.
+export const DEMO_MISSIONS: readonly DemoMission[] = [
+  {
+    file: 'rendezvous.json',
+    title: 'Rendezvous',
+    text: 'A far-field transfer for 71 m/s, then three steps in to a relative orbit centered on the chief. Parallel e/i vectors keep it passively safe, and every check passes.',
+  },
+  {
+    file: 'keep-out.json',
+    title: 'Keep-out violation',
+    text: 'Every waypoint is outside the 200 m keep-out, but the path to the second one is not. One avoidance burn would clear it to 250 m. Giving that leg 120 minutes clears it in the plan itself.',
+  },
+  {
+    file: 'drag.json',
+    title: 'Differential drag',
+    text: 'A 500 kg servicer near a 6U CubeSat at about 400 km altitude. Planned with J2, it drifts 1 km off in Validate and enters the keep-out. Switch to J2 + drag and it stays within 5 m of the plan.',
+  },
+  {
+    file: 'reconfiguration.json',
+    title: "D'Amico, Table 2.4",
+    text: "The three formations of D'Amico's thesis (2010), flown one after the other on its reference orbit (Table 2.1) with the PRISMA spacecraft (Table 3.5). The burns are this planner's own, not the thesis control law.",
+  },
+];
+
+const toVehicleState = (choice: MissionFile['chief_config']): VehicleState => ({
+  values: toSpacecraftConfig(choice),
+  isValid: true,
+});
+
+const toSlot = (vector: MissionFile['chief'], fileName: string): VehicleStateSlot => ({
+  status: 'loaded',
+  fileName,
+  vector,
+});
+
+/// The transfer is accepted and the plan is not: the mission opens on its
+/// waypoints, with the plan left for the user to judge.
+function toSnapshot(mission: MissionFile, { file }: DemoMission): Snapshot {
+  const transferForm = toTransferForm(mission);
+  const sigmas = toSigmas(mission);
+  return {
+    config: {
+      chiefConfig: toVehicleState(mission.chief_config),
+      deputyConfig: toVehicleState(mission.deputy_config),
+      chiefState: toSlot(mission.chief, file),
+      deputyState: toSlot(mission.deputy, file),
+    },
+    planner: {
+      proximityConfig: null,
+      safetyConfig: mission.config.safety,
+      safetyRequirements: null,
+      planView: 'baseline',
+      propagatorModel: 'j2',
+      waypoints: toWaypoints(mission),
+      selectedWaypointId: null,
+    },
+    accepted: { transfer: transferForm !== null, plan: false },
+    drafts: {
+      xfr: transferForm && { ...LAMBERT_REQUEST_DEFAULTS, ...transferForm },
+      val: null,
+      mc: { ...MONTE_CARLO_REQUEST_DEFAULTS, ...sigmas },
+    },
+    analysisSettings: { ...sigmas, ...toAvoidanceSettings(mission) },
+  };
+}
+
+async function fetchText(file: string): Promise<string> {
+  const response = await fetch(`${import.meta.env.BASE_URL}missions/${file}`);
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  return response.text();
+}
+
+/** Replace the current mission with a demo mission. */
+export function openDemoMission(demo: DemoMission): Promise<Result<void, string>> {
+  const failed = (reason: string) => `Could not open ${demo.title}. ${reason}`;
+  return pipeAsync(
+    fromPromise(fetchText(demo.file)),
+    flatMapWith((text: string) => fromTry((): unknown => JSON.parse(text))),
+    mapErrWith(failed),
+    flatMapWith((value: unknown) =>
+      mapErrWith(() => failed('The file is not a mission this app can show.'))(
+        validate(value, missionFileSchema),
+      ),
+    ),
+    mapWith((mission: MissionFile) => openMission(toSnapshot(mission, demo))),
+  );
+}

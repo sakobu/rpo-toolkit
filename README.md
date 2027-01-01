@@ -92,7 +92,16 @@ Then open <http://localhost:3001>. The orbital data is kept in a volume, so only
 
 ### Load a scenario
 
-Upload a chief and a deputy state from `rpo-app/public/samples`:
+Open one of the demo missions on the Setup screen. They are complete plans, checked in full physics by `rpo-nyx/tests/demo_missions.rs`, and the CLI reads the same files from `rpo-app/public/missions`:
+
+| Mission | Shows |
+|---|---|
+| Rendezvous | Far-field transfer and approach that passes every check |
+| Keep-out violation | A path that enters the keep-out between two waypoints, and two ways to clear it |
+| Differential drag | A servicer next to a CubeSat, where a J2 plan misses by 1 km and a J2 + drag plan by less than 5 m |
+| D'Amico, Table 2.4 | The three formations of the thesis on its reference orbit, with the PRISMA spacecraft |
+
+Or upload a chief and a deputy state from `rpo-app/public/samples`:
 
 | Chief            | Deputy                   | What it shows                                                    |
 | ---------------- | ------------------------ | ---------------------------------------------------------------- |
