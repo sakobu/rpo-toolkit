@@ -3,6 +3,7 @@ import { DockCollapsed } from '@/chrome/dock/DockCollapsed';
 import { ResizeHandle } from '@/chrome/dock/ResizeHandle';
 import { PanelHeader } from '@/chrome/PanelHeader';
 import { MissionTimeline } from '@/features/timeline/MissionTimeline';
+import { PlayheadReadout } from '@/features/timeline/PlayheadReadout';
 import { useHotkey } from '@/hooks/useHotkey';
 import { useUI } from '@/stores/ui';
 import { Caps } from '@/ui/Caps';
@@ -37,7 +38,7 @@ export function MissionDock() {
             mission control
           </Caps>
         }
-        meta={<span className="ml-1 font-mono text-[10px] text-text-dim">T+ 00:00:00</span>}
+        meta={<PlayheadReadout />}
         onCollapse={cycleDock}
         onHide={() => hide('dock')}
         collapseLabel="collapse mission dock"

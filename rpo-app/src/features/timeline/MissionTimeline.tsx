@@ -4,6 +4,7 @@ import { useAnalysis } from '@/stores/analysis';
 import { Caps } from '@/ui/Caps';
 import { formatDurationShort } from '@/utils/format';
 
+import { PlayheadLine, PlayheadSlider } from './Playhead';
 import {
   SHADOW_COLORS,
   type TimelineBar,
@@ -12,11 +13,12 @@ import {
   timelineRows,
   type TimelineTick,
 } from './timelineRows';
+import { percent } from './timeScale';
 
 const TICK_COUNT = 5;
 const LABEL_WIDTH_CLASS = 'w-44';
-
-const percent = (seconds: number, totalS: number): string => `${(seconds / totalS) * 100}%`;
+/// Left edge of every track. Keep in sync with the label width.
+const TRACK_LEFT_CLASS = 'left-44';
 
 /** Everything in the current plan on one time axis, one row per kind of thing. */
 export function MissionTimeline() {
@@ -27,9 +29,17 @@ export function MissionTimeline() {
 
   return (
     <div className="flex flex-col gap-1.5">
-      {rows.map((row) => (
-        <Row key={row.id} row={row} totalS={totalS} />
-      ))}
+      <div className="relative flex flex-col gap-1.5">
+        <Track label="playhead" className="h-5 bg-surface-3">
+          <PlayheadSlider totalS={totalS} />
+        </Track>
+        {rows.map((row) => (
+          <Row key={row.id} row={row} totalS={totalS} />
+        ))}
+        <div className={`pointer-events-none absolute inset-y-0 right-0 ${TRACK_LEFT_CLASS}`}>
+          <PlayheadLine totalS={totalS} />
+        </div>
+      </div>
       <Track label={null}>
         <div className="flex justify-between text-[10px]">
           {Array.from({ length: TICK_COUNT }, (_, i) => (
