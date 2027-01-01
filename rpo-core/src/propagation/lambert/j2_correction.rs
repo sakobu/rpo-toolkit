@@ -144,7 +144,7 @@ mod tests {
     use super::*;
     use crate::elements::keplerian_conversions::keplerian_to_state;
     use crate::propagation::lambert::solve_lambert_branches;
-    use crate::test_helpers::{far_field_deputy, iss_like_elements, rk4_j2_propagate};
+    use crate::test_helpers::{as_osculating, far_field_deputy, iss_like_elements, rk4_j2_propagate};
     use crate::types::KeplerianElements;
 
     /// Step for the independent reference integrator (s).
@@ -159,7 +159,7 @@ mod tests {
 
     /// Target on an ISS-like orbit, `phase_rad` from its ascending node.
     fn target(tof_s: f64, phase_rad: f64) -> StateVector {
-        let elements = KeplerianElements { mean_anomaly_rad: phase_rad, ..iss_like_elements() };
+        let elements = KeplerianElements { mean_anomaly_rad: phase_rad, ..as_osculating(iss_like_elements()) };
         let departure = far_field_deputy();
         keplerian_to_state(&elements, departure.epoch + hifitime::Duration::from_seconds(tof_s))
             .unwrap()

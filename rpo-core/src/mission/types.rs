@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::propagation::lambert::LambertTransfer;
 use crate::propagation::propagator::PropagatedState;
 use crate::propagation::covariance::types::MissionCovarianceReport;
-use crate::types::{KeplerianElements, MissionEclipseData, QuasiNonsingularROE, RICState, SpacecraftConfig};
+use crate::types::{MeanElements, MissionEclipseData, QuasiNonsingularROE, RICState, SpacecraftConfig};
 
 /// Serde helper: skip serialization when a `bool` is `false`.
 ///
@@ -30,10 +30,10 @@ pub enum MissionPhase {
     Proximity {
         /// Computed quasi-nonsingular ROE state
         roe: QuasiNonsingularROE,
-        /// Chief Keplerian elements
-        chief_elements: KeplerianElements,
-        /// Deputy Keplerian elements
-        deputy_elements: KeplerianElements,
+        /// Chief mean elements
+        chief_elements: MeanElements,
+        /// Deputy mean elements
+        deputy_elements: MeanElements,
         /// ECI separation distance (km)
         separation_km: f64,
         /// Dimensionless separation metric δr/r
@@ -41,10 +41,10 @@ pub enum MissionPhase {
     },
     /// Separation exceeds ROE threshold — far-field transfer required.
     FarField {
-        /// Chief Keplerian elements
-        chief_elements: KeplerianElements,
-        /// Deputy Keplerian elements
-        deputy_elements: KeplerianElements,
+        /// Chief mean elements
+        chief_elements: MeanElements,
+        /// Deputy mean elements
+        deputy_elements: MeanElements,
         /// ECI separation distance (km)
         separation_km: f64,
         /// Dimensionless separation metric δr/r
@@ -87,13 +87,12 @@ pub struct MissionPlan {
     pub transfer: Option<LambertTransfer>,
     /// Perch orbit ROE state (transfer target / proximity start)
     pub perch_roe: QuasiNonsingularROE,
-    /// Chief Keplerian elements at the waypoint mission start epoch.
+    /// Chief mean elements at the waypoint mission start epoch.
     ///
     /// For far-field missions, the elements of the chief state propagated with
     /// J2 to the transfer arrival epoch. For proximity missions, same as
-    /// departure elements. Osculating in both cases; the planner uses them as
-    /// its mean elements.
-    pub chief_at_arrival: KeplerianElements,
+    /// departure elements.
+    pub chief_at_arrival: MeanElements,
 }
 
 /// A target waypoint in RIC space for maneuver targeting.
@@ -155,14 +154,14 @@ pub struct ManeuverLeg {
     pub pre_departure_roe: QuasiNonsingularROE,
     /// ROE state after departure burn
     pub post_departure_roe: QuasiNonsingularROE,
-    /// Chief mean Keplerian elements at departure epoch
-    pub departure_chief_mean: KeplerianElements,
+    /// Chief mean elements at departure epoch
+    pub departure_chief_mean: MeanElements,
     /// ROE state at arrival (before arrival burn)
     pub pre_arrival_roe: QuasiNonsingularROE,
     /// ROE state after arrival burn
     pub post_arrival_roe: QuasiNonsingularROE,
-    /// Chief mean Keplerian elements at arrival epoch
-    pub arrival_chief_mean: KeplerianElements,
+    /// Chief mean elements at arrival epoch
+    pub arrival_chief_mean: MeanElements,
     /// Coast trajectory between burns
     pub trajectory: Vec<PropagatedState>,
     /// Departure RIC position (km)
@@ -252,9 +251,7 @@ pub struct OperationalSafety {
 /// # Validity
 ///
 /// - Assumes linearized ROE dynamics with near-circular chief orbit.
-/// - Orbit-averaged: designed for mean elements. When computed from
-///   osculating elements (e.g. nyx full-physics), short-period oscillations
-///   add noise to the metric.
+/// - Orbit-averaged, so it is defined on ROE of mean elements.
 /// - Singular when both δe and δi magnitudes are below `ROE_MAG_EPSILON`
 ///   (returns 0.0).
 ///

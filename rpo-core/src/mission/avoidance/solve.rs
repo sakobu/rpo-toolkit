@@ -13,7 +13,7 @@ use nalgebra::Vector3;
 use crate::constants::TWO_PI;
 use crate::mission::closest_approach::{find_closest_approaches, ClosestApproach};
 use crate::propagation::propagator::{PropagationError, PropagationModel};
-use crate::types::{KeplerianElements, QuasiNonsingularROE};
+use crate::types::{MeanElements, QuasiNonsingularROE};
 
 use super::classify::classify_correction;
 use super::types::{
@@ -135,7 +135,7 @@ fn solve_crosstrack_single(
 /// The leg being flown, as the verification needs it.
 struct Leg<'a> {
     roe: &'a QuasiNonsingularROE,
-    chief_mean: &'a KeplerianElements,
+    chief_mean: &'a MeanElements,
     departure_epoch: Epoch,
     tof_s: f64,
     model: &'a PropagationModel,
@@ -284,7 +284,7 @@ fn refine_burn(
 ///
 /// * `poca` - Predicted closest approach to mitigate
 /// * `roe` - ROE state at leg departure (post-departure-burn)
-/// * `chief_mean` - Chief mean Keplerian elements at leg departure
+/// * `chief_mean` - Chief mean elements at leg departure
 /// * `departure_epoch` - Epoch of leg departure
 /// * `tof_s` - Time of flight for the leg (seconds)
 /// * `model` - Propagation model
@@ -304,7 +304,7 @@ fn refine_burn(
 pub fn compute_avoidance(
     poca: &ClosestApproach,
     roe: &QuasiNonsingularROE,
-    chief_mean: &KeplerianElements,
+    chief_mean: &MeanElements,
     departure_epoch: Epoch,
     tof_s: f64,
     model: &PropagationModel,
@@ -634,7 +634,7 @@ mod tests {
     /// Distances of every pass on a coast, dense enough for the legs below.
     fn pass_distances(
         roe: &QuasiNonsingularROE,
-        chief: &KeplerianElements,
+        chief: &MeanElements,
         epoch: Epoch,
         duration_s: f64,
     ) -> Vec<f64> {

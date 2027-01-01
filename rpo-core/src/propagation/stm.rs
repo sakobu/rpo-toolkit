@@ -7,7 +7,7 @@
 use crate::constants::TWO_PI;
 use crate::propagation::j2_params::{compute_j2_params, J2Params};
 use crate::propagation::propagator::PropagationError;
-use crate::types::{KeplerianElements, Matrix6, QuasiNonsingularROE};
+use crate::types::{MeanElements, Matrix6, QuasiNonsingularROE};
 
 /// Compute the closed-form J2-perturbed QNS STM (Koenig Eq. A6).
 ///
@@ -15,13 +15,12 @@ use crate::types::{KeplerianElements, Matrix6, QuasiNonsingularROE};
 /// Appendix A, using substitutions from Eqs. A1-A2 and auxiliaries from Eqs. 14-16.
 ///
 /// # Arguments
-/// * `chief_mean` - Chief mean Keplerian elements at epoch
+/// * `chief_mean` - Chief mean elements at epoch
 /// * `tau_s` - Propagation time (seconds)
 ///
 /// # Invariants
 /// - `chief_mean.a_km > 0`
 /// - `0 <= chief_mean.e < 1`
-/// - `chief_mean` must be **mean** Keplerian elements, not osculating
 /// - `tau_s` must be finite
 ///
 /// # Singularities and regime boundaries
@@ -42,7 +41,7 @@ use crate::types::{KeplerianElements, Matrix6, QuasiNonsingularROE};
 ///
 /// # Errors
 /// Returns `PropagationError` if eccentricity or SMA are out of range.
-pub fn compute_stm(chief_mean: &KeplerianElements, tau_s: f64) -> Result<Matrix6, PropagationError> {
+pub fn compute_stm(chief_mean: &MeanElements, tau_s: f64) -> Result<Matrix6, PropagationError> {
     let j2p = compute_j2_params(chief_mean)?;
     Ok(compute_stm_with_params(&j2p, chief_mean, tau_s))
 }
@@ -53,12 +52,11 @@ pub fn compute_stm(chief_mean: &KeplerianElements, tau_s: f64) -> Result<Matrix6
 ///
 /// # Arguments
 /// * `j2p` - Pre-computed J2 perturbation parameters
-/// * `chief_mean` - Chief mean Keplerian elements at epoch
+/// * `chief_mean` - Chief mean elements at epoch
 /// * `tau_s` - Propagation time (seconds)
 ///
 /// # Invariants
 /// - `j2p` must correspond to `chief_mean` (caller responsibility)
-/// - `chief_mean` must be **mean** Keplerian elements, not osculating
 /// - `tau_s` must be finite
 ///
 /// # Singularities and regime boundaries
@@ -67,7 +65,7 @@ pub fn compute_stm(chief_mean: &KeplerianElements, tau_s: f64) -> Result<Matrix6
 /// valid regime (0 ≤ e < 1, a > 0).
 #[must_use]
 #[allow(clippy::similar_names)]
-pub fn compute_stm_with_params(j2p: &J2Params, chief_mean: &KeplerianElements, tau_s: f64) -> Matrix6 {
+pub fn compute_stm_with_params(j2p: &J2Params, chief_mean: &MeanElements, tau_s: f64) -> Matrix6 {
     let n = j2p.n_rad_s;
     let kappa = j2p.kappa;
     let e = chief_mean.e;
@@ -141,13 +139,12 @@ pub fn compute_stm_with_params(j2p: &J2Params, chief_mean: &KeplerianElements, t
 ///
 /// # Arguments
 /// * `roe` - Initial quasi-nonsingular ROE
-/// * `chief_mean` - Chief mean Keplerian elements at epoch
+/// * `chief_mean` - Chief mean elements at epoch
 /// * `tau_s` - Propagation time (seconds)
 ///
 /// # Invariants
 /// - `chief_mean.a_km > 0`
 /// - `0 <= chief_mean.e < 1`
-/// - `chief_mean` must be **mean** Keplerian elements, not osculating
 /// - ROE linearization validity: `dimensionless_norm()` should be ≪ 1.
 ///   The STM is derived by linearizing about the chief orbit (Koenig Sec. III),
 ///   so propagation error scales as O(‖δα‖²). Empirically, accuracy degrades
@@ -167,9 +164,9 @@ pub fn compute_stm_with_params(j2p: &J2Params, chief_mean: &KeplerianElements, t
 /// Returns `PropagationError` if eccentricity or SMA are out of range.
 pub fn propagate_roe_stm(
     roe: &QuasiNonsingularROE,
-    chief_mean: &KeplerianElements,
+    chief_mean: &MeanElements,
     tau_s: f64,
-) -> Result<(QuasiNonsingularROE, KeplerianElements), PropagationError> {
+) -> Result<(QuasiNonsingularROE, MeanElements), PropagationError> {
     let j2p = compute_j2_params(chief_mean)?;
     let stm = compute_stm_with_params(&j2p, chief_mean, tau_s);
     let roe_vec = roe.to_vector();
@@ -186,15 +183,14 @@ pub fn propagate_roe_stm(
 ///
 /// # Invariants
 /// - `j2p` must correspond to `chief` (caller responsibility)
-/// - `chief` must be **mean** Keplerian elements, not osculating
 /// - `tau_s` must be finite
 #[must_use]
 pub fn propagate_chief_mean(
-    chief: &KeplerianElements,
+    chief: &MeanElements,
     j2p: &J2Params,
     tau_s: f64,
-) -> KeplerianElements {
-    KeplerianElements {
+) -> MeanElements {
+    MeanElements {
         a_km: chief.a_km,
         e: chief.e,
         i_rad: chief.i_rad,
@@ -435,7 +431,7 @@ mod tests {
     #[test]
     fn pure_da_keplerian_drift() {
         // Pure δa should produce along-track drift: δλ(t) ≈ δλ(0) - 3/2·n·δa·t
-        let chief = KeplerianElements {
+        let chief = MeanElements {
             a_km: 7000.0,
             e: 0.001,
             i_rad: 0.1_f64.to_radians(), // near-equatorial to minimize J2 coupling

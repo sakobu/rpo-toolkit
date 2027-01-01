@@ -102,7 +102,6 @@ fn build_mission(
 ///
 /// **Caller-enforced:**
 /// - `initial.chief.a_km > 0` and `0 <= initial.chief.e < 1`
-/// - `initial.chief` must be **mean** Keplerian elements, not osculating
 /// - Each `Waypoint.tof_s`, if `Some`, must be > 0
 /// - All epochs must be consistent (no backward time jumps)
 ///
@@ -197,7 +196,6 @@ pub fn plan_waypoint_mission(
 /// - `modified_index <= existing.legs.len()`
 ///
 /// **Caller-enforced:**
-/// - `initial.chief` must be **mean** Keplerian elements, not osculating
 /// - `existing` must have been produced by `plan_waypoint_mission` with the same `initial`
 ///
 /// # Errors

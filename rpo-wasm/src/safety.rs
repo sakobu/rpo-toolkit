@@ -9,7 +9,7 @@ use rpo_core::mission::types::WaypointMission;
 use rpo_core::mission::AvoidanceManeuver;
 use rpo_core::pipeline::types::{PropagatorChoice, SafetyAnalysis};
 use rpo_core::pipeline::to_propagation_model;
-use rpo_core::types::{KeplerianElements, QuasiNonsingularROE};
+use rpo_core::types::{MeanElements, QuasiNonsingularROE};
 
 use crate::error::{parse_epoch, WasmError};
 
@@ -72,7 +72,7 @@ pub fn assess_cola(
 ///
 /// * `poca` — Closest approach to mitigate.
 /// * `roe` — Deputy ROE at the maneuver leg's departure.
-/// * `chief_mean` — Chief mean Keplerian elements at the maneuver epoch.
+/// * `chief_mean` — Chief mean elements at the maneuver epoch.
 /// * `departure_epoch` — ISO 8601 epoch string (parsed to `hifitime::Epoch`).
 /// * `tof_s` — Time-of-flight of the maneuver leg (seconds).
 /// * `propagator` — Propagation model choice (J2 or J2+drag).
@@ -90,7 +90,7 @@ pub fn assess_cola(
 pub fn compute_avoidance(
     poca: ClosestApproach,
     roe: QuasiNonsingularROE,
-    chief_mean: KeplerianElements,
+    chief_mean: MeanElements,
     departure_epoch: String,
     tof_s: f64,
     propagator: PropagatorChoice,

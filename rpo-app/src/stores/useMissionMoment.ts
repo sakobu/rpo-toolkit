@@ -4,7 +4,7 @@ import { match, unwrapOr } from '@railway-ts/pipelines/result';
 
 import type { StateVector, WaypointMission } from 'rpo-wasm';
 
-import { keplerianToState } from '@/wasm/elements';
+import { meanToState } from '@/wasm/elements';
 import { missionStateAt } from '@/wasm/mission';
 
 import { selectMissionSlot, usePlanner } from './planner';
@@ -50,7 +50,7 @@ export function useMissionMoment(): MissionMoment | null {
     const atS = Math.min(requestedS, endsS[endsS.length - 1]);
     const state = unwrapOr(missionStateAt(mission, atS, propagator), undefined);
     if (state === undefined) return null;
-    return match(keplerianToState(state.chief_mean, state.epoch), {
+    return match(meanToState(state.chief_mean, state.epoch), {
       ok: (chief): MissionMoment | null => ({
         atS,
         legIndex: endsS.findIndex((end) => atS <= end),

@@ -148,12 +148,12 @@ pub enum Command {
         /// Path to JSON input file (see examples/convert.json).
         #[arg(short, long)]
         input: PathBuf,
-        /// Target representation: keplerian.
+        /// Target representation: keplerian (osculating) or mean.
         #[arg(long, value_name = "FORMAT")]
         to: String,
     },
     /// Propagate ROE state via STM (JSON only).
-    #[command(after_help = "Input: { roe: ROE, chief_mean: KeplerianElements, epoch: string, dt_s: number, propagator?: \"j2\" }\nExample: examples/propagate.json")]
+    #[command(after_help = "Input: { roe: ROE, chief_mean: MeanElements, epoch: string, dt_s: number, propagator?: \"j2\" }\nExample: examples/propagate.json")]
     Propagate {
         /// Path to JSON input file (see examples/propagate.json).
         #[arg(short, long)]

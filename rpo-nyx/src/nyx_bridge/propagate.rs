@@ -11,7 +11,7 @@ use rayon::prelude::*;
 
 use serde::Serialize;
 
-use rpo_core::elements::keplerian_conversions::state_to_keplerian;
+use rpo_core::elements::mean_osculating::state_to_mean;
 use rpo_core::elements::eci_ric_dcm::{eci_to_ric_relative, ric_to_eci_dv, DcmError};
 use rpo_core::elements::roe::compute_roe;
 use rpo_core::propagation::propagator::PropagatedState;
@@ -168,27 +168,27 @@ pub fn apply_impulse(
 
 /// Build [`PropagatedState`] entries from chief/deputy ECI pairs for safety analysis.
 ///
-/// For each pair, converts ECI states to Keplerian elements, computes QNS ROE,
-/// and computes the RIC relative state. The `chief_mean` field contains osculating
-/// elements (acceptable for validation — safety uses ROE/RIC, not the Keplerian
-/// field except for `a_km` scaling, where osculating ≈ mean for near-circular orbits).
+/// For each pair, converts ECI states to mean elements, computes QNS ROE,
+/// and computes the RIC relative state. The ROE are those of the mean elements, so
+/// that the e/i separation is free of short-period J2 oscillation and comparable
+/// with the planned one.
 ///
 /// # Invariants
 /// - Each `StateVector` in the input must represent a valid ECI state with
-///   non-zero position (required for Keplerian element extraction and RIC
+///   non-zero position (required for the element conversion and RIC
 ///   frame construction)
 /// - Each pair must represent a bound orbit (`e < 1`, `a > 0`)
 ///
 /// # Errors
-/// Returns [`NyxBridgeError::Conversion`] if Keplerian element extraction fails.
+/// Returns [`NyxBridgeError::Conversion`] if the mean elements cannot be computed.
 pub fn build_nyx_safety_states(
     chief_deputy_pairs: &[ChiefDeputySnapshot],
 ) -> Result<Vec<PropagatedState>, NyxBridgeError> {
     chief_deputy_pairs
         .par_iter()
         .map(|snapshot| {
-            let chief_ke = state_to_keplerian(&snapshot.chief)?;
-            let deputy_ke = state_to_keplerian(&snapshot.deputy)?;
+            let chief_ke = state_to_mean(&snapshot.chief)?;
+            let deputy_ke = state_to_mean(&snapshot.deputy)?;
             let roe = compute_roe(&chief_ke, &deputy_ke)?;
             let ric = eci_to_ric_relative(&snapshot.chief, &snapshot.deputy)?;
             Ok(PropagatedState {
@@ -206,7 +206,7 @@ pub fn build_nyx_safety_states(
 mod tests {
     use super::*;
     use rpo_core::elements::eci_ric_dcm::ric_to_eci_dv;
-    use rpo_core::elements::keplerian_conversions::keplerian_to_state;
+    use rpo_core::elements::mean_osculating::mean_to_state;
     use rpo_core::test_helpers::{iss_like_elements, test_epoch};
 
     /// Position must be unchanged after impulse (exact identity operation).
@@ -230,7 +230,7 @@ mod tests {
     fn apply_impulse_preserves_position_and_epoch() {
         let epoch = test_epoch();
         let chief_ke = iss_like_elements();
-        let chief_sv = keplerian_to_state(&chief_ke, epoch).unwrap();
+        let chief_sv = mean_to_state(&chief_ke, epoch).unwrap();
         let deputy_sv = chief_sv;
 
         // Apply known RIC Δv
@@ -264,7 +264,7 @@ mod tests {
     fn apply_impulse_zero_dv_identity() {
         let epoch = test_epoch();
         let chief_ke = iss_like_elements();
-        let chief_sv = keplerian_to_state(&chief_ke, epoch).unwrap();
+        let chief_sv = mean_to_state(&chief_ke, epoch).unwrap();
         let deputy_sv = chief_sv;
 
         let result = apply_impulse(&deputy_sv, &chief_sv, &Vector3::zeros()).unwrap();

@@ -122,19 +122,20 @@ cargo run -p rpo-cli -- transfer -i examples/transfer.json
 
 #### convert
 
-Convert ECI state to Keplerian elements.
+Convert ECI state to orbital elements: `keplerian` for the osculating elements at that instant, `mean` for the elements with the short-period J2 oscillation removed. The planner, `roe` and `propagate` work with mean elements.
 
 Input: bare `StateVector { epoch, position_eci_km, velocity_eci_km_s }`
 
 ```bash
 cargo run -p rpo-cli -- convert -i examples/convert.json --to keplerian
+cargo run -p rpo-cli -- convert -i examples/convert.json --to mean
 ```
 
 #### propagate
 
 Propagate ROE state via J2 or J2+drag STM.
 
-Input: `{ roe: ROE, chief_mean: KeplerianElements, epoch: string, dt_s: number, propagator?: "j2" }`
+Input: `{ roe: ROE, chief_mean: MeanElements, epoch: string, dt_s: number, propagator?: "j2" }`
 
 ```bash
 cargo run -p rpo-cli -- propagate -i examples/propagate.json
@@ -142,7 +143,7 @@ cargo run -p rpo-cli -- propagate -i examples/propagate.json
 
 #### roe
 
-Compute quasi-nonsingular ROE between chief and deputy states.
+Compute the mean quasi-nonsingular ROE between chief and deputy states.
 
 Input: `{ chief: StateVector, deputy: StateVector }`
 

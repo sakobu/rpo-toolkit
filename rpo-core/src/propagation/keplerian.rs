@@ -201,7 +201,7 @@ mod tests {
     use crate::constants::MU_EARTH;
     use crate::elements::keplerian_conversions::keplerian_to_state;
     use crate::test_helpers::{
-        circular_equatorial_elements, eccentric_elements, iss_like_elements, test_epoch,
+        as_osculating, circular_equatorial_elements, eccentric_elements, iss_like_elements, test_epoch,
     };
     use crate::types::elements::KeplerianElements;
 
@@ -225,7 +225,7 @@ mod tests {
     #[test]
     fn propagate_keplerian_circular_closure() {
         let epoch = test_epoch();
-        let ke = iss_like_elements();
+        let ke = as_osculating(iss_like_elements());
         let initial = keplerian_to_state(&ke, epoch).unwrap();
         let period = ke.period().unwrap();
 
@@ -243,7 +243,7 @@ mod tests {
     #[test]
     fn propagate_keplerian_eccentric_closure() {
         let epoch = test_epoch();
-        let ke = eccentric_elements();
+        let ke = as_osculating(eccentric_elements());
         let initial = keplerian_to_state(&ke, epoch).unwrap();
         let period = ke.period().unwrap();
 
@@ -259,7 +259,7 @@ mod tests {
     #[test]
     fn propagate_keplerian_zero_steps() {
         let epoch = test_epoch();
-        let ke = iss_like_elements();
+        let ke = as_osculating(iss_like_elements());
         let initial = keplerian_to_state(&ke, epoch).unwrap();
 
         let trajectory = propagate_keplerian(&initial, 3600.0, 0).unwrap();
@@ -273,7 +273,7 @@ mod tests {
     #[test]
     fn propagate_keplerian_energy_conservation() {
         let epoch = test_epoch();
-        let ke = eccentric_elements();
+        let ke = as_osculating(eccentric_elements());
         let initial = keplerian_to_state(&ke, epoch).unwrap();
         let period = ke.period().unwrap();
 
@@ -303,7 +303,7 @@ mod tests {
     #[test]
     fn propagate_keplerian_angular_momentum_conservation() {
         let epoch = test_epoch();
-        let ke = eccentric_elements();
+        let ke = as_osculating(eccentric_elements());
         let initial = keplerian_to_state(&ke, epoch).unwrap();
         let period = ke.period().unwrap();
 
@@ -370,19 +370,19 @@ mod tests {
 
     #[test]
     fn sample_orbit_eci_returns_n_points() {
-        let pts = sample_orbit_eci(&iss_like_elements(), 32).unwrap();
+        let pts = sample_orbit_eci(&as_osculating(iss_like_elements()), 32).unwrap();
         assert_eq!(pts.len(), 32);
     }
 
     #[test]
     fn sample_orbit_eci_zero_points_returns_empty() {
-        let pts = sample_orbit_eci(&iss_like_elements(), 0).unwrap();
+        let pts = sample_orbit_eci(&as_osculating(iss_like_elements()), 0).unwrap();
         assert!(pts.is_empty());
     }
 
     #[test]
     fn sample_orbit_eci_circular_orbit_constant_radius() {
-        let ke = circular_equatorial_elements();
+        let ke = as_osculating(circular_equatorial_elements());
         let pts = sample_orbit_eci(&ke, 16).unwrap();
         for (k, p) in pts.iter().enumerate() {
             let rel_err = (p.norm() - ke.a_km).abs() / ke.a_km;
@@ -401,7 +401,7 @@ mod tests {
         // The first sample is at the starting mean anomaly; calling
         // propagate_keplerian over one period evaluates an identical M on
         // wrap, so an extra sample at "the next k" reproduces sample 0.
-        let ke = eccentric_elements();
+        let ke = as_osculating(eccentric_elements());
         let pts = sample_orbit_eci(&ke, 64).unwrap();
         let dummy = Epoch::from_tai_seconds(0.0);
         let sample_at_two_pi = keplerian_to_state(
@@ -424,7 +424,7 @@ mod tests {
     fn sample_orbit_eci_rejects_invalid_elements() {
         let bad = KeplerianElements {
             a_km: -100.0,
-            ..circular_equatorial_elements()
+            ..as_osculating(circular_equatorial_elements())
         };
         assert!(sample_orbit_eci(&bad, 8).is_err());
     }

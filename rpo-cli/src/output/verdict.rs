@@ -934,9 +934,9 @@ mod tests {
     /// `determine_verdict`.
     fn pipeline_output_passing_3d_with_enrichment() -> PipelineOutput {
         use rpo_core::mission::MissionPhase;
-        use rpo_core::types::KeplerianElements;
+        use rpo_core::types::MeanElements;
 
-        let placeholder_elements = KeplerianElements {
+        let placeholder_elements = MeanElements {
             a_km: 6786.0,
             e: 0.0001,
             i_rad: 51.6_f64.to_radians(),

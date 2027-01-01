@@ -30,7 +30,7 @@ use crate::propagation::covariance::{
     MissionCovarianceReport, NavigationAccuracy,
 };
 use crate::propagation::propagator::{DragConfig, PropagationModel};
-use crate::types::elements::KeplerianElements;
+use crate::types::elements::MeanElements;
 use crate::types::roe::QuasiNonsingularROE;
 use crate::types::DepartureState;
 
@@ -311,7 +311,7 @@ pub fn compute_safety_analysis(
 /// Returns [`CovarianceError`] if initial covariance conversion or propagation fails.
 pub fn compute_mission_covariance(
     mission: &crate::mission::types::WaypointMission,
-    chief_at_arrival: &KeplerianElements,
+    chief_at_arrival: &MeanElements,
     navigation_accuracy: &NavigationAccuracy,
     maneuver_uncertainty: Option<&ManeuverUncertainty>,
     propagator: &PropagationModel,
@@ -386,7 +386,7 @@ pub fn plan_waypoints_from_transfer(
 /// failure, or invalid chief elements.
 pub fn suggest_enrichment_from_parts(
     perch: &PerchGeometry,
-    chief_at_arrival: &KeplerianElements,
+    chief_at_arrival: &MeanElements,
     requirements: &SafetyRequirements,
 ) -> Result<EnrichmentSuggestion, FormationDesignError> {
     let safe_perch = enrich_perch(perch, chief_at_arrival, requirements)?;
@@ -466,7 +466,7 @@ pub fn apply_perch_enrichment(
 /// * `chief_at_waypoint` — chief mean elements at the waypoint epoch
 ///
 /// # Invariants
-/// - `chief_at_waypoint` must be valid mean Keplerian elements
+/// - `chief_at_waypoint` must be valid mean elements
 ///   (`a_km > 0`, `0 ≤ e < 1`) at the waypoint epoch.
 /// - ROE linearization assumes small relative separation
 ///   (dimensionless ROE norm ≪ 1); see `roe_to_ric` (D'Amico Eq. 2.17).
@@ -481,7 +481,7 @@ pub fn accept_waypoint_enrichment(
     transfer: &mut TransferResult,
     waypoint_index: usize,
     enriched_roe: &QuasiNonsingularROE,
-    chief_at_waypoint: &KeplerianElements,
+    chief_at_waypoint: &MeanElements,
 ) -> Result<PipelineOutput, PipelineError> {
     // Bounds check using the existing mission-level error variant.
     if waypoint_index >= input.waypoints.len() {

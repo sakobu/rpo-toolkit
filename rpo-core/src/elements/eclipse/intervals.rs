@@ -140,8 +140,8 @@ mod tests {
     const ISS_ECLIPSE_DURATION_EXPECTED_S: f64 = 2100.0;
 
     /// Tolerance on ISS eclipse duration (±5 min = 300 s).
-    /// Accounts for Sun position uncertainty (~0.01 deg), beta angle variation,
-    /// sampling discretization (1 deg M steps), and mean-vs-osculating offset.
+    /// Accounts for Sun position uncertainty (~0.01 deg), beta angle variation
+    /// and sampling discretization (1 deg M steps).
     const ISS_ECLIPSE_DURATION_TOL_S: f64 = 300.0;
 
     /// Expected ~15 eclipses in 24 hours for ISS (15.5 orbits/day, each with one eclipse).
@@ -222,7 +222,7 @@ mod tests {
         let sun_ra = sun_pos.y.atan2(sun_pos.x);
         let dawn_dusk_raan = sun_ra + std::f64::consts::FRAC_PI_2;
 
-        let base = crate::types::KeplerianElements {
+        let base = crate::types::MeanElements {
             a_km: 7078.135,
             e: 0.001,
             i_rad: 98.19_f64.to_radians(),

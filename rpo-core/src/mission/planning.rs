@@ -9,12 +9,13 @@
 //! lives in `rpo-nyx`; everything else WASM-compatible stays here.
 
 use crate::elements::eclipse::{compute_eclipse_from_states, extract_eclipse_intervals};
-use crate::elements::keplerian_conversions::{state_to_keplerian, ConversionError};
+use crate::elements::keplerian_conversions::ConversionError;
+use crate::elements::mean_osculating::state_to_mean;
 use crate::elements::roe::compute_roe;
 use crate::propagation::lambert::LambertTransfer;
 use crate::propagation::propagator::PropagationError;
 use crate::types::{
-    EclipseState, KeplerianElements, QuasiNonsingularROE, StateVector, TransferEclipseData,
+    EclipseState, MeanElements, QuasiNonsingularROE, StateVector, TransferEclipseData,
 };
 
 use super::config::ProximityConfig;
@@ -26,7 +27,7 @@ const PERCH_OFFSET_MIN_KM: f64 = 1e-10;
 
 /// Analyze two ECI states and determine the mission phase.
 ///
-/// Converts both states to Keplerian elements, computes the dimensionless
+/// Converts both states to mean elements, computes the dimensionless
 /// separation metric, and classifies as `Proximity` or `FarField` based
 /// on the configured threshold.
 ///
@@ -48,8 +49,8 @@ pub fn classify_separation(
     deputy: &StateVector,
     config: &ProximityConfig,
 ) -> Result<MissionPhase, MissionError> {
-    let chief_elements = state_to_keplerian(chief)?;
-    let deputy_elements = state_to_keplerian(deputy)?;
+    let chief_elements = state_to_mean(chief)?;
+    let deputy_elements = state_to_mean(deputy)?;
     let separation_km = eci_separation_km(chief, deputy);
     let roe = compute_roe(&chief_elements, &deputy_elements)?;
     let delta_r_over_r = roe.dimensionless_norm();
@@ -85,7 +86,7 @@ pub fn eci_separation_km(chief: &StateVector, deputy: &StateVector) -> f64 {
     (deputy.position_eci_km - chief.position_eci_km).norm()
 }
 
-/// Compute the dimensionless δr/r separation metric from Keplerian elements.
+/// Compute the dimensionless δr/r separation metric from mean elements.
 ///
 /// Uses `max(|δa|, |δex|, |δey|, |δix|)` — excludes δλ and δiy per
 /// Koenig Sec. V, which notes these components can be arbitrarily large
@@ -99,14 +100,14 @@ pub fn eci_separation_km(chief: &StateVector, deputy: &StateVector) -> f64 {
 /// - Both elements must be at the same epoch
 ///
 /// # Arguments
-/// * `chief` — Chief Keplerian elements (provides normalizing SMA)
-/// * `deputy` — Deputy Keplerian elements
+/// * `chief` — Chief mean elements (provides normalizing SMA)
+/// * `deputy` — Deputy mean elements
 ///
 /// # Errors
 /// Returns `ConversionError` if `chief` has invalid SMA or eccentricity.
 pub fn dimensionless_separation(
-    chief: &KeplerianElements,
-    deputy: &KeplerianElements,
+    chief: &MeanElements,
+    deputy: &MeanElements,
 ) -> Result<f64, ConversionError> {
     let roe = compute_roe(chief, deputy)?;
     Ok(roe.dimensionless_norm())
@@ -119,14 +120,14 @@ pub fn dimensionless_separation(
 ///
 /// # Arguments
 /// * `perch` — Perch geometry specification (V-bar, R-bar, or custom ROE)
-/// * `chief` — Chief Keplerian elements (provides normalizing SMA)
+/// * `chief` — Chief mean elements (provides normalizing SMA)
 ///
 /// # Errors
 /// Returns `MissionError::InvalidVBarOffset` or `MissionError::InvalidRBarOffset`
 /// if the perch geometry has a zero offset.
 pub fn perch_to_roe(
     perch: &PerchGeometry,
-    chief: &KeplerianElements,
+    chief: &MeanElements,
 ) -> Result<QuasiNonsingularROE, MissionError> {
     match perch {
         PerchGeometry::VBar { along_track_km } => {
@@ -219,11 +220,11 @@ pub fn compute_transfer_eclipse(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::elements::keplerian_conversions::keplerian_to_state;
+    use crate::elements::mean_osculating::mean_to_state;
     use crate::elements::roe::compute_roe;
     use crate::elements::roe_to_ric::roe_to_ric;
     use crate::test_helpers::{iss_like_elements, test_epoch};
-    use crate::types::KeplerianElements;
+    use crate::types::MeanElements;
 
     /// Tolerance for ROE identity comparison: `classify_separation` computes
     /// the same ROE as a direct `compute_roe` call on the same elements.
@@ -252,8 +253,8 @@ mod tests {
         let mut deputy_ke = chief_ke;
         deputy_ke.a_km += 1.0; // 1 km higher → Proximity regime
 
-        let chief = keplerian_to_state(&chief_ke, epoch).unwrap();
-        let deputy = keplerian_to_state(&deputy_ke, epoch).unwrap();
+        let chief = mean_to_state(&chief_ke, epoch).unwrap();
+        let deputy = mean_to_state(&deputy_ke, epoch).unwrap();
         let config = ProximityConfig::default();
 
         let phase = classify_separation(&chief, &deputy, &config).unwrap();
@@ -267,7 +268,7 @@ mod tests {
     fn classify_farfield_for_distant_spacecraft() {
         let epoch = test_epoch();
         let chief_ke = iss_like_elements();
-        let deputy_ke = KeplerianElements {
+        let deputy_ke = MeanElements {
             a_km: chief_ke.a_km + 500.0, // 500 km higher
             e: 0.01,
             i_rad: 45.0_f64.to_radians(), // different inclination plane
@@ -276,8 +277,8 @@ mod tests {
             mean_anomaly_rad: 180.0_f64.to_radians(),
         };
 
-        let chief = keplerian_to_state(&chief_ke, epoch).unwrap();
-        let deputy = keplerian_to_state(&deputy_ke, epoch).unwrap();
+        let chief = mean_to_state(&chief_ke, epoch).unwrap();
+        let deputy = mean_to_state(&deputy_ke, epoch).unwrap();
         let config = ProximityConfig::default();
 
         let phase = classify_separation(&chief, &deputy, &config).unwrap();
@@ -307,7 +308,7 @@ mod tests {
     #[test]
     fn threshold_edge_exactly_at_boundary() {
         let epoch = test_epoch();
-        let chief_ke = KeplerianElements {
+        let chief_ke = MeanElements {
             a_km: 7000.0,
             e: 0.001,
             i_rad: 0.9,
@@ -324,9 +325,9 @@ mod tests {
         let mut deputy_above = chief_ke;
         deputy_above.a_km = chief_ke.a_km * (1.0 + threshold * 1.01); // just above
 
-        let chief = keplerian_to_state(&chief_ke, epoch).unwrap();
-        let dep_below = keplerian_to_state(&deputy_below, epoch).unwrap();
-        let dep_above = keplerian_to_state(&deputy_above, epoch).unwrap();
+        let chief = mean_to_state(&chief_ke, epoch).unwrap();
+        let dep_below = mean_to_state(&deputy_below, epoch).unwrap();
+        let dep_above = mean_to_state(&deputy_above, epoch).unwrap();
         let config = ProximityConfig { roe_threshold: threshold };
 
         assert!(matches!(
@@ -346,8 +347,8 @@ mod tests {
         let mut deputy_ke = chief_ke;
         deputy_ke.a_km += 50.0; // 50 km higher → δa/a ≈ 0.0074
 
-        let chief = keplerian_to_state(&chief_ke, epoch).unwrap();
-        let deputy = keplerian_to_state(&deputy_ke, epoch).unwrap();
+        let chief = mean_to_state(&chief_ke, epoch).unwrap();
+        let deputy = mean_to_state(&deputy_ke, epoch).unwrap();
 
         // Default threshold (0.005) should classify as FarField
         let strict = ProximityConfig::default();
@@ -372,8 +373,8 @@ mod tests {
         deputy_ke.a_km += 1.0;
         deputy_ke.mean_anomaly_rad += 0.01;
 
-        let chief = keplerian_to_state(&chief_ke, epoch).unwrap();
-        let deputy = keplerian_to_state(&deputy_ke, epoch).unwrap();
+        let chief = mean_to_state(&chief_ke, epoch).unwrap();
+        let deputy = mean_to_state(&deputy_ke, epoch).unwrap();
         let config = ProximityConfig::default();
 
         let phase = classify_separation(&chief, &deputy, &config).unwrap();

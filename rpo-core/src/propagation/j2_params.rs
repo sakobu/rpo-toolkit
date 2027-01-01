@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::constants::{J2, R_EARTH};
 use crate::propagation::propagator::PropagationError;
-use crate::types::{KeplerError, KeplerianElements};
+use crate::types::{KeplerError, MeanElements};
 
 /// Precomputed J2 perturbation parameters for a mean orbit.
 ///
@@ -62,14 +62,13 @@ pub struct J2Params {
     pub p_km: f64,
 }
 
-/// Compute J2 perturbation parameters from mean Keplerian elements.
+/// Compute J2 perturbation parameters from mean elements.
 ///
 /// Implements Koenig Eqs. 13-16 for secular J2 rates and auxiliary quantities.
 ///
 /// # Invariants
 /// - `mean.a_km > 0`
 /// - `0 <= mean.e < 1` (`e = 1` → `η = 0` → division by zero in `G = 1/(η²(1+η))`)
-/// - `mean` must be **mean** Keplerian elements, not osculating
 ///
 /// # Singularities and regime boundaries
 /// - **e → 1:** `η = √(1−e²)` → 0, causing `G = 1/(η²(1+η))` → ∞ and
@@ -92,7 +91,7 @@ pub struct J2Params {
 /// # Errors
 /// Returns `PropagationError::KeplerFailure` if `e` is outside [0, 1) or `a_km <= 0`.
 #[allow(clippy::many_single_char_names, clippy::similar_names)]
-pub fn compute_j2_params(mean: &KeplerianElements) -> Result<J2Params, PropagationError> {
+pub fn compute_j2_params(mean: &MeanElements) -> Result<J2Params, PropagationError> {
     if mean.e < 0.0 || mean.e >= 1.0 {
         return Err(KeplerError::InvalidEccentricity { e: mean.e }.into());
     }
@@ -201,7 +200,7 @@ mod tests {
 
     #[test]
     fn sun_synchronous_condition() {
-        let mean = KeplerianElements {
+        let mean = MeanElements {
             a_km: 7158.0,
             e: 0.001,
             i_rad: 98.6_f64.to_radians(),
@@ -230,7 +229,7 @@ mod tests {
 
     #[test]
     fn invalid_sma_returns_error() {
-        let mean = KeplerianElements {
+        let mean = MeanElements {
             a_km: -100.0,
             e: 0.001,
             i_rad: 0.9,
@@ -247,7 +246,7 @@ mod tests {
 
     #[test]
     fn zero_sma_returns_error() {
-        let mean = KeplerianElements {
+        let mean = MeanElements {
             a_km: 0.0,
             e: 0.001,
             i_rad: 0.9,
@@ -266,7 +265,7 @@ mod tests {
     /// η=1, G=1/2, ex=ey=0 exactly.
     #[test]
     fn circular_orbit_e_zero() {
-        let mean = KeplerianElements {
+        let mean = MeanElements {
             a_km: 7000.0,
             e: 0.0,
             i_rad: 51.6_f64.to_radians(),
@@ -295,7 +294,7 @@ mod tests {
     /// cos(i)≈0, P≈-1, Q≈-1, R≈0, S≈0, T≈1.
     #[test]
     fn near_polar_orbit() {
-        let mean = KeplerianElements {
+        let mean = MeanElements {
             a_km: 7000.0,
             e: 0.001,
             i_rad: 90.0_f64.to_radians(),
@@ -328,7 +327,7 @@ mod tests {
 
     #[test]
     fn invalid_eccentricity_returns_error() {
-        let mean = KeplerianElements {
+        let mean = MeanElements {
             a_km: 7000.0,
             e: 1.0,
             i_rad: 0.9,

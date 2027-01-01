@@ -15,7 +15,7 @@ use nalgebra::Vector3;
 
 use crate::constants::{J2, MU_EARTH, R_EARTH};
 use crate::propagation::propagator::DragConfig;
-use crate::types::{KeplerianElements, QuasiNonsingularROE, StateVector};
+use crate::types::{KeplerianElements, MeanElements, QuasiNonsingularROE, StateVector};
 
 /// Standard test epoch: 2024-01-01 00:00:00 UTC.
 pub fn test_epoch() -> Epoch {
@@ -31,8 +31,8 @@ pub fn j2000_epoch() -> Epoch {
 }
 
 /// ISS-like orbit: 408 km altitude, 51.6 deg inclination.
-pub fn iss_like_elements() -> KeplerianElements {
-    KeplerianElements {
+pub fn iss_like_elements() -> MeanElements {
+    MeanElements {
         a_km: 6786.0,
         e: 0.0001,
         i_rad: 51.6_f64.to_radians(),
@@ -42,12 +42,26 @@ pub fn iss_like_elements() -> KeplerianElements {
     }
 }
 
+/// The same six numbers read as osculating elements, for two-body tests.
+///
+/// Not a conversion: it names a different orbit under J2.
+pub fn as_osculating(elements: MeanElements) -> KeplerianElements {
+    KeplerianElements {
+        a_km: elements.a_km,
+        e: elements.e,
+        i_rad: elements.i_rad,
+        raan_rad: elements.raan_rad,
+        aop_rad: elements.aop_rad,
+        mean_anomaly_rad: elements.mean_anomaly_rad,
+    }
+}
+
 /// Circular equatorial test orbit (a = 7000 km, e = 0).
 ///
 /// Useful for invariant checks where the orbit's geometry should reduce to a
 /// pure circle in the ECI x-y plane (constant radius, zero z component).
-pub fn circular_equatorial_elements() -> KeplerianElements {
-    KeplerianElements {
+pub fn circular_equatorial_elements() -> MeanElements {
+    MeanElements {
         a_km: 7000.0,
         e: 0.0,
         i_rad: 0.0,
@@ -58,8 +72,8 @@ pub fn circular_equatorial_elements() -> KeplerianElements {
 }
 
 /// Eccentric test orbit (e = 0.3).
-pub fn eccentric_elements() -> KeplerianElements {
-    KeplerianElements {
+pub fn eccentric_elements() -> MeanElements {
+    MeanElements {
         a_km: 10000.0,
         e: 0.3,
         i_rad: 45.0_f64.to_radians(),
@@ -70,8 +84,8 @@ pub fn eccentric_elements() -> KeplerianElements {
 }
 
 /// LEO 400 km altitude orbit for Lambert tests: ISS-like inclination, near-circular.
-pub fn leo_400km_elements() -> KeplerianElements {
-    KeplerianElements {
+pub fn leo_400km_elements() -> MeanElements {
+    MeanElements {
         a_km: R_EARTH + 400.0,
         e: 0.001,
         i_rad: 51.6_f64.to_radians(),
@@ -97,8 +111,8 @@ pub fn leo_400km_elements() -> KeplerianElements {
 /// The previous 120° offset produced a sub-surface conic (periapsis at
 /// −1208 km altitude). 150° keeps the pair coplanar and Hohmann-friendly
 /// while staying clear of the Lambert 180°-transfer-angle degeneracy.
-pub fn leo_800km_target_elements() -> KeplerianElements {
-    KeplerianElements {
+pub fn leo_800km_target_elements() -> MeanElements {
+    MeanElements {
         a_km: R_EARTH + 800.0,
         e: 0.001,
         i_rad: 51.6_f64.to_radians(),
@@ -148,8 +162,8 @@ pub fn test_drag_config() -> DragConfig {
 
 /// Koenig Table 2 Case 1 chief orbit: a=6812 km, e=0.005, i=30°, Ω=60°, ω=180°, M=180°.
 /// Used to validate J2 STM propagation errors and perturbation parameters.
-pub fn koenig_table2_case1() -> KeplerianElements {
-    KeplerianElements {
+pub fn koenig_table2_case1() -> MeanElements {
+    MeanElements {
         a_km: 6812.0,
         e: 0.005,
         i_rad: 30.0_f64.to_radians(),
@@ -161,8 +175,8 @@ pub fn koenig_table2_case1() -> KeplerianElements {
 
 /// Koenig Table 2 Case 2 chief orbit: a=8348 km, e=0.2, i=1°, Ω=120°, ω=120°, M=180°.
 /// Near-equatorial with moderate eccentricity; exercises nonzero ey component.
-pub fn koenig_table2_case2() -> KeplerianElements {
-    KeplerianElements {
+pub fn koenig_table2_case2() -> MeanElements {
+    MeanElements {
         a_km: 8348.0,
         e: 0.2,
         i_rad: 1.0_f64.to_radians(),
@@ -174,8 +188,8 @@ pub fn koenig_table2_case2() -> KeplerianElements {
 
 /// Koenig Table 2 Case 3 chief orbit: a=13256 km, e=0.5, i=45°, Ω=80°, ω=60°, M=180°.
 /// High eccentricity exercises large G and eta corrections.
-pub fn koenig_table2_case3() -> KeplerianElements {
-    KeplerianElements {
+pub fn koenig_table2_case3() -> MeanElements {
+    MeanElements {
         a_km: 13256.0,
         e: 0.5,
         i_rad: 45.0_f64.to_radians(),
@@ -201,8 +215,8 @@ pub fn koenig_table2_case1_roe() -> QuasiNonsingularROE {
 
 /// D'Amico Table 2.1 chief orbit: 700 km SSO (a=7078.135 km, e=0.001, i=98.19°).
 /// Sun-synchronous orbit with ex=0.001, ey=0, u=0 (aop=M=0).
-pub fn damico_table21_chief() -> KeplerianElements {
-    KeplerianElements {
+pub fn damico_table21_chief() -> MeanElements {
+    MeanElements {
         a_km: 7078.135,
         e: 0.001,
         i_rad: 98.19_f64.to_radians(),
@@ -264,51 +278,6 @@ pub const DMF_RATE_NONZERO_LOWER_BOUND: f64 = 1e-16;
 /// exceeds any LEO scenario; values above indicate extraction errors.
 pub const DMF_RATE_UPPER_BOUND: f64 = 1e-6;
 
-/// Minimum sin(i) for `deputy_from_roe` δiy inversion.
-/// sin(0.001°) ≈ 1.7e-5; 1e-10 catches truly equatorial cases
-/// while allowing near-equatorial chief orbits.
-const NEAR_EQUATORIAL_SIN_I_THRESHOLD: f64 = 1e-10;
-
-/// Construct deputy Keplerian elements from chief + ROE by inverting the QNS ROE formulas.
-///
-/// Inverts Koenig Eq. 2 to recover deputy elements from chief elements and ROE.
-///
-/// # Panics
-/// Panics if chief inclination is near zero (`sin(i) < 1e-10`), making diy inversion singular.
-/// This is a test-only function; panicking is acceptable for test fixtures.
-#[allow(clippy::similar_names)]
-pub fn deputy_from_roe(chief: &KeplerianElements, roe: &QuasiNonsingularROE) -> KeplerianElements {
-    let a_d = chief.a_km * (1.0 + roe.da);
-    let i_d = chief.i_rad + roe.dix;
-
-    assert!(
-        chief.i_rad.sin().abs() > NEAR_EQUATORIAL_SIN_I_THRESHOLD,
-        "deputy_from_roe: chief inclination too close to zero for δiy inversion"
-    );
-    let d_raan = roe.diy / chief.i_rad.sin();
-    let raan_d = chief.raan_rad + d_raan;
-
-    let ex_c = chief.e * chief.aop_rad.cos();
-    let ey_c = chief.e * chief.aop_rad.sin();
-    let ex_d = ex_c + roe.dex;
-    let ey_d = ey_c + roe.dey;
-    let e_d = (ex_d * ex_d + ey_d * ey_d).sqrt();
-    let aop_d = ey_d.atan2(ex_d);
-
-    let lambda_c = chief.mean_anomaly_rad + chief.aop_rad;
-    let lambda_d = lambda_c + roe.dlambda - d_raan * chief.i_rad.cos();
-    let m_d = lambda_d - aop_d;
-
-    KeplerianElements {
-        a_km: a_d,
-        e: e_d,
-        i_rad: i_d,
-        raan_rad: raan_d,
-        aop_rad: aop_d.rem_euclid(crate::constants::TWO_PI),
-        mean_anomaly_rad: m_d.rem_euclid(crate::constants::TWO_PI),
-    }
-}
-
 // =========================================================================
 // Trajectory propagation helper
 // =========================================================================
@@ -322,7 +291,7 @@ pub fn deputy_from_roe(chief: &KeplerianElements, roe: &QuasiNonsingularROE) -> 
 /// Panics if propagation fails — test-only function.
 pub fn propagate_test_trajectory(
     roe: &QuasiNonsingularROE,
-    chief: &KeplerianElements,
+    chief: &MeanElements,
     dt_s: f64,
     n_steps: usize,
 ) -> Vec<crate::propagation::propagator::PropagatedState> {
@@ -339,7 +308,7 @@ pub fn propagate_test_trajectory(
 /// Panics if propagation fails — test-only function.
 pub fn propagate_test_trajectory_at(
     roe: &QuasiNonsingularROE,
-    chief: &KeplerianElements,
+    chief: &MeanElements,
     epoch: Epoch,
     dt_s: f64,
     n_steps: usize,

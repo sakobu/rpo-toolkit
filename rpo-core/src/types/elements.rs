@@ -32,7 +32,11 @@ pub enum KeplerError {
     },
 }
 
-/// Classical Keplerian orbital elements
+/// Classical elements of a two-body orbit.
+///
+/// Read from an ECI state they are *osculating*: the orbit the spacecraft would
+/// follow if every perturbation stopped at that instant. Under J2 they oscillate
+/// within each revolution, so the planner works with [`MeanElements`] instead.
 #[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
 #[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
@@ -62,13 +66,7 @@ impl KeplerianElements {
     /// Returns `KeplerError::InvalidSemiMajorAxis` if `self.a_km <= 0`.
     /// Returns `KeplerError::InvalidEccentricity` if `self.e` is outside [0, 1).
     pub fn validate(&self) -> Result<(), KeplerError> {
-        if self.a_km <= 0.0 {
-            return Err(KeplerError::InvalidSemiMajorAxis { a_km: self.a_km });
-        }
-        if self.e < 0.0 || self.e >= 1.0 {
-            return Err(KeplerError::InvalidEccentricity { e: self.e });
-        }
-        Ok(())
+        validate_shape(self.a_km, self.e)
     }
 
     /// Mean motion n = sqrt(μ/a³) (rad/s).
@@ -79,10 +77,7 @@ impl KeplerianElements {
     /// # Errors
     /// Returns `KeplerError::InvalidSemiMajorAxis` if `self.a_km <= 0`.
     pub fn mean_motion(&self) -> Result<f64, KeplerError> {
-        if self.a_km <= 0.0 {
-            return Err(KeplerError::InvalidSemiMajorAxis { a_km: self.a_km });
-        }
-        Ok((crate::constants::MU_EARTH / (self.a_km * self.a_km * self.a_km)).sqrt())
+        two_body_mean_motion(self.a_km)
     }
 
     /// Orbital period T = 2π/n (seconds).
@@ -148,14 +143,91 @@ impl KeplerianElements {
         })
     }
 
-    /// Mean argument of latitude u = ω + M
+}
+
+/// Mean orbital elements: the osculating elements with the short-period J2
+/// oscillation removed.
+///
+/// `a`, `e` and `i` are constant under J2, and the angles advance at the secular
+/// rates of Koenig Eq. 13. The state transition matrices, the relative orbital
+/// elements and everything planned with them are defined on these elements.
+///
+/// A separate type from [`KeplerianElements`] because using one for the other is
+/// wrong by about 10 km of semi-major axis in LEO. Convert through the ECI state
+/// with [`state_to_mean`](crate::elements::state_to_mean) and
+/// [`mean_to_state`](crate::elements::mean_to_state).
+#[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
+#[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct MeanElements {
+    /// Mean semi-major axis (km)
+    pub a_km: f64,
+    /// Mean eccentricity
+    pub e: f64,
+    /// Mean inclination (rad)
+    pub i_rad: f64,
+    /// Mean right ascension of ascending node (rad)
+    pub raan_rad: f64,
+    /// Mean argument of perigee (rad)
+    pub aop_rad: f64,
+    /// Mean mean anomaly (rad): the anomaly that grows linearly in time, with
+    /// its short-period J2 oscillation removed
+    pub mean_anomaly_rad: f64,
+}
+
+impl MeanElements {
+    /// Validate that the orbital elements are physically meaningful.
     ///
-    /// # Invariants
-    /// - Angles `aop_rad` and `mean_anomaly_rad` should be in radians
+    /// # Errors
+    /// Returns `KeplerError::InvalidSemiMajorAxis` if `self.a_km <= 0`.
+    /// Returns `KeplerError::InvalidEccentricity` if `self.e` is outside [0, 1).
+    pub fn validate(&self) -> Result<(), KeplerError> {
+        validate_shape(self.a_km, self.e)
+    }
+
+    /// Two-body mean motion at the mean semi-major axis, n = sqrt(μ/a³) (rad/s).
+    ///
+    /// The `n` of Koenig Eq. 13. The secular J2 rate of the mean anomaly is added
+    /// by [`compute_j2_params`](crate::propagation::j2_params::compute_j2_params).
+    ///
+    /// # Errors
+    /// Returns `KeplerError::InvalidSemiMajorAxis` if `self.a_km <= 0`.
+    pub fn mean_motion(&self) -> Result<f64, KeplerError> {
+        two_body_mean_motion(self.a_km)
+    }
+
+    /// Orbital period T = 2π/n (seconds).
+    ///
+    /// # Errors
+    /// Returns `KeplerError::InvalidSemiMajorAxis` if `self.a_km <= 0`.
+    pub fn period(&self) -> Result<f64, KeplerError> {
+        Ok(TWO_PI / self.mean_motion()?)
+    }
+
+    /// Mean argument of latitude u = ω + M (rad), in [0, 2π).
     #[must_use]
     pub fn mean_arg_of_lat(&self) -> f64 {
         (self.aop_rad + self.mean_anomaly_rad).rem_euclid(TWO_PI)
     }
+}
+
+/// Check `a > 0` and `0 <= e < 1`.
+fn validate_shape(a_km: f64, e: f64) -> Result<(), KeplerError> {
+    if a_km <= 0.0 {
+        return Err(KeplerError::InvalidSemiMajorAxis { a_km });
+    }
+    if !(0.0..1.0).contains(&e) {
+        return Err(KeplerError::InvalidEccentricity { e });
+    }
+    Ok(())
+}
+
+/// n = sqrt(μ/a³) (rad/s).
+fn two_body_mean_motion(a_km: f64) -> Result<f64, KeplerError> {
+    if a_km <= 0.0 {
+        return Err(KeplerError::InvalidSemiMajorAxis { a_km });
+    }
+    Ok((crate::constants::MU_EARTH / (a_km * a_km * a_km)).sqrt())
 }
 
 #[cfg(test)]
@@ -187,6 +259,11 @@ mod tests {
             aop_rad: 0.0,
             mean_anomaly_rad,
         }
+    }
+
+    /// Mean-element counterpart of [`make_elements`].
+    fn make_mean_elements(a_km: f64, e: f64, mean_anomaly_rad: f64) -> MeanElements {
+        MeanElements { a_km, e, i_rad: 0.0, raan_rad: 0.0, aop_rad: 0.0, mean_anomaly_rad }
     }
 
     // ---------------------------------------------------------------------------
@@ -350,14 +427,14 @@ mod tests {
     }
 
     // ---------------------------------------------------------------------------
-    // KeplerianElements::mean_arg_of_lat
+    // MeanElements::mean_arg_of_lat
     // ---------------------------------------------------------------------------
 
     /// u = ω + M, with result wrapped into [0, 2π).
     #[test]
     fn mean_arg_of_lat_basic_sum() {
         let eps = 1e-15;
-        let mut el = make_elements(7_000.0, 0.01, 1.0);
+        let mut el = make_mean_elements(7_000.0, 0.01, 1.0);
         el.aop_rad = 0.5;
         // u = 0.5 + 1.0 = 1.5
         let u = el.mean_arg_of_lat();
@@ -371,7 +448,7 @@ mod tests {
     #[test]
     fn mean_arg_of_lat_wraps_above_two_pi() {
         let eps = 1e-12;
-        let mut el = make_elements(7_000.0, 0.01, TWO_PI - 0.1);
+        let mut el = make_mean_elements(7_000.0, 0.01, TWO_PI - 0.1);
         el.aop_rad = 0.5;
         // ω + M = 0.5 + (2π - 0.1) = 2π + 0.4 → wraps to 0.4
         let u = el.mean_arg_of_lat();
@@ -385,7 +462,7 @@ mod tests {
     #[test]
     fn mean_arg_of_lat_zero() {
         let eps = 1e-15;
-        let el = make_elements(7_000.0, 0.01, 0.0);
+        let el = make_mean_elements(7_000.0, 0.01, 0.0);
         let u = el.mean_arg_of_lat();
         assert!(u < eps, "mean_arg_of_lat zero: expected 0, got {u}");
     }

@@ -12,7 +12,7 @@ use crate::constants::TWO_PI;
 use crate::elements::gve;
 use crate::mission::closest_approach::find_closest_approaches;
 use crate::propagation::propagator::{PropagatedState, PropagationError, PropagationModel};
-use crate::types::{KeplerianElements, QuasiNonsingularROE};
+use crate::types::{MeanElements, QuasiNonsingularROE};
 
 use super::types::{AvoidanceError, COLA_VERIFICATION_STEPS};
 
@@ -29,7 +29,7 @@ use super::types::{AvoidanceError, COLA_VERIFICATION_STEPS};
 /// # Arguments
 ///
 /// * `roe` — Deputy ROE state at leg departure (post-departure-burn).
-/// * `chief_mean` — Chief mean Keplerian elements at leg departure.
+/// * `chief_mean` — Chief mean elements at leg departure.
 /// * `departure_epoch` — Epoch of leg departure.
 /// * `tof_s` — Time of flight for the leg (seconds).
 /// * `dv_ric` — Avoidance delta-v in RIC frame (km/s).
@@ -47,7 +47,7 @@ use super::types::{AvoidanceError, COLA_VERIFICATION_STEPS};
 /// Returns [`AvoidanceError`] if propagation or POCA computation fails.
 pub(super) fn verify_avoidance(
     roe: &QuasiNonsingularROE,
-    chief_mean: &KeplerianElements,
+    chief_mean: &MeanElements,
     departure_epoch: Epoch,
     tof_s: f64,
     dv_ric: &Vector3<f64>,

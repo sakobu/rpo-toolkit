@@ -10,7 +10,7 @@ use nyx_space::dynamics::{Drag, Harmonics, PointMasses, SolarPressure};
 use nyx_space::io::gravity::HarmonicsMem;
 use nyx_space::md::prelude::{OrbitalDynamics, SpacecraftDynamics};
 
-use rpo_core::elements::keplerian_conversions::state_to_keplerian;
+use rpo_core::elements::mean_osculating::state_to_mean;
 use rpo_core::elements::roe::compute_roe;
 use rpo_core::propagation::propagator::DragConfig;
 use rpo_core::types::{SpacecraftConfig, StateVector};
@@ -34,7 +34,7 @@ const DMF_CANCEL_CHECK_STEP_S: f64 = 120.0;
 /// Algorithm:
 /// 1. Build full-physics dynamics for both chief and deputy
 /// 2. Propagate both for 2 orbital periods under full physics
-/// 3. Convert initial and final states to Keplerian elements
+/// 3. Convert initial and final states to mean elements
 /// 4. Compute QNS ROE at t=0 and t=T
 /// 5. Fit secular drift: rate = ΔROE / T
 /// 6. Return `DragConfig { da_dot, dex_dot, dey_dot }`
@@ -72,8 +72,8 @@ pub fn extract_dmf_rates(
     almanac: &Arc<Almanac>,
 ) -> Result<DragConfig, NyxBridgeError> {
     // Compute initial ROE
-    let chief_ke_0 = state_to_keplerian(chief_initial)?;
-    let deputy_ke_0 = state_to_keplerian(deputy_initial)?;
+    let chief_ke_0 = state_to_mean(chief_initial)?;
+    let deputy_ke_0 = state_to_mean(deputy_initial)?;
     let roe_0 = compute_roe(&chief_ke_0, &deputy_ke_0)?;
 
     // Propagation duration: 2 orbital periods
@@ -120,8 +120,8 @@ pub fn extract_dmf_rates_with_cancel(
     }
 
     // Compute initial ROE
-    let chief_ke_0 = state_to_keplerian(chief_initial)?;
-    let deputy_ke_0 = state_to_keplerian(deputy_initial)?;
+    let chief_ke_0 = state_to_mean(chief_initial)?;
+    let deputy_ke_0 = state_to_mean(deputy_initial)?;
     let roe_0 = compute_roe(&chief_ke_0, &deputy_ke_0)?;
 
     // Propagation duration: 2 orbital periods
@@ -194,8 +194,8 @@ fn compute_drag_rates(
     deputy_final: &StateVector,
     duration: f64,
 ) -> Result<DragConfig, NyxBridgeError> {
-    let chief_ke_f = state_to_keplerian(chief_final)?;
-    let deputy_ke_f = state_to_keplerian(deputy_final)?;
+    let chief_ke_f = state_to_mean(chief_final)?;
+    let deputy_ke_f = state_to_mean(deputy_final)?;
     let roe_f = compute_roe(&chief_ke_f, &deputy_ke_f)?;
 
     let rate_da = (roe_f.da - roe_0.da) / duration;

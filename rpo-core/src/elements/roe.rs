@@ -1,16 +1,16 @@
 //! Quasi-nonsingular relative orbital element (ROE) computation.
 
-use crate::constants::TWO_PI;
+use crate::constants::{INC_TOL, TWO_PI};
 use crate::elements::keplerian_conversions::ConversionError;
-use crate::types::{KeplerianElements, QuasiNonsingularROE};
+use crate::types::{MeanElements, QuasiNonsingularROE};
 
 /// Compute quasi-nonsingular relative orbital elements (Koenig Eq. 2).
 ///
 /// The ROEs are normalized by the chief semi-major axis.
 ///
 /// # Arguments
-/// * `chief` — chief Keplerian elements (provides normalization via `a_km`)
-/// * `deputy` — deputy Keplerian elements (must be at the same epoch as `chief`)
+/// * `chief` — chief mean elements (provides normalization via `a_km`)
+/// * `deputy` — deputy mean elements (must be at the same epoch as `chief`)
 ///
 /// # Invariants
 /// - `chief.a_km > 0` (used as normalizing denominator)
@@ -26,8 +26,8 @@ use crate::types::{KeplerianElements, QuasiNonsingularROE};
 /// Returns `ConversionError::KeplerFailure` if `chief.a_km <= 0` or `chief.e` is outside [0, 1).
 #[allow(clippy::similar_names)] // dex/dey/dix are standard QNS ROE component names
 pub fn compute_roe(
-    chief: &KeplerianElements,
-    deputy: &KeplerianElements,
+    chief: &MeanElements,
+    deputy: &MeanElements,
 ) -> Result<QuasiNonsingularROE, ConversionError> {
     chief.validate()?;
 
@@ -55,6 +55,39 @@ pub fn compute_roe(
         dix,
         diy,
     })
+}
+
+/// Mean elements of the deputy that has the given ROE relative to the chief.
+///
+/// Inverse of [`compute_roe`] (Koenig Eq. 2).
+///
+/// # Singularities
+///
+/// For near-equatorial chiefs (`|sin(i_c)| < INC_TOL`) the RAAN difference
+/// `δΩ = δiy / sin(i_c)` is undefined. The deputy then takes the chief's RAAN,
+/// which drops `δiy`, so that the result is a valid orbit instead of NaN.
+#[must_use]
+#[allow(clippy::similar_names)] // dex/dey/dix are standard QNS ROE component names
+pub fn deputy_from_roe(chief: &MeanElements, roe: &QuasiNonsingularROE) -> MeanElements {
+    let sin_i = chief.i_rad.sin();
+    let d_raan = if sin_i.abs() > INC_TOL { roe.diy / sin_i } else { 0.0 };
+
+    let (sin_aop, cos_aop) = chief.aop_rad.sin_cos();
+    let ex = chief.e * cos_aop + roe.dex;
+    let ey = chief.e * sin_aop + roe.dey;
+    let aop = ey.atan2(ex);
+
+    let lambda_c = chief.mean_anomaly_rad + chief.aop_rad;
+    let lambda_d = lambda_c + roe.dlambda - d_raan * chief.i_rad.cos();
+
+    MeanElements {
+        a_km: chief.a_km * (1.0 + roe.da),
+        e: ex.hypot(ey),
+        i_rad: chief.i_rad + roe.dix,
+        raan_rad: chief.raan_rad + d_raan,
+        aop_rad: aop.rem_euclid(TWO_PI),
+        mean_anomaly_rad: (lambda_d - aop).rem_euclid(TWO_PI),
+    }
 }
 
 /// Wrap angle to [-π, π].
@@ -106,7 +139,7 @@ mod tests {
 
     #[test]
     fn roe_negative_sma_returns_error() {
-        let chief = KeplerianElements {
+        let chief = MeanElements {
             a_km: -100.0,
             e: 0.001,
             i_rad: 0.5,
@@ -138,7 +171,7 @@ mod tests {
 
     #[test]
     fn roe_sma_offset() {
-        let chief = KeplerianElements {
+        let chief = MeanElements {
             a_km: 6786.0,
             e: 0.001,
             i_rad: 51.6_f64.to_radians(),
@@ -163,7 +196,7 @@ mod tests {
     /// This is the first test validating `compute_roe()` against published chief/deputy → ROE data.
     #[test]
     fn damico_table21_case1_compute_roe() {
-        use crate::test_helpers::{damico_table21_case1_roe, damico_table21_chief, deputy_from_roe};
+        use crate::test_helpers::{damico_table21_case1_roe, damico_table21_chief};
 
         let chief = damico_table21_chief();
         let expected_roe = damico_table21_case1_roe();
@@ -205,7 +238,7 @@ mod tests {
     /// Verify that δiy is still computed (no panic/NaN) but may lose precision.
     #[test]
     fn near_equatorial_diy_degrades() {
-        let chief = KeplerianElements {
+        let chief = MeanElements {
             a_km: 7000.0,
             e: 0.001,
             i_rad: 0.001_f64.to_radians(), // 0.001° ≈ near-equatorial
@@ -229,7 +262,7 @@ mod tests {
 
     #[test]
     fn roe_inclination_offset() {
-        let chief = KeplerianElements {
+        let chief = MeanElements {
             a_km: 6786.0,
             e: 0.001,
             i_rad: 51.6_f64.to_radians(),

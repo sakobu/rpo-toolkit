@@ -252,7 +252,7 @@ Covariance propagation, free-drift analysis, POCA (Point of Closest Approach) re
 | `resample_leg_trajectory`     | `ResampledTrajectory`     | yes      |
 
 ```typescript
-compute_mission_covariance(mission: WaypointMission, chief_at_arrival: KeplerianElements, navigation_accuracy: NavigationAccuracy, maneuver_uncertainty: ManeuverUncertainty | null | undefined, propagator: PropagatorChoice): MissionCovarianceReport
+compute_mission_covariance(mission: WaypointMission, chief_at_arrival: MeanElements, navigation_accuracy: NavigationAccuracy, maneuver_uncertainty: ManeuverUncertainty | null | undefined, propagator: PropagatorChoice): MissionCovarianceReport
 compute_free_drift_analysis(mission: WaypointMission, propagator: PropagatorChoice): FreeDriftResult | undefined
 compute_poca_analysis(mission: WaypointMission, propagator: PropagatorChoice): PocaResult | undefined
 compute_transit_safety(mission: WaypointMission, requirements: SafetyRequirements, propagator: PropagatorChoice): TransitSafetyResult
@@ -313,7 +313,7 @@ Safety analysis, COLA (Collision Avoidance) assessment, and avoidance maneuver c
 ```typescript
 compute_safety_analysis(mission: WaypointMission, safety: SafetyConfig | null | undefined, cola: ColaConfig | null | undefined, propagator: PropagatorChoice): SafetyAnalysis
 assess_cola(mission: WaypointMission, poca: ClosestApproach[][], propagator: PropagatorChoice, config: ColaConfig): ColaAssessment
-compute_avoidance(poca: ClosestApproach, roe: QuasiNonsingularROE, chief_mean: KeplerianElements, departure_epoch: string, tof_s: number, propagator: PropagatorChoice, config: ColaConfig): AvoidanceManeuver
+compute_avoidance(poca: ClosestApproach, roe: QuasiNonsingularROE, chief_mean: MeanElements, departure_epoch: string, tof_s: number, propagator: PropagatorChoice, config: ColaConfig): AvoidanceManeuver
 ```
 
 `compute_safety_analysis` is the all-in-one safety function: it computes free-drift analysis, POCA refinement, and optional COLA assessment in a single call. When `safety` is `null`/`undefined`, free-drift analysis, POCA refinement, and COLA assessment are all skipped (the returned `SafetyAnalysis` will have `undefined` for all fields). Pass a `SafetyConfig` to enable safety computation. When `cola` is `null`/`undefined`, avoidance maneuver computation is skipped.
@@ -343,7 +343,7 @@ try {
   const maneuver = compute_avoidance(
     poca, // ClosestApproach to mitigate
     roe, // deputy ROE at leg departure
-    chiefMean, // chief mean Keplerian elements
+    chiefMean, // chief mean elements
     "2024-01-01T01:00:00 UTC", // departure epoch (ISO 8601)
     5400.0, // leg time-of-flight (seconds)
     propagator,
@@ -430,9 +430,9 @@ Formation design enrichment: suggest safe-perch alternatives, apply them, and re
 ```typescript
 suggest_enrichment(transfer: TransferResult, input: MissionInput): EnrichmentSuggestion | undefined
 apply_perch_enrichment(transfer: TransferResult, suggestion: EnrichmentSuggestion): TransferResult
-accept_waypoint_enrichment(input: MissionInput, transfer: TransferResult, waypoint_index: number, enriched_roe: QuasiNonsingularROE, chief_at_waypoint: KeplerianElements): EnrichmentAcceptResult
-enrich_waypoint(position_ric_km: [number, number, number], velocity_ric_km_s: [number, number, number] | null, chief_mean: KeplerianElements, requirements: SafetyRequirements): EnrichedWaypoint
-roe_to_ric(roe: QuasiNonsingularROE, chief_mean: KeplerianElements): RICState
+accept_waypoint_enrichment(input: MissionInput, transfer: TransferResult, waypoint_index: number, enriched_roe: QuasiNonsingularROE, chief_at_waypoint: MeanElements): EnrichmentAcceptResult
+enrich_waypoint(position_ric_km: [number, number, number], velocity_ric_km_s: [number, number, number] | null, chief_mean: MeanElements, requirements: SafetyRequirements): EnrichedWaypoint
+roe_to_ric(roe: QuasiNonsingularROE, chief_mean: MeanElements): RICState
 ```
 
 `suggest_enrichment` checks whether perch enrichment is available for a given transfer and pipeline input. Returns `undefined` if safety requirements are not configured or enrichment is not applicable.

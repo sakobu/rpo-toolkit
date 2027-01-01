@@ -6,9 +6,10 @@
 
 use nalgebra::Vector3;
 
-use crate::constants::{INC_TOL, LAMBERT_ARC_SAMPLES, TWO_PI};
-use crate::elements::keplerian_conversions::{keplerian_to_state, ConversionError};
-use crate::elements::state_to_keplerian;
+use crate::constants::LAMBERT_ARC_SAMPLES;
+use crate::elements::keplerian_conversions::{state_to_keplerian, ConversionError};
+use crate::elements::mean_osculating::{mean_to_state, state_to_mean};
+use crate::elements::roe::deputy_from_roe;
 use crate::mission::config::ProximityConfig;
 use crate::mission::errors::MissionError;
 use crate::mission::formation::{EnrichmentSuggestion, SafetyRequirements};
@@ -22,7 +23,7 @@ use crate::propagation::lambert::{
     TransferDynamics,
 };
 use crate::propagation::propagator::PropagationError;
-use crate::types::{KeplerianElements, QuasiNonsingularROE, StateVector};
+use crate::types::{MeanElements, QuasiNonsingularROE, StateVector};
 
 use super::errors::PipelineError;
 use super::execute::{execute_mission_from_transfer, suggest_enrichment_from_parts};
@@ -40,8 +41,8 @@ use super::types::{
 /// # Caller must ensure
 ///
 /// - Both states represent bound orbits (`e < 1`, `a > 0`); violations
-///   surface from downstream [`state_to_keplerian`] /
-///   [`KeplerianElements::mean_motion`] as
+///   surface from downstream [`state_to_mean`] /
+///   [`MeanElements::mean_motion`] as
 ///   [`ConversionError::UnboundOrbit`].
 /// - `lambert_tof_s > 0` when used in the far-field regime; non-positive
 ///   TOF is rejected by [`solve_lambert_with_config`] as
@@ -80,21 +81,20 @@ pub fn plan_mission(
         }
         MissionPhase::FarField { .. } => {
             // The perch is defined relative to where the chief really is at
-            // arrival, so the chief is flown with J2 as well. The elements are
-            // osculating, like those of a proximity mission's input states.
+            // arrival, so the chief is flown with J2 as well.
             let chief_arrival = propagate_j2_numerical(chief, lambert_tof_s, 1)?
                 .pop()
                 .unwrap_or(*chief);
-            let chief_ke_arrival = state_to_keplerian(&chief_arrival)?;
+            let chief_mean_arrival = state_to_mean(&chief_arrival)?;
 
-            let perch_roe = perch_to_roe(perch, &chief_ke_arrival)?;
+            let perch_roe = perch_to_roe(perch, &chief_mean_arrival)?;
 
             let arrival_epoch =
                 deputy.epoch + hifitime::Duration::from_seconds(lambert_tof_s);
             let transfer = solve_transfer_to_perch(
                 deputy,
                 &perch_roe,
-                &chief_ke_arrival,
+                &chief_mean_arrival,
                 arrival_epoch,
                 lambert_config,
             )?;
@@ -103,7 +103,7 @@ pub fn plan_mission(
                 phase,
                 transfer: Some(transfer),
                 perch_roe,
-                chief_at_arrival: chief_ke_arrival,
+                chief_at_arrival: chief_mean_arrival,
             })
         }
     }
@@ -113,12 +113,12 @@ pub fn plan_mission(
 fn solve_transfer_to_perch(
     deputy: &StateVector,
     perch_roe: &QuasiNonsingularROE,
-    chief_at_arrival: &KeplerianElements,
+    chief_at_arrival: &MeanElements,
     arrival_epoch: hifitime::Epoch,
     lambert_config: &LambertConfig,
 ) -> Result<LambertTransfer, MissionError> {
-    let target_ke = perch_roe_to_keplerian(perch_roe, chief_at_arrival);
-    let target_state = keplerian_to_state(&target_ke, arrival_epoch)?;
+    let target = deputy_from_roe(chief_at_arrival, perch_roe);
+    let target_state = mean_to_state(&target, arrival_epoch)?;
     let guess = solve_lambert_with_config(deputy, &target_state, lambert_config)?;
     Ok(correct_if_flyable(guess)?)
 }
@@ -199,57 +199,6 @@ fn sample_arc(
     }
 }
 
-/// Convert a perch ROE state back to absolute Keplerian elements.
-///
-/// Inverts the QNS ROE definition (Koenig Eq. 2 / D'Amico Eq. 2.2).
-///
-/// # Singularities
-///
-/// For near-equatorial chief orbits (`|sin(i_c)| < INC_TOL`) the RAAN
-/// inversion `δΩ = δiy / sin(i_c)` is undefined; this function falls back
-/// to `chief.raan_rad`, which **silently drops the deputy's `δiy`
-/// component**. The lossy fallback is acceptable for the targeting
-/// pipeline because near-equatorial chiefs are explicitly out of the
-/// supported regime (mission planner targets LEO+); the fallback produces
-/// a valid Keplerian state instead of NaN, which keeps Lambert inputs
-/// well-posed.
-#[allow(clippy::similar_names)]
-fn perch_roe_to_keplerian(
-    roe: &QuasiNonsingularROE,
-    chief: &KeplerianElements,
-) -> KeplerianElements {
-    let a = chief.a_km * (1.0 + roe.da);
-    let i = chief.i_rad + roe.dix;
-
-    let (sin_aop, cos_aop) = chief.aop_rad.sin_cos();
-    let ecc_x_chief = chief.e * cos_aop;
-    let ecc_y_chief = chief.e * sin_aop;
-    let ecc_x_dep = ecc_x_chief + roe.dex;
-    let ecc_y_dep = ecc_y_chief + roe.dey;
-    let e = (ecc_x_dep * ecc_x_dep + ecc_y_dep * ecc_y_dep).sqrt();
-    let aop = ecc_y_dep.atan2(ecc_x_dep).rem_euclid(TWO_PI);
-
-    let raan = if chief.i_rad.sin().abs() > INC_TOL {
-        chief.raan_rad + roe.diy / chief.i_rad.sin()
-    } else {
-        chief.raan_rad
-    };
-
-    let d_raan = raan - chief.raan_rad;
-    let lambda_c = chief.mean_anomaly_rad + chief.aop_rad;
-    let lambda_d = roe.dlambda + lambda_c - d_raan * chief.i_rad.cos();
-    let mean_anomaly = (lambda_d - aop).rem_euclid(TWO_PI);
-
-    KeplerianElements {
-        a_km: a,
-        e,
-        i_rad: i,
-        raan_rad: raan,
-        aop_rad: aop,
-        mean_anomaly_rad: mean_anomaly,
-    }
-}
-
 /// Classify separation, solve Lambert if far-field, compute perch ECI states.
 ///
 /// First phase of the mission pipeline. Promoted from `rpo-nyx` since the
@@ -312,11 +261,11 @@ struct FarFieldOutputs {
 fn build_far_field_outputs(
     input: &TransferComputationInput,
     transfer: &LambertTransfer,
-    chief_at_arrival: &KeplerianElements,
+    chief_at_arrival: &MeanElements,
 ) -> Result<FarFieldOutputs, PipelineError> {
     let arrival_epoch =
         input.chief.epoch + hifitime::Duration::from_seconds(input.lambert_tof_s);
-    let chief_at_arrival = keplerian_to_state(chief_at_arrival, arrival_epoch)?;
+    let chief_at_arrival = mean_to_state(chief_at_arrival, arrival_epoch)?;
 
     let (arc_samples_eci_km, arc_sampling_error) = sample_arc(transfer);
 
@@ -436,7 +385,8 @@ pub fn execute_mission(input: &PipelineInput) -> Result<PipelineOutput, Pipeline
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::elements::keplerian_conversions::keplerian_to_state;
+    use crate::elements::eci_ric_dcm::eci_to_ric_relative;
+    use crate::elements::mean_osculating::mean_to_state;
     use crate::elements::roe::compute_roe;
     use crate::mission::config::MissionConfig;
     use crate::mission::errors::MissionError;
@@ -496,6 +446,9 @@ mod tests {
     /// Time of flight that gives the sample states a low-cost, one-revolution
     /// long-way transfer (seconds).
     const SAMPLE_MULTI_REV_TOF_S: f64 = 10_000.0;
+    /// Largest along-track drift per orbit of a hold at the 5 km perch under J2
+    /// (km). Aimed at osculating instead of mean elements it is 14 to 80 m.
+    const HOLD_DRIFT_TOL_KM: f64 = 2e-4;
     /// Step for the independent reference integrator (s).
     const REFERENCE_STEP_S: f64 = 1.0;
     /// Arc endpoint agreement with Lambert departure/arrival positions (km).
@@ -571,8 +524,8 @@ mod tests {
         deputy_ke.a_km += FAR_FIELD_INPUT_SMA_OFFSET_KM;
         deputy_ke.mean_anomaly_rad += FAR_FIELD_INPUT_PHASE_OFFSET_RAD;
 
-        let chief = keplerian_to_state(&chief_ke, epoch).unwrap();
-        let deputy = keplerian_to_state(&deputy_ke, epoch).unwrap();
+        let chief = mean_to_state(&chief_ke, epoch).unwrap();
+        let deputy = mean_to_state(&deputy_ke, epoch).unwrap();
 
         wrap_mission(MissionInput {
             chief,
@@ -624,8 +577,8 @@ mod tests {
         deputy_ke.a_km += PROXIMITY_SMA_OFFSET_KM;
         deputy_ke.mean_anomaly_rad += PROXIMITY_PHASE_OFFSET_RAD;
 
-        let chief = keplerian_to_state(&chief_ke, epoch).unwrap();
-        let deputy = keplerian_to_state(&deputy_ke, epoch).unwrap();
+        let chief = mean_to_state(&chief_ke, epoch).unwrap();
+        let deputy = mean_to_state(&deputy_ke, epoch).unwrap();
 
         wrap_mission(MissionInput {
             chief,
@@ -655,8 +608,8 @@ mod tests {
         input
     }
 
-    fn far_field_deputy_ke(chief_ke: KeplerianElements) -> KeplerianElements {
-        KeplerianElements {
+    fn far_field_deputy_ke(chief_ke: MeanElements) -> MeanElements {
+        MeanElements {
             a_km: chief_ke.a_km + FAR_FIELD_SMA_OFFSET_KM,
             e: FAR_FIELD_ECCENTRICITY,
             i_rad: chief_ke.i_rad + FAR_FIELD_INC_OFFSET_RAD,
@@ -675,8 +628,26 @@ mod tests {
 
     // ---- plan_mission tests (moved from rpo-nyx::pipeline::planning) ----
 
+    /// The delivered state is a hold: with no further burns the deputy stays at
+    /// the perch, wherever in the orbit it arrives.
     #[test]
-    fn perch_roe_to_keplerian_roundtrip() {
+    fn deputy_holds_at_the_perch_under_j2() {
+        for tof_s in [1800.0, 2700.0, 3600.0, 4500.0, 5400.0] {
+            let result =
+                compute_transfer(&sample_transfer_input(tof_s, TransferDirection::Auto, 0)).unwrap();
+            let period_s = result.plan.chief_at_arrival.period().unwrap();
+            let fly = |state| rk4_j2_propagate(state, period_s, REFERENCE_STEP_S);
+            let in_track_km = |chief: &StateVector, deputy: &StateVector| {
+                eci_to_ric_relative(chief, deputy).unwrap().position_ric_km.y
+            };
+            let (chief, deputy) = (&result.perch_chief, &result.perch_deputy);
+            let drift_km = in_track_km(&fly(chief), &fly(deputy)) - in_track_km(chief, deputy);
+            assert!(drift_km.abs() < HOLD_DRIFT_TOL_KM, "{tof_s} s: {drift_km} km");
+        }
+    }
+
+    #[test]
+    fn perch_roe_to_mean_elements_roundtrip() {
         let chief = iss_like_elements();
         let original_roe = QuasiNonsingularROE {
             da: 1.0 / chief.a_km,
@@ -687,7 +658,7 @@ mod tests {
             diy: 0.0003,
         };
 
-        let deputy_ke = perch_roe_to_keplerian(&original_roe, &chief);
+        let deputy_ke = deputy_from_roe(&chief, &original_roe);
         let recovered = compute_roe(&chief, &deputy_ke).unwrap();
 
         for (label, l, r) in [
@@ -711,8 +682,8 @@ mod tests {
         let chief_ke = iss_like_elements();
         let deputy_ke = far_field_deputy_ke(chief_ke);
 
-        let chief = keplerian_to_state(&chief_ke, epoch).unwrap();
-        let deputy = keplerian_to_state(&deputy_ke, epoch).unwrap();
+        let chief = mean_to_state(&chief_ke, epoch).unwrap();
+        let deputy = mean_to_state(&deputy_ke, epoch).unwrap();
         let perch = PerchGeometry::VBar { along_track_km: FAR_FIELD_PERCH_ALONG_TRACK_KM };
 
         let plan = plan_mission(
@@ -733,15 +704,15 @@ mod tests {
         );
     }
 
-    fn run_proximity_plan_mission(perch: &PerchGeometry) -> (MissionPlan, KeplerianElements) {
+    fn run_proximity_plan_mission(perch: &PerchGeometry) -> (MissionPlan, MeanElements) {
         let epoch = test_epoch();
         let chief_ke = iss_like_elements();
         let mut deputy_ke = chief_ke;
         deputy_ke.a_km += PROXIMITY_SMA_OFFSET_KM;
         deputy_ke.mean_anomaly_rad += PROXIMITY_PHASE_OFFSET_RAD;
 
-        let chief = keplerian_to_state(&chief_ke, epoch).unwrap();
-        let deputy = keplerian_to_state(&deputy_ke, epoch).unwrap();
+        let chief = mean_to_state(&chief_ke, epoch).unwrap();
+        let deputy = mean_to_state(&deputy_ke, epoch).unwrap();
 
         let plan = plan_mission(
             &chief,
@@ -788,8 +759,8 @@ mod tests {
         let mut deputy_ke = chief_ke;
         deputy_ke.a_km += PROXIMITY_SMA_OFFSET_KM;
 
-        let chief = keplerian_to_state(&chief_ke, epoch).unwrap();
-        let deputy = keplerian_to_state(&deputy_ke, epoch).unwrap();
+        let chief = mean_to_state(&chief_ke, epoch).unwrap();
+        let deputy = mean_to_state(&deputy_ke, epoch).unwrap();
         let perch = PerchGeometry::VBar { along_track_km: FAR_FIELD_PERCH_ALONG_TRACK_KM };
 
         let plan = plan_mission(
@@ -817,8 +788,8 @@ mod tests {
         let chief_ke = iss_like_elements();
         let deputy_ke = far_field_deputy_ke(chief_ke);
 
-        let chief = keplerian_to_state(&chief_ke, epoch).unwrap();
-        let deputy = keplerian_to_state(&deputy_ke, epoch).unwrap();
+        let chief = mean_to_state(&chief_ke, epoch).unwrap();
+        let deputy = mean_to_state(&deputy_ke, epoch).unwrap();
         let perch = PerchGeometry::VBar { along_track_km: FAR_FIELD_PERCH_ALONG_TRACK_KM };
         let tof_s = MULTI_REV_LAMBERT_TOF_S;
 
@@ -865,8 +836,8 @@ mod tests {
         let chief_ke = iss_like_elements();
         let deputy_ke = far_field_deputy_ke(chief_ke);
 
-        let chief = keplerian_to_state(&chief_ke, epoch).unwrap();
-        let deputy = keplerian_to_state(&deputy_ke, epoch).unwrap();
+        let chief = mean_to_state(&chief_ke, epoch).unwrap();
+        let deputy = mean_to_state(&deputy_ke, epoch).unwrap();
         let perch = PerchGeometry::VBar { along_track_km: FAR_FIELD_PERCH_ALONG_TRACK_KM };
 
         let plan = plan_mission(
@@ -897,8 +868,8 @@ mod tests {
         let mut deputy_ke = chief_ke;
         deputy_ke.a_km += PROXIMITY_SMA_OFFSET_KM;
 
-        let chief = keplerian_to_state(&chief_ke, epoch).unwrap();
-        let deputy = keplerian_to_state(&deputy_ke, epoch).unwrap();
+        let chief = mean_to_state(&chief_ke, epoch).unwrap();
+        let deputy = mean_to_state(&deputy_ke, epoch).unwrap();
         let perch = PerchGeometry::VBar { along_track_km: FAR_FIELD_PERCH_ALONG_TRACK_KM };
 
         let plan = plan_mission(
@@ -999,7 +970,7 @@ mod tests {
                 ..far_field_deputy()
             },
             feasibility: TransferFeasibility::SubSurface { periapsis_altitude_km: -6000.0 },
-            ..solve_lambert(&far_field_deputy(), &keplerian_to_state(
+            ..solve_lambert(&far_field_deputy(), &mean_to_state(
                 &iss_like_elements(),
                 far_field_deputy().epoch + hifitime::Duration::from_seconds(TEST_LAMBERT_TOF_S),
             ).unwrap()).unwrap()
@@ -1179,8 +1150,8 @@ mod tests {
     /// the perch the waypoint plan starts from, as `a * |delta ROE|`. Computed in
     /// orbital elements so linearization error does not enter.
     fn perch_handoff_gap_km(transfer: &TransferResult) -> f64 {
-        let chief = state_to_keplerian(&transfer.perch_chief).unwrap();
-        let deputy = state_to_keplerian(&transfer.perch_deputy).unwrap();
+        let chief = state_to_mean(&transfer.perch_chief).unwrap();
+        let deputy = state_to_mean(&transfer.perch_deputy).unwrap();
         let delivered = compute_roe(&chief, &deputy).unwrap();
         chief.a_km * (delivered.to_vector() - transfer.plan.perch_roe.to_vector()).norm()
     }

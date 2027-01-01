@@ -8,6 +8,7 @@ use rand_chacha::ChaCha20Rng;
 use rpo_core::constants::{MC_DEFAULT_COLLISION_THRESHOLD_KM, MIN_SPACECRAFT_MASS_KG};
 use rpo_core::elements::eci_ric_dcm::{eci_to_ric_dcm, eci_to_ric_relative};
 use rpo_core::elements::keplerian_conversions::state_to_keplerian;
+use rpo_core::elements::mean_osculating::state_to_mean;
 use rpo_core::elements::roe::compute_roe;
 use rpo_core::mission::config::{MissionConfig, SafetyConfig};
 use rpo_core::mission::errors::MissionError;
@@ -334,11 +335,6 @@ pub(crate) fn run_single_sample(
     )?;
 
     // Phase 5: Safety analysis + result packaging
-    // Note: nyx provides osculating ECI states, so ROE (and e/i separation)
-    // are computed from osculating elements. The passive safety metric
-    // (D'Amico Eq. 2.22) is orbit-averaged and designed for mean elements;
-    // osculating input adds short-period noise but does not affect operational
-    // safety metrics (3D distance, R/C distance).
     let safety_states = build_nyx_safety_states(&prop_result.safety_pairs)?;
     let safety = analyze_trajectory_safety(&safety_states).ok();
 
@@ -361,7 +357,7 @@ pub(crate) fn run_single_sample(
 /// a new mission plan with updated Δvs.
 ///
 /// # Invariants
-/// - `chief` and `dispersed_deputy` must be convertible to Keplerian elements
+/// - `chief` and `dispersed_deputy` must be convertible to mean elements
 ///   (bound orbits, non-degenerate position vectors).
 /// - `nominal_mission.legs` must be non-empty.
 ///
@@ -376,8 +372,8 @@ fn retarget_from_dispersed(
     mission_config: &MissionConfig,
     propagator: &PropagationModel,
 ) -> Result<WaypointMission, MissionError> {
-    let chief_ke = state_to_keplerian(chief).map_err(MissionError::Conversion)?;
-    let deputy_ke = state_to_keplerian(dispersed_deputy).map_err(MissionError::Conversion)?;
+    let chief_ke = state_to_mean(chief).map_err(MissionError::Conversion)?;
+    let deputy_ke = state_to_mean(dispersed_deputy).map_err(MissionError::Conversion)?;
     let roe = compute_roe(&chief_ke, &deputy_ke).map_err(MissionError::Conversion)?;
 
     let departure = DepartureState {

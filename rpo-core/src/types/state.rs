@@ -4,7 +4,7 @@ use hifitime::Epoch;
 use nalgebra::Vector3;
 use serde::{Deserialize, Serialize};
 
-use super::elements::KeplerianElements;
+use super::elements::MeanElements;
 use super::roe::QuasiNonsingularROE;
 
 /// ECI J2000 state vector (position in km, velocity in km/s)
@@ -94,8 +94,8 @@ pub struct GeodeticCoord {
 pub struct DepartureState {
     /// Deputy quasi-nonsingular ROE relative to chief
     pub roe: QuasiNonsingularROE,
-    /// Chief mean Keplerian elements
-    pub chief: KeplerianElements,
+    /// Chief mean elements
+    pub chief: MeanElements,
     /// Epoch of this state
     #[serde(with = "epoch_serde")]
     #[cfg_attr(feature = "wasm", tsify(type = "string"))]

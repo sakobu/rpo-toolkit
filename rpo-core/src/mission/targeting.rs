@@ -9,7 +9,7 @@ use nalgebra::{SMatrix, Vector3};
 use crate::elements::gve::apply_maneuver;
 use crate::elements::roe_to_ric::{compute_t_velocity, ric_position_to_roe};
 use crate::propagation::propagator::{PropagatedState, PropagationModel};
-use crate::types::{DepartureState, KeplerianElements, QuasiNonsingularROE};
+use crate::types::{DepartureState, MeanElements, QuasiNonsingularROE};
 
 use super::config::{TargetingConfig, TofOptConfig};
 use super::errors::MissionError;
@@ -116,7 +116,6 @@ impl ArrivalVelocityStrategy {
 /// # Invariants
 /// - `tof_s > 0` (non-positive TOF produces undefined propagation)
 /// - `departure.chief.a_km > 0` and `0 <= departure.chief.e < 1`
-/// - `departure.chief` must be **mean** Keplerian elements
 /// - Near-circular assumption: `T_pos` pseudoinverse accuracy degrades for `e > 0.1`
 ///
 /// # Errors
@@ -152,7 +151,7 @@ fn clamp_dv(dv: &Vector3<f64>, cap: f64) -> Vector3<f64> {
 /// For short transfers (`n*t < CW_SHORT_TRANSFER_NT`) uses linear approximation;
 /// for longer transfers uses full CW STM inversion.
 fn cw_initial_guess(
-    chief: &KeplerianElements,
+    chief: &MeanElements,
     target_pos: &Vector3<f64>,
     target_vel: &Vector3<f64>,
     tof_s: f64,
@@ -213,7 +212,7 @@ fn forward_model(
 /// Uses the J2 STM regardless of propagator type (exact for J2,
 /// excellent approximation for J2+drag over typical 1-3 period legs).
 fn compute_analytical_jacobian(
-    chief_dep: &KeplerianElements,
+    chief_dep: &MeanElements,
     tof_s: f64,
 ) -> Result<SMatrix<f64, 3, 3>, MissionError> {
     let j2p = crate::propagation::j2_params::compute_j2_params(chief_dep)?;
@@ -251,7 +250,6 @@ struct ConvergedSolution {
 /// # Invariants
 /// - `tof_s > 0` (non-positive TOF produces undefined propagation)
 /// - `departure.chief.a_km > 0` and `0 <= departure.chief.e < 1`
-/// - `departure.chief` must be **mean** Keplerian elements, not osculating
 /// - `config.max_iterations > 0`
 /// - CW STM is singular at integer orbital periods for radial/cross-track
 ///   targets; use non-integer period TOFs to avoid singular Jacobian
@@ -334,7 +332,6 @@ fn newton_raphson_solve(
 /// # Invariants
 /// - `tof_s > 0` (non-positive TOF produces undefined propagation)
 /// - `departure.chief.a_km > 0` and `0 <= departure.chief.e < 1`
-/// - `departure.chief` must be **mean** Keplerian elements, not osculating
 /// - `config.max_iterations > 0`
 /// - CW STM is singular at integer orbital periods for radial/cross-track
 ///   targets; use non-integer period TOFs to avoid singular Jacobian
@@ -442,7 +439,6 @@ fn build_leg(
 ///
 /// # Invariants
 /// - `departure.chief.a_km > 0` and `0 <= departure.chief.e < 1`
-/// - `departure.chief` must be **mean** Keplerian elements, not osculating
 /// - `tof_config.min_periods > 0` and `tof_config.max_periods > tof_config.min_periods`
 /// - `tof_config.num_starts > 0`
 ///

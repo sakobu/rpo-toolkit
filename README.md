@@ -162,7 +162,7 @@ Analytical engine benchmarks (Apple M-series, single core, `cargo bench -p rpo-c
 | `roe_to_ric`              | 7.5 ns  | ROE -> RIC mapping                           |
 | `analyze_safety`          | 12.8 ns | passive safety analysis                      |
 | `propagate_j2_drag_stm`   | 87.3 ns | J2+drag STM propagation (1 orbit)            |
-| `classify_separation`     | 133 ns  | ECI -> Keplerian -> ROE -> classify          |
+| `classify_separation`     | 133 ns  | ECI -> mean elements -> ROE -> classify      |
 | `find_closest_approaches` | 4.0 us  | Brent-refined POCA (1 leg)                   |
 | `solve_leg`               | 14.6 us | Newton-Raphson dv targeting (1 leg)          |
 | `assess_cola`             | 39.0 us | COLA assessment (2-leg mission)              |
@@ -202,7 +202,7 @@ For the full pipeline (classify -> Lambert -> waypoints -> covariance -> eclipse
 
 ```rust
 use rpo_core::prelude::*;
-use rpo_core::elements::{state_to_keplerian, compute_roe};
+use rpo_core::elements::{compute_roe, state_to_mean};
 use rpo_core::mission::ProximityConfig;
 use nalgebra::Vector3;
 
@@ -210,10 +210,10 @@ use nalgebra::Vector3;
 // (see examples/mission.json for a ~300 m formation at ISS altitude)
 
 let phase = classify_separation(&chief, &deputy, &ProximityConfig::default())?;
-let chief_elements = state_to_keplerian(&chief)?;
+let chief_mean = state_to_mean(&chief)?;
 let departure = DepartureState {
-    roe: compute_roe(&chief_elements, &state_to_keplerian(&deputy)?)?,
-    chief: chief_elements,
+    roe: compute_roe(&chief_mean, &state_to_mean(&deputy)?)?,
+    chief: chief_mean,
     epoch: chief.epoch,
 };
 let waypoints = vec![Waypoint {

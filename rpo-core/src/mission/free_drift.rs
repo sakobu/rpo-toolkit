@@ -23,7 +23,7 @@ use crate::mission::safety::{analyze_trajectory_safety, SafetyError};
 use crate::mission::types::SafetyMetrics;
 use crate::propagation::j2_params::compute_j2_params;
 use crate::propagation::propagator::{PropagatedState, PropagationError, PropagationModel};
-use crate::types::{KeplerianElements, QuasiNonsingularROE};
+use crate::types::{MeanElements, QuasiNonsingularROE};
 
 // ---------------------------------------------------------------------------
 // Types
@@ -86,7 +86,7 @@ const BOUNDED_MOTION_DA_DIVISOR: f64 = 7.0;
 ///
 /// # Arguments
 /// * `roe` - Quasi-nonsingular ROE state (dimensionless components)
-/// * `chief` - Chief mean Keplerian elements
+/// * `chief` - Chief mean elements
 ///
 /// # References
 /// - D'Amico Eq. 2.33: closed orbit condition under J2
@@ -110,7 +110,7 @@ const BOUNDED_MOTION_DA_DIVISOR: f64 = 7.0;
 /// (e.g. `e >= 1` or `a_km <= 0`).
 pub fn bounded_motion_residual(
     roe: &QuasiNonsingularROE,
-    chief: &KeplerianElements,
+    chief: &MeanElements,
 ) -> Result<f64, PropagationError> {
     // Reuse J2Params for η, sin_i, cos_i validation
     let j2p = compute_j2_params(chief)?;
@@ -136,7 +136,7 @@ pub fn bounded_motion_residual(
 ///
 /// # Arguments
 /// * `departure_roe` - Pre-burn ROE state (before departure maneuver)
-/// * `chief_mean` - Chief mean Keplerian elements at departure epoch
+/// * `chief_mean` - Chief mean elements at departure epoch
 /// * `departure_epoch` - Epoch of the (skipped) departure burn
 /// * `tof_s` - Time of flight for the leg (seconds)
 /// * `model` - Propagation model (J2 or J2+drag)
@@ -164,7 +164,7 @@ pub fn bounded_motion_residual(
 /// - `FreeDriftError::Safety`: trajectory safety analysis failed
 pub fn compute_free_drift(
     departure_roe: &QuasiNonsingularROE,
-    chief_mean: &KeplerianElements,
+    chief_mean: &MeanElements,
     departure_epoch: Epoch,
     tof_s: f64,
     model: &PropagationModel,

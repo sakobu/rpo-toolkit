@@ -24,7 +24,7 @@ use crate::mission::safety::{compute_ei_separation, EiSeparation};
 use crate::propagation::j2_params::compute_j2_params;
 use crate::propagation::propagator::PropagatedState;
 use crate::propagation::stm::propagate_roe_stm;
-use crate::types::{KeplerianElements, QuasiNonsingularROE};
+use crate::types::{MeanElements, QuasiNonsingularROE};
 
 use super::safety_envelope::{enrich_waypoint, enrich_waypoint_with_pre_rotation};
 use super::types::DriftCompensationStatus;
@@ -184,7 +184,7 @@ pub fn assess_transit_safety(
 /// - D'Amico Eq. 2.22 (e/i separation)
 pub(crate) fn ei_separation_after(
     roe: &QuasiNonsingularROE,
-    chief_mean: &KeplerianElements,
+    chief_mean: &MeanElements,
     dt_s: f64,
 ) -> Result<EiSeparation, FormationDesignError> {
     let (prop_roe, prop_chief) = propagate_roe_stm(roe, chief_mean, dt_s)?;
@@ -243,7 +243,7 @@ pub(crate) fn ei_separation_after(
 #[must_use = "drift compensation result should be inspected"]
 pub fn enrich_with_drift_compensation(
     position_ric_km: &Vector3<f64>,
-    chief_mean: &KeplerianElements,
+    chief_mean: &MeanElements,
     tof_s: f64,
     requirements: &SafetyRequirements,
 ) -> Result<(EnrichedWaypoint, DriftCompensationStatus), FormationDesignError> {
@@ -302,7 +302,7 @@ mod tests {
     /// to encode the mid-transit semantics.
     fn predict_compensated_ei(
         compensated_roe: &QuasiNonsingularROE,
-        departure_chief: &KeplerianElements,
+        departure_chief: &MeanElements,
         tof_s: f64,
     ) -> Result<EiSeparation, FormationDesignError> {
         ei_separation_after(compensated_roe, departure_chief, tof_s / 2.0)
@@ -549,7 +549,7 @@ mod tests {
     fn drift_compensation_skipped_near_critical_inclination() {
         // Critical inclination: i = acos(1/sqrt(5)) ~ 63.4349 deg
         let critical_i_rad = (1.0_f64 / 5.0_f64.sqrt()).acos();
-        let chief = KeplerianElements {
+        let chief = MeanElements {
             a_km: 7078.135,
             e: 0.001,
             i_rad: critical_i_rad,
@@ -636,7 +636,7 @@ mod tests {
     #[test]
     fn near_critical_inclination_aop_dot_near_zero() {
         let critical_i_rad = (1.0_f64 / 5.0_f64.sqrt()).acos();
-        let chief = KeplerianElements {
+        let chief = MeanElements {
             a_km: 7078.135,
             e: 0.001,
             i_rad: critical_i_rad,

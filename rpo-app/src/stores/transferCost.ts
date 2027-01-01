@@ -2,7 +2,7 @@ import { create } from 'zustand';
 
 import { match } from '@railway-ts/pipelines/result';
 
-import type { KeplerianElements } from 'rpo-wasm';
+import type { MeanElements } from 'rpo-wasm';
 
 import { REVOLUTIONS_MAX } from '@/features/transfer/lambertRequest';
 import { computeTransfer, type ComputeTransferInput } from '@/wasm/transfer';
@@ -29,17 +29,17 @@ const EARTH_MU_KM3_S2 = 398_600.4418;
 /// Points between two redraws. Each costs about 10 ms.
 const REDRAW_EVERY = 8;
 
-const periodS = ({ a_km }: KeplerianElements): number =>
+const periodS = ({ a_km }: MeanElements): number =>
   2 * Math.PI * Math.sqrt(a_km ** 3 / EARTH_MU_KM3_S2);
 
 /// Past this the revolution limit keeps the deputy from circling often enough,
 /// and every transfer gets expensive.
-const longestTofS = (chief: KeplerianElements): number =>
+const longestTofS = (chief: MeanElements): number =>
   Math.ceil(((REVOLUTIONS_MAX + 1) * periodS(chief)) / STEP_S) * STEP_S;
 
 /// The cheapest count is the number of whole orbits that fit the flight time, or
 /// one less. Solving only those two keeps the sweep short.
-function candidateRevolutions(tofS: number, chief: KeplerianElements): number[] {
+function candidateRevolutions(tofS: number, chief: MeanElements): number[] {
   const whole = Math.min(REVOLUTIONS_MAX, Math.floor(tofS / periodS(chief)));
   return whole === 0 ? [0] : [whole - 1, whole];
 }
@@ -68,7 +68,7 @@ export const cheapest = (points: readonly CostPoint[]): CostPoint | null =>
  * Solve the transfer over the useful range of flight times, one at a time so the
  * page stays responsive. Returns a function that stops it.
  */
-export function sweepTransferCost(input: CostSweepInput, chief: KeplerianElements): () => void {
+export function sweepTransferCost(input: CostSweepInput, chief: MeanElements): () => void {
   const count = Math.floor((longestTofS(chief) - SHORTEST_TOF_S) / STEP_S) + 1;
   const found: CostPoint[] = [];
   let timer: ReturnType<typeof setTimeout>;
