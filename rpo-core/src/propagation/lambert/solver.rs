@@ -54,7 +54,7 @@ pub fn solve_lambert(
 ///
 /// For `config.revolutions == 0`, returns the single-revolution transfer for
 /// the requested direction. For `config.revolutions == N >= 1`, returns the
-/// long-period (low-energy) branch of the M=N multi-revolution family.
+/// lower-Δv transfer of the two in the M=N multi-revolution family.
 ///
 /// `TransferDirection::Auto` runs the solver in both `ShortWay` and `LongWay`
 /// configurations and returns whichever produced the lower total Δv. If only
@@ -188,8 +188,11 @@ pub fn solve_lambert_branches(
     Ok(combined)
 }
 
-/// Solve a single direction (Short or Long) given a pre-built geometry, and
-/// pick the branch matching `revolutions`.
+/// Solve a single direction (Short or Long) given a pre-built geometry, for
+/// exactly `revolutions` complete revolutions.
+///
+/// A multi-revolution count has two roots. Either one can be the cheap transfer,
+/// so build both and keep the lower total delta-v.
 fn solve_with_geometry(
     geom: &Geometry,
     departure: &StateVector,
@@ -198,22 +201,36 @@ fn solve_with_geometry(
     direction: TransferDirection,
     revolutions: u8,
 ) -> Result<LambertTransfer, LambertError> {
-    let root = if revolutions == 0 {
-        find_xy_single(geom)?
-    } else {
-        let roots = find_xy_branches(geom, u32::from(revolutions))?;
-        match select_branch(&roots, revolutions) {
-            BranchSelection::Found(r) => r,
-            BranchSelection::Missing { max_feasible } => {
-                return Err(LambertError::NoSolutionForRevolutions {
-                    requested: revolutions,
-                    max_feasible,
-                });
-            }
-        }
-    };
+    let build = |root: &Root| build_transfer(geom, root, departure, arrival, tof_s, direction);
 
-    build_transfer(geom, &root, departure, arrival, tof_s, direction)
+    if revolutions == 0 {
+        return build(&find_xy_single(geom)?);
+    }
+
+    let roots = find_xy_branches(geom, u32::from(revolutions))?;
+    roots
+        .iter()
+        .filter(|root| root.n_revs == u32::from(revolutions))
+        .map(build)
+        .reduce(|best, next| match (best, next) {
+            (Ok(a), Ok(b)) => Ok(if a.total_dv_km_s <= b.total_dv_km_s { a } else { b }),
+            (Err(e), _) | (_, Err(e)) => Err(e),
+        })
+        .unwrap_or_else(|| {
+            Err(LambertError::NoSolutionForRevolutions {
+                requested: revolutions,
+                max_feasible: max_revolutions(&roots, revolutions),
+            })
+        })
+}
+
+/// Highest revolution count in `roots`, which were searched up to `requested`.
+fn max_revolutions(roots: &[Root], requested: u8) -> u8 {
+    roots
+        .iter()
+        .map(|root| root.n_revs)
+        .max()
+        .map_or(0, |max| u8::try_from(max).unwrap_or(requested))
 }
 
 /// Compute every reachable branch in one direction, returning a `Vec<LambertTransfer>`.
@@ -230,30 +247,6 @@ fn all_branches_with_geometry(
         .into_iter()
         .map(|r| build_transfer(geom, &r, departure, arrival, tof_s, direction))
         .collect()
-}
-
-enum BranchSelection {
-    Found(Root),
-    Missing { max_feasible: u8 },
-}
-
-/// Find the requested-rev root in `roots`. If absent, return the highest
-/// rev count that does appear (or `0` if `roots` is empty, which is
-/// unreachable since `find_xy_branches` always pushes the single-rev root).
-fn select_branch(roots: &[Root], revolutions: u8) -> BranchSelection {
-    let target = u32::from(revolutions);
-    if let Some(r) = roots.iter().find(|r| r.n_revs == target) {
-        return BranchSelection::Found(*r);
-    }
-    let max_feasible_u32 = roots.iter().map(|r| r.n_revs).max().unwrap_or(0);
-    // `find_xy_branches(geom, target)` only emits roots with `n_revs ≤ target`,
-    // so `max_feasible_u32 ≤ u32::from(revolutions)` and the `try_from` is
-    // never wider than `u8`. The `unwrap_or(revolutions)` saturates to the
-    // requested count rather than `u8::MAX`, preserving the invariant
-    // `max_feasible <= requested` if upstream code ever loosens that bound.
-    debug_assert!(max_feasible_u32 <= target);
-    let max_feasible = u8::try_from(max_feasible_u32).unwrap_or(revolutions);
-    BranchSelection::Missing { max_feasible }
 }
 
 /// Velocity reconstruction at `r1` and `r2` from the converged `(x, y)`

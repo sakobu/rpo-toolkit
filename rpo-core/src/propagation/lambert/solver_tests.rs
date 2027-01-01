@@ -61,6 +61,10 @@ const KEPLER_ROUNDTRIP_POSITION_TOL_KM: f64 = 1e-3;
 /// safe minimum separation that any two distinct branches will exceed.
 const MULTI_REV_DV_DIFFERENCE_TOL_KM_S: f64 = 1e-6;
 
+/// Delta-v allowed for a transfer that only coasts (km/s). The solver converges
+/// to about `1e-8` relative; the other root costs at least tens of m/s.
+const COAST_DV_TOL_KM_S: f64 = 1e-6;
+
 /// `Auto` direction tolerance vs. `min(short, long)`. The Auto branch
 /// routes through the same solver as ShortWay/LongWay, so the result is
 /// bit-identical up to the final comparison; `1e-12 km/s` covers the
@@ -530,6 +534,47 @@ fn multi_rev_respects_direction() {
         short.total_dv_km_s,
         long.total_dv_km_s,
     );
+}
+
+/// Coasting on a circular orbit for `M + f` periods reaches the arrival state
+/// for free, so the best `M`-revolution transfer costs nothing. Which of the two
+/// `M`-revolution roots that is depends on `f`, so the sweep covers both.
+#[test]
+fn multi_rev_returns_the_cheaper_branch() {
+    let epoch = test_epoch();
+    let radius_km = 7000.0_f64;
+    let speed_km_s = (MU_EARTH / radius_km).sqrt();
+    let period_s = 2.0 * PI * (radius_km.powi(3) / MU_EARTH).sqrt();
+    let circular_state = |periods: f64| {
+        let (sin, cos) = (2.0 * PI * periods).sin_cos();
+        StateVector {
+            epoch: epoch + Duration::from_seconds(periods * period_s),
+            position_eci_km: radius_km * Vector3::new(cos, sin, 0.0),
+            velocity_eci_km_s: speed_km_s * Vector3::new(-sin, cos, 0.0),
+        }
+    };
+
+    for revolutions in 1..=3_u8 {
+        for fraction in [0.05, 0.1, 0.25, 0.4, 0.6, 0.75, 0.9, 0.95] {
+            let direction = if fraction < 0.5 {
+                TransferDirection::ShortWay
+            } else {
+                TransferDirection::LongWay
+            };
+            let transfer = solve_lambert_with_config(
+                &circular_state(0.0),
+                &circular_state(f64::from(revolutions) + fraction),
+                &LambertConfig { direction, revolutions },
+            )
+            .expect("coasting is a solution");
+
+            assert!(
+                transfer.total_dv_km_s < COAST_DV_TOL_KM_S,
+                "{revolutions} rev + {fraction}: delta-v {} km/s for a free coast",
+                transfer.total_dv_km_s,
+            );
+        }
+    }
 }
 
 #[test]
