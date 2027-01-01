@@ -10,4 +10,3 @@ mod verify;
 
 pub use solve::compute_avoidance;
 pub use types::{AvoidanceError, AvoidanceManeuver, ColaConfig, CorrectionType};
-pub(crate) use types::BURN_TIME_CLAMP_FRACTION;

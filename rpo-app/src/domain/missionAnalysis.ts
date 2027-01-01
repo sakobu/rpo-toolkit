@@ -13,7 +13,6 @@ import type {
   WaypointMission,
 } from 'rpo-wasm';
 
-import { epochToMs } from '@/utils/epoch';
 import { probabilityWithin } from '@/utils/gaussian';
 import { vectorMag } from '@/utils/math';
 
@@ -288,23 +287,5 @@ export function shadowBands(mission: WaypointMission, eclipse: MissionEclipseDat
 
 // ─── Avoidance ─────────────────────────────────────────────────────────────
 
-export type AvoidanceBurns = { usable: AvoidanceManeuver[]; late: AvoidanceManeuver[] };
-
-/// The engine picks the burn location from the orbit geometry alone and checks
-/// only the path after it. A burn placed after a pass it should have prevented
-/// still reports a clearance, so keep those apart.
-export function splitAvoidanceBurns(
-  assessment: ColaAssessment,
-  poca: readonly (readonly ClosestApproach[])[],
-  targetKm: number,
-): AvoidanceBurns {
-  if (assessment.status === 'nominal') return { usable: [], late: [] };
-  const isLate = (m: AvoidanceManeuver): boolean =>
-    (poca[m.leg_index] ?? []).some(
-      (pass) => pass.distance_km < targetKm && epochToMs(pass.epoch) <= epochToMs(m.epoch),
-    );
-  return {
-    usable: assessment.maneuvers.filter((m) => !isLate(m)),
-    late: assessment.maneuvers.filter(isLate),
-  };
-}
+export const avoidanceManeuvers = (assessment: ColaAssessment): AvoidanceManeuver[] =>
+  assessment.status === 'nominal' ? [] : assessment.maneuvers;

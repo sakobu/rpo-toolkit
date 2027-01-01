@@ -28,7 +28,8 @@ pub(crate) fn write_cola_sections(
 ) {
     if let Some(ref cola) = output.safety.cola {
         let target_distance_km = input.base.cola.as_ref().map(|c| c.target_distance_km);
-        write_cola_section(out, cola, target_distance_km, context);
+        let any_skipped = output.safety.cola_skipped.as_ref().is_some_and(|s| !s.is_empty());
+        write_cola_section(out, cola, any_skipped, target_distance_km, context);
     }
     if let Some(ref secondary) = output.safety.secondary_conjunctions {
         write_secondary_conjunction_section(out, secondary);
@@ -56,6 +57,7 @@ struct OffendingCola {
 fn write_cola_section(
     out: &mut String,
     maneuvers: &[rpo_core::mission::AvoidanceManeuver],
+    any_skipped: bool,
     target_distance_km: Option<f64>,
     context: ReportContext,
 ) {
@@ -65,7 +67,12 @@ fn write_cola_section(
         "> Avoidance maneuvers computed after baseline targeting to increase closest-approach distance.\n",
     );
     if maneuvers.is_empty() {
-        let _ = writeln!(out, "No POCA violations requiring avoidance.\n");
+        let summary = if any_skipped {
+            "**No avoidance burn was found for the legs that pass too close.** See COLA Skipped Legs."
+        } else {
+            "No POCA violations requiring avoidance."
+        };
+        let _ = writeln!(out, "{summary}\n");
         return;
     }
     let _ = writeln!(

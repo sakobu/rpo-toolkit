@@ -14,11 +14,14 @@ use crate::mission::closest_approach::find_closest_approaches;
 use crate::propagation::propagator::{PropagatedState, PropagationError, PropagationModel};
 use crate::types::{KeplerianElements, QuasiNonsingularROE};
 
-use super::types::{AvoidanceError, BURN_TIME_CLAMP_FRACTION, COLA_VERIFICATION_STEPS};
+use super::types::{AvoidanceError, COLA_VERIFICATION_STEPS};
 
 /// Verify post-avoidance POCA distance by re-propagation.
 ///
-/// Propagates to the burn location, applies the maneuver via GVE
+/// Covers the path after the burn only. The caller picks a burn that comes
+/// before the first pass it has to prevent.
+///
+/// Propagates to the burn, applies the maneuver via GVE
 /// (D'Amico Eq. 2.38), then propagates the remainder of the leg and
 /// finds the minimum distance via Brent refinement. Falls back to
 /// grid-based minimum if Brent fails.
@@ -30,15 +33,14 @@ use super::types::{AvoidanceError, BURN_TIME_CLAMP_FRACTION, COLA_VERIFICATION_S
 /// * `departure_epoch` — Epoch of leg departure.
 /// * `tof_s` — Time of flight for the leg (seconds).
 /// * `dv_ric` — Avoidance delta-v in RIC frame (km/s).
-/// * `u_m` — Mean argument of latitude at the burn location (rad).
+/// * `burn_elapsed_s` — Burn time from leg departure (seconds).
 /// * `model` — Propagation model for trajectory generation.
 ///
 /// # Invariants
 ///
 /// - `tof_s > 0`
 /// - `chief_mean.a_km > 0` (required for mean motion computation)
-/// - Burn location `u_m` is clamped to `[0, tof_s * BURN_TIME_CLAMP_FRACTION]`
-///   if the computed delta-t exceeds the leg duration.
+/// - `0 <= burn_elapsed_s < tof_s`
 ///
 /// # Errors
 ///
@@ -49,42 +51,25 @@ pub(super) fn verify_avoidance(
     departure_epoch: Epoch,
     tof_s: f64,
     dv_ric: &Vector3<f64>,
-    u_m: f64,
+    burn_elapsed_s: f64,
     model: &PropagationModel,
 ) -> Result<f64, AvoidanceError> {
     let n = chief_mean.mean_motion().map_err(|e| {
         AvoidanceError::PropagationFailure(PropagationError::KeplerFailure(e))
     })?;
-    let u_0 = chief_mean.mean_arg_of_lat();
-
-    // Time to reach burn location: Δt = (u_m − u₀) mod 2π / n
-    // where u₀ = ω + M is the chief mean argument of latitude at departure
-    let mut delta_t = ((u_m - u_0).rem_euclid(TWO_PI)) / n;
-
-    // Clamp if burn location wraps past leg boundary
-    if delta_t >= tof_s {
-        delta_t = tof_s * BURN_TIME_CLAMP_FRACTION;
-    }
-
     // Propagate ROE from departure to burn time using the selected model
-    let state_at_burn = model.propagate(roe, chief_mean, departure_epoch, delta_t)?;
+    let state_at_burn = model.propagate(roe, chief_mean, departure_epoch, burn_elapsed_s)?;
 
     // Advance chief mean anomaly: M(t_burn) = M₀ + n·Δt (mod 2π)
     let mut chief_at_burn = *chief_mean;
-    chief_at_burn.mean_anomaly_rad = (chief_mean.mean_anomaly_rad + n * delta_t).rem_euclid(TWO_PI);
+    chief_at_burn.mean_anomaly_rad = (chief_mean.mean_anomaly_rad + n * burn_elapsed_s).rem_euclid(TWO_PI);
 
     // Apply maneuver via GVE (Eq. 2.38): δα_post = δα_pre + B(u_m) · Δv
     let post_burn_roe = gve::apply_maneuver(&state_at_burn.roe, dv_ric, &chief_at_burn)?;
 
     // Propagate post-burn
-    let remaining_tof = tof_s - delta_t;
-    let burn_epoch = departure_epoch + Duration::from_seconds(delta_t);
-
-    if remaining_tof <= 0.0 {
-        // Burn at end of leg — return distance at burn point
-        let dist = state_at_burn.ric.position_ric_km.norm();
-        return Ok(dist);
-    }
+    let remaining_tof = tof_s - burn_elapsed_s;
+    let burn_epoch = departure_epoch + Duration::from_seconds(burn_elapsed_s);
 
     let post_traj = model.propagate_with_steps(
         &post_burn_roe,

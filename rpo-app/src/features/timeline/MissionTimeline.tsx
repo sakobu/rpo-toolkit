@@ -118,7 +118,7 @@ function Tick({ tick, totalS }: { tick: TimelineTick; totalS: number }) {
   return (
     <div
       title={tick.title}
-      className={`absolute inset-y-0 flex w-16 gap-1 ${tick.edge === 'top' ? 'items-start' : 'items-end'} ${atEnd ? '-translate-x-full flex-row-reverse' : ''}`}
+      className={`absolute inset-y-0 flex w-max gap-1 ${tick.edge === 'top' ? 'items-start' : 'items-end'} ${atEnd ? '-translate-x-full flex-row-reverse' : ''}`}
       style={{ left: percent(tick.atS, totalS) }}
     >
       <span className={`w-1 ${tick.color}`} style={{ height: `${tick.height * 100}%` }} />

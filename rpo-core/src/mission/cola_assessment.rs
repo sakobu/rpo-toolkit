@@ -42,7 +42,6 @@
 //! - D'Amico Eq. 2.22 (e/i separation)
 //! - D'Amico Eq. 2.23 (minimum distance bound)
 
-use hifitime::Duration;
 use serde::{Deserialize, Serialize};
 
 use crate::constants::TWO_PI;
@@ -59,8 +58,6 @@ use crate::propagation::propagator::PropagationModel;
 /// Trajectory samples for downstream POCA verification.
 /// Matches `COLA_VERIFICATION_STEPS` in `avoidance.rs`.
 const COLA_ASSESSMENT_VERIFICATION_STEPS: usize = 200;
-
-use crate::mission::avoidance::BURN_TIME_CLAMP_FRACTION;
 
 // ---------------------------------------------------------------------------
 // Public types
@@ -335,13 +332,7 @@ fn propagate_cola_to_leg_end(
     propagator: &PropagationModel,
 ) -> Option<crate::types::QuasiNonsingularROE> {
     let n = leg.departure_chief_mean.mean_motion().ok()?;
-    let u_0 = leg.departure_chief_mean.mean_arg_of_lat();
-
-    // Time to COLA burn point
-    let mut delta_t = ((maneuver.maneuver_location_rad - u_0).rem_euclid(TWO_PI)) / n;
-    if delta_t >= leg.tof_s {
-        delta_t = leg.tof_s * BURN_TIME_CLAMP_FRACTION;
-    }
+    let delta_t = (maneuver.epoch - leg.departure_maneuver.epoch).to_seconds();
 
     // Propagate ROE to burn time
     let state_at_burn = propagator
@@ -364,20 +355,9 @@ fn propagate_cola_to_leg_end(
 
     // Propagate to end of current leg
     let remaining_tof = leg.tof_s - delta_t;
-    let burn_epoch = leg.departure_maneuver.epoch + Duration::from_seconds(delta_t);
-
-    if remaining_tof <= 0.0 {
-        // Burn at leg end — apply arrival maneuver directly to post-COLA state
-        return gve::apply_maneuver(
-            &post_cola_roe,
-            &leg.arrival_maneuver.dv_ric_km_s,
-            &leg.arrival_chief_mean,
-        )
-        .ok();
-    }
 
     let state_at_leg_end = propagator
-        .propagate(&post_cola_roe, &chief_at_burn, burn_epoch, remaining_tof)
+        .propagate(&post_cola_roe, &chief_at_burn, maneuver.epoch, remaining_tof)
         .ok()?;
 
     // Apply current leg's arrival maneuver
@@ -561,7 +541,7 @@ mod tests {
         let decision = assess_cola(&mission, &poca, &model, &config);
         match &decision {
             ColaAssessment::Avoidance { maneuvers, skipped } => {
-                assert!(!maneuvers.is_empty(), "expected at least one maneuver");
+                assert!(!maneuvers.is_empty(), "expected at least one maneuver, skipped {skipped:?}");
                 assert!(skipped.is_empty(), "expected no skipped legs");
                 for m in maneuvers {
                     assert!(

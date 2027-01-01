@@ -1,6 +1,6 @@
 import type { AvoidanceManeuver, ColaAssessment, CorrectionType } from 'rpo-wasm';
 
-import type { AvoidanceBurns, LegApproach } from '@/domain/missionAnalysis';
+import { avoidanceManeuvers, type LegApproach } from '@/domain/missionAnalysis';
 import { type MissionAnalysis, useAnalysis } from '@/stores/analysis';
 import { KV } from '@/ui/KV';
 import { NumberField } from '@/ui/NumberField';
@@ -37,11 +37,11 @@ function toHeadline(avoidance: Props['avoidance'], uncovered: readonly number[])
       ? { text: 'move waypoint', color: 'text-signal-abort' }
       : { text: 'not needed', color: 'text-signal-go' };
   }
-  const { usable } = avoidance.value.burns;
-  return usable.length === 0
+  const burns = avoidanceManeuvers(assessment);
+  return burns.length === 0
     ? { text: 'no usable burn', color: 'text-signal-abort' }
     : {
-        text: formatDvKmS(usable.reduce((sum, m) => sum + m.fuel_cost_km_s, 0)),
+        text: formatDvKmS(burns.reduce((sum, m) => sum + m.fuel_cost_km_s, 0)),
         color: 'text-signal-hold',
       };
 }
@@ -59,7 +59,6 @@ export function AvoidanceSection({ avoidance, approaches, keepOutKm }: Props) {
           />
           <Assessment
             assessment={avoidance.value.assessment}
-            burns={avoidance.value.burns}
             targetKm={avoidance.value.config.target_distance_km}
           />
         </>
@@ -99,33 +98,16 @@ function AvoidanceInputs({ targetKm, budgetKmS }: { targetKm: number; budgetKmS:
   );
 }
 
-function Assessment({
-  assessment,
-  burns: { usable, late },
-  targetKm,
-}: {
-  assessment: ColaAssessment;
-  burns: AvoidanceBurns;
-  targetKm: number;
-}) {
+function Assessment({ assessment, targetKm }: { assessment: ColaAssessment; targetKm: number }) {
   if (assessment.status === 'nominal') {
     return <Note>no mid-leg pass comes closer than {formatDistanceKm(targetKm)}.</Note>;
   }
   const secondary =
-    assessment.status === 'secondary_conjunction'
-      ? assessment.secondary_violations.filter((v) =>
-          usable.some((m) => m.leg_index === v.original_leg_index),
-        )
-      : [];
+    assessment.status === 'secondary_conjunction' ? assessment.secondary_violations : [];
   return (
     <>
-      {usable.map((m) => (
+      {assessment.maneuvers.map((m) => (
         <Burn key={m.leg_index} burn={m} targetKm={targetKm} />
-      ))}
-      {late.map((m) => (
-        <Problem key={m.leg_index}>
-          {`leg ${m.leg_index + 1}: the engine's burn comes after a pass that is too close, so it cannot prevent it.`}
-        </Problem>
       ))}
       {secondary.map((v) => (
         <Problem key={`${v.original_leg_index}-${v.violated_leg_index}`}>
@@ -137,7 +119,7 @@ function Assessment({
           {`no burn for leg ${s.leg_index + 1}: ${s.error_message}`}
         </Problem>
       ))}
-      {usable.length > 0 ? (
+      {assessment.maneuvers.length > 0 ? (
         <Note>suggestion only, not added to the plan. flying it also shifts later waypoints.</Note>
       ) : null}
     </>

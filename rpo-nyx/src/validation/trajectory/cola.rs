@@ -49,9 +49,6 @@ pub struct ColaValidationInput {
 ///
 /// Uses strict rejection (`elapsed_s <= 0 || >= tof_s`) because this function
 /// consumes externally-specified burn times that must be exactly within the leg.
-/// This differs from the avoidance module's lenient clamping
-/// (`BURN_TIME_CLAMP_FRACTION`), which generates burns and can safely nudge
-/// near-boundary solutions inward.
 ///
 /// # Errors
 /// Returns [`ValidationError::ColaEpochOutOfBounds`] if a maneuver's epoch

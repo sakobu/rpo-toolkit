@@ -237,6 +237,19 @@ mod tests {
         mission_to_markdown(&output, &input, false)
     }
 
+    /// Leg 3 of `examples/mission.json` passes inside the COLA target about
+    /// 570 s in, before either burn location comes up. The report has to say
+    /// so, not that no avoidance is needed.
+    #[test]
+    fn mission_report_says_when_no_avoidance_burn_was_found() {
+        let (input, output) = load_example_mission();
+        let md = mission_to_markdown(&output, &input, false);
+        assert!(md.contains("No avoidance burn was found"), "got:\n{md}");
+        assert!(md.contains("| 3 | no burn location comes up before the pass"), "got:\n{md}");
+        assert!(!md.contains("No POCA violations requiring avoidance"), "got:\n{md}");
+        assert!(!md.contains("(0 burns)"), "got:\n{md}");
+    }
+
     #[test]
     fn mission_report_transit_safety_footnote_names_the_mechanism() {
         let md = render_mission_with_enrichment();
@@ -268,9 +281,18 @@ mod tests {
 
     #[test]
     fn mission_report_cola_callout_quotes_per_leg_values_without_leg_hedge() {
-        // examples/mission.json is configured to miss the 300 m COLA target
-        // on leg 3, so the callout must fire.
-        let md = render_mission_with_enrichment();
+        // A burn that falls short of the 300 m target must fire the callout.
+        let (input, mut output) = load_example_mission();
+        output.safety.cola = Some(vec![rpo_core::mission::AvoidanceManeuver {
+            epoch: hifitime::Epoch::from_gregorian_utc_at_midnight(2024, 1, 1),
+            dv_ric_km_s: nalgebra::Vector3::new(0.0, 0.0001, 0.0),
+            maneuver_location_rad: 0.0,
+            post_avoidance_poca_km: 0.28,
+            fuel_cost_km_s: 0.0001,
+            correction_type: rpo_core::mission::CorrectionType::InPlane,
+            leg_index: 2,
+        }]);
+        let md = mission_to_markdown(&output, &input, false);
         assert!(
             md.contains("Analytical COLA solver did not reach"),
             "COLA callout must fire on the leg-3 miss; got:\n{md}"

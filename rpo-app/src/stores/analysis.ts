@@ -16,14 +16,12 @@ import type {
 } from 'rpo-wasm';
 
 import {
-  type AvoidanceBurns,
   type LegApproach,
   legApproaches,
   type MissedBurn,
   missedBurns,
   type ShadowBands,
   shadowBands,
-  splitAvoidanceBurns,
   summarizeUncertainty,
   type UncertaintySummary,
 } from '@/domain/missionAnalysis';
@@ -57,7 +55,6 @@ export type MissionAnalysis = {
   missedBurns: MissedBurn[];
   avoidance: Computed<{
     assessment: ColaAssessment;
-    burns: AvoidanceBurns;
     config: ColaConfig;
   }>;
   uncertainty: Computed<{ report: MissionCovarianceReport; summary: UncertaintySummary }>;
@@ -125,7 +122,6 @@ function deriveAnalysis(
       poca
         ? map(assessAvoidance({ mission, poca, propagator, config }), (assessment) => ({
             assessment,
-            burns: splitAvoidanceBurns(assessment, poca, config.target_distance_km),
             config,
           }))
         : err(POCA_UNAVAILABLE),

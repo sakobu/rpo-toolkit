@@ -1,6 +1,6 @@
 import { Matrix4 } from 'three';
 
-import { legStartsS, positionAt } from '@/domain/missionAnalysis';
+import { avoidanceManeuvers, legStartsS, positionAt } from '@/domain/missionAnalysis';
 import type { MissionAnalysis } from '@/stores/analysis';
 import { secondsBetween } from '@/utils/epoch';
 import type { Vec3 } from '@/viewport3d/types';
@@ -77,7 +77,7 @@ export function avoidanceBurns({ avoidance, mission }: MissionAnalysis): BurnArr
   if (avoidance.status === 'err') return [];
   const starts = legStartsS(mission);
   const missionStart = mission.legs[0].departure_maneuver.epoch;
-  return avoidance.value.burns.usable.flatMap((m) => {
+  return avoidanceManeuvers(avoidance.value.assessment).flatMap((m) => {
     const elapsedS = secondsBetween(missionStart, m.epoch) - starts[m.leg_index];
     const position = positionAt(mission.legs[m.leg_index].trajectory, elapsedS);
     return position ? toBurnArrow(position, m.dv_ric_km_s) : [];
