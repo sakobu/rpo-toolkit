@@ -22,9 +22,9 @@ use crate::error::{parse_epoch, WasmError};
 ///
 /// * `mission` — Planned waypoint mission with per-leg maneuver data.
 /// * `safety` — Safety thresholds for POCA alert detection. `None` skips
-///   the POCA alert threshold check (raw POCA data is still computed).
-/// * `cola` — COLA avoidance configuration. `None` skips avoidance
-///   maneuver computation entirely.
+///   the whole analysis, and every field of the result is absent.
+/// * `cola` — COLA avoidance configuration. `None` derives it from `safety`:
+///   `min_distance_3d_km` as the target and the default delta-v budget.
 /// * `propagator` — Propagation model choice (J2 or J2+drag).
 #[must_use]
 #[wasm_bindgen]

@@ -1,33 +1,15 @@
 # RPO WebSocket API
 
-The `rpo-api` crate provides a stateless WebSocket server for the RPO mission planner. It handles the 3 operations that require nyx-space: drag extraction, full-physics validation, and Monte Carlo ensemble. All analytical operations (classify, Lambert transfer, waypoint planning, targeting, safety, formation design, covariance, eclipse, POCA, COLA, free-drift) run in the browser via the WASM engine (`rpo-wasm`).
+The `rpo-api` crate provides a stateless WebSocket server for the RPO mission planner. It handles the 3 operations that require nyx-space: drag extraction, full-physics validation, and Monte Carlo ensemble. All analytical operations run in the browser via the WASM engine (`rpo-wasm`, see the [WASM reference](WASM.md)).
 
 ## Architecture
 
 ```
 Browser (rpo-wasm)                          Server (rpo-api)
 ─────────────────                           ────────────────
-classify_separation()                       extract_drag()   ← nyx full-physics sim
-solve_lambert() / *_with_config() /         validate()       ← nyx full-physics validation
-  *_branches()                              run_mc()         ← nyx Monte Carlo ensemble
-compute_transfer_with_enrichment()
-plan_waypoint_mission()
-compute_safety_analysis()
-compute_mission_covariance()
-compute_transfer_eclipse()
-compute_mission_eclipse()
-assess_cola()
-compute_avoidance()
-compute_free_drift_analysis()
-compute_poca_analysis()
-suggest_enrichment()
-apply_perch_enrichment()
-accept_waypoint_enrichment()
-enrich_waypoint()
-execute_mission_from_transfer()
-replan_from_transfer()
-get_mission_state_at_time()
-resample_leg_trajectory()
+classification, transfer, waypoints,        extract_drag     ← nyx full-physics sim
+safety, covariance, eclipse, formation      validate         ← nyx full-physics validation
+design                                      run_mc           ← nyx Monte Carlo ensemble
 ```
 
 The browser holds all mission state. Each server message is self-contained -- the client sends complete inputs with every request and the server holds no persistent state between messages.
@@ -37,7 +19,9 @@ The browser holds all mission state. Each server message is self-contained -- th
 | Endpoint      | Description                   |
 | ------------- | ----------------------------- |
 | `GET /ws`     | WebSocket upgrade             |
-| `GET /health` | Health check (returns `"ok"`) |
+| `GET /health` | Health check (returns `ok` as plain text) |
+
+Any other path serves the web app from the `static` folder in the working directory, if there is one.
 
 Default bind address: `127.0.0.1:3001`
 
@@ -46,15 +30,17 @@ Environment variables:
 - `RPO_BIND` -- bind address (default: `127.0.0.1`)
 - `RPO_PORT` -- port (default: `3001`)
 
-This is a single-user desktop tool. One WebSocket connection at a time, one background job at a time.
+This is a single-user desktop tool, meant for one WebSocket connection at a time. The server does not enforce that: each connection has its own background job.
 
 ## Protocol
 
 All messages are JSON text frames with a `"type"` discriminator tag (serde internally-tagged enum, `snake_case`).
 
-- Non-text WebSocket frames receive an `error` response with `code: "invalid_input"`.
+- Binary WebSocket frames receive an `error` response with `code: "invalid_input"`.
 - The server is **stateless**: every client message carries all inputs needed for the operation.
 - Client-assigned `request_id` (u64) correlates requests with responses.
+- Unknown fields in a message are ignored.
+- Field types are defined by the Rust structs they name. The generated `rpo_wasm.d.ts` has the same types for TypeScript, except `ColaBurn` and `TransferLeg`, which are described below.
 
 ## Client Messages
 
@@ -68,8 +54,8 @@ Extract differential drag rates via nyx full-physics propagation. Background job
 | --------------- | ------------------ | -------- | ------------------------------------- |
 | `type`          | `"extract_drag"`   | yes      | Message discriminator                 |
 | `request_id`    | `u64`              | yes      | Client-assigned correlation ID        |
-| `chief`         | `StateVector`      | yes      | Chief ECI state vector                |
-| `deputy`        | `StateVector`      | yes      | Deputy ECI state vector               |
+| `chief_eci`     | `StateVector`      | yes      | Chief ECI state vector                |
+| `deputy_eci`    | `StateVector`      | yes      | Deputy ECI state vector               |
 | `chief_config`  | `SpacecraftConfig` | yes      | Chief spacecraft physical properties  |
 | `deputy_config` | `SpacecraftConfig` | yes      | Deputy spacecraft physical properties |
 
@@ -85,8 +71,8 @@ Full-physics nyx validation of an analytical mission plan. Background job (secon
 | `request_id`              | `u64`                 | yes      |         | Client-assigned correlation ID                                   |
 | `mission`                 | `WaypointMission`     | yes      |         | Analytical mission to validate                                   |
 | `transfer`                | `TransferLeg \| null` | no       | `null`  | Far-field transfer to fly as well, for missions that have one    |
-| `chief`                   | `StateVector`         | yes      |         | Chief ECI state at mission start                                 |
-| `deputy`                  | `StateVector`         | yes      |         | Deputy ECI state at mission start                                |
+| `chief_eci`               | `StateVector`         | yes      |         | Chief ECI state at mission start                                 |
+| `deputy_eci`              | `StateVector`         | yes      |         | Deputy ECI state at mission start                                |
 | `chief_config`            | `SpacecraftConfig`    | yes      |         | Chief spacecraft physical properties                             |
 | `deputy_config`           | `SpacecraftConfig`    | yes      |         | Deputy spacecraft physical properties                            |
 | `samples_per_leg`         | `u32`                 | yes      |         | Intermediate comparison samples per leg                          |
@@ -111,7 +97,7 @@ When `transfer` is given, `report.transfer` says how close the deputy came to th
 | `elapsed_s`   | `f64`       | Time from leg departure to COLA burn (seconds) |
 | `dv_ric_km_s` | `[R, I, C]` | Delta-v in RIC frame (km/s)                    |
 
-The `validation_result` response includes a `cola_effectiveness` array (empty when no COLA burns were injected) with these fields per entry:
+When COLA burns were injected, `report.cola_effectiveness` is an array with these fields per entry. Without COLA burns the field is left out:
 
 | Field                           | Type           | Description                                                      |
 | ------------------------------- | -------------- | ---------------------------------------------------------------- |
@@ -132,26 +118,30 @@ Monte Carlo ensemble with nyx full-physics propagation. Background job (minutes 
 | `type`              | `"run_mc"`                | yes      |         | Message discriminator                                                   |
 | `request_id`        | `u64`                     | yes      |         | Client-assigned correlation ID                                          |
 | `mission`           | `WaypointMission`         | yes      |         | Nominal mission plan (reference for dispersions)                        |
-| `chief`             | `StateVector`             | yes      |         | Chief ECI state at mission start                                        |
-| `deputy`            | `StateVector`             | yes      |         | Deputy ECI state at mission start                                       |
+| `chief_eci`         | `StateVector`             | yes      |         | Chief ECI state at mission start                                        |
+| `deputy_eci`        | `StateVector`             | yes      |         | Deputy ECI state at mission start                                       |
 | `chief_config`      | `SpacecraftConfig`        | yes      |         | Chief spacecraft physical properties                                    |
 | `deputy_config`     | `SpacecraftConfig`        | yes      |         | Deputy spacecraft physical properties                                   |
 | `mission_config`    | `MissionConfig`           | yes      |         | Mission targeting configuration (for closed-loop re-targeting)          |
 | `propagator`        | `PropagatorChoice`        | yes      |         | `"j2"` or `{ "j2_drag": { "drag": { ... } } }` (externally-tagged enum) |
-| `drag_config`       | `DragConfig`              | no       | `null`  | Drag config override (replaces drag embedded in `j2_drag` propagator)   |
+| `drag_config`       | `DragConfig`              | no       | `null`  | Replaces the drag rates inside a `j2_drag` propagator. Ignored with `"j2"` |
 | `monte_carlo`       | `MonteCarloConfig`        | yes      |         | MC configuration (samples, dispersions, mode, seed, trajectory_steps)   |
 | `covariance_report` | `MissionCovarianceReport` | no       | `null`  | Optional covariance predictions for cross-check                         |
+
+`monte_carlo.dispersions` is used as sent. A `state`, `maneuver` or `spacecraft` entry that is missing or `null` is not dispersed. (The CLI fills missing entries from `navigation_accuracy` and `maneuver_uncertainty`; the server does not.)
 
 Response: `progress` (0 or more), then `monte_carlo_result`
 
 ### cancel
 
-Cancel the active background job. If no job is active, the server still acknowledges with `cancelled`.
+Cancel the active background job, whichever request started it. If no job is active, the server still acknowledges with `cancelled`.
 
 | Field        | Type       | Required | Description                    |
 | ------------ | ---------- | -------- | ------------------------------ |
 | `type`       | `"cancel"` | yes      | Message discriminator          |
-| `request_id` | `u64`      | yes      | Client-assigned correlation ID |
+| `request_id` | `u64`      | yes      | Echoed in `cancelled`          |
+
+`request_id` does not select a job. Send the ID of the job being cancelled, so that the reply can be matched to it.
 
 Response: `cancelled`
 
@@ -211,7 +201,7 @@ Error response for any operation.
 | `request_id` | `u64` or omitted    | Correlation ID (omitted for connection-level errors like malformed JSON) |
 | `code`       | `string`            | Machine-readable error code (see below)                                  |
 | `message`    | `string`            | Human-readable error message                                             |
-| `detail`     | `object` or omitted | Per-variant diagnostic fields (omitted when null)                        |
+| `detail`     | `object` or omitted | Diagnostic fields, only sent with `invalid_input`                        |
 
 ### cancelled
 
@@ -220,11 +210,11 @@ Confirmation that a background job was cancelled. Response to `cancel`.
 | Field        | Type          | Description                               |
 | ------------ | ------------- | ----------------------------------------- |
 | `type`       | `"cancelled"` | Message discriminator                     |
-| `request_id` | `u64`         | Correlation ID of the cancelled operation |
+| `request_id` | `u64`         | The `request_id` of the `cancel` message  |
 
 ### heartbeat
 
-Sent every 30 seconds while a background job is running. The counter resets to 0 when the job completes.
+Sent every 30 seconds while a background job is running. The counter resets to 0 when a job finishes, but not when one is cancelled or replaced.
 
 | Field  | Type          | Description                                   |
 | ------ | ------------- | --------------------------------------------- |
@@ -241,34 +231,25 @@ All error codes are lowercase `snake_case` strings.
 | `validation_error`  | Full-physics validation error                     |
 | `monte_carlo_error` | Monte Carlo execution error                       |
 | `invalid_input`     | Malformed JSON, missing fields, bad values        |
-| `cancelled`         | Operation was cancelled by the client             |
+| `cancelled`         | Reserved. Cancellation is reported by a `cancelled` message, not an `error` |
 
-The `detail` field carries per-error diagnostic data. Examples:
-
-`invalid_input` (malformed JSON):
+`invalid_input` covers every message the server cannot read, including a missing field or an unknown `type`. These errors have no `request_id`, even if the message contained one, and always carry this `detail`:
 
 ```json
 {
   "reason": "malformed_json",
-  "detail": "missing field `chief` at line 1 column 42"
+  "detail": "missing field `chief_eci`"
 }
 ```
 
-`invalid_input` (pipeline failure):
-
-```json
-{
-  "reason": "pipeline_failure",
-  "detail": "Classification failed: invalid orbit elements"
-}
-```
+The other errors carry the `request_id` of the job that failed and no `detail`.
 
 ## Background Job Behavior
 
-- Every server-handled request is a background job (`extract_drag`, `validate`, `run_mc`).
+- Every request except `cancel` is a background job (`extract_drag`, `validate`, `run_mc`).
 - Only one background job runs at a time per connection.
-- Sending a new background request automatically cancels the active job.
-- Cancellation is cooperative: handlers check the cancel flag before starting heavy computation.
+- Sending a new background request automatically cancels the active job. The server sends nothing for the replaced job, so the client must stop waiting for it.
+- `cancel` is acknowledged at once, and the result of the cancelled job is never sent. The computation itself stops cooperatively: `extract_drag` checks between propagation chunks and `run_mc` before each sample, while a `validate` that has started runs to the end in the background.
 - `heartbeat` messages are sent every 30 seconds during background jobs to keep the connection alive through proxies.
 - When the connection closes, any active background job is cancelled.
 
@@ -317,12 +298,12 @@ Request:
 {
   "type": "extract_drag",
   "request_id": 2,
-  "chief": {
+  "chief_eci": {
     "epoch": "2024-01-01T00:00:00 UTC",
     "position_eci_km": [5876.261, 3392.661, 0.0],
     "velocity_eci_km_s": [-2.380512, 4.123167, 6.006917]
   },
-  "deputy": {
+  "deputy_eci": {
     "epoch": "2024-01-01T00:00:00 UTC",
     "position_eci_km": [5876.561, 3392.261, 0.3],
     "velocity_eci_km_s": [-2.380612, 4.123067, 6.006817]
@@ -367,8 +348,8 @@ Request:
   "type": "validate",
   "request_id": 3,
   "mission": { "...": "WaypointMission" },
-  "chief": { "...": "StateVector" },
-  "deputy": { "...": "StateVector" },
+  "chief_eci": { "...": "StateVector" },
+  "deputy_eci": { "...": "StateVector" },
   "chief_config": { "...": "SpacecraftConfig" },
   "deputy_config": { "...": "SpacecraftConfig" },
   "samples_per_leg": 50,

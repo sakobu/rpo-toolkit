@@ -56,7 +56,7 @@ All tolerances must be named constants with documented justification — no anon
 
 ### Traceability
 
-Astrodynamics code must cite source equations (Koenig, D'Amico). Cross-check against reference PDFs in `docs/` before modifying formulas.
+Astrodynamics code must cite source equations (Koenig, D'Amico, Brouwer, Izzo). Cross-check against reference PDFs in `docs/references/` before modifying formulas.
 
 ### Testing
 
@@ -69,10 +69,12 @@ Astrodynamics code must cite source equations (Koenig, D'Amico). Cross-check aga
 | Crate      | Purpose                                                                  |
 | ---------- | ------------------------------------------------------------------------ |
 | `rpo-core` | Library: orbital mechanics, planning, propagation, mission orchestration |
+| `rpo-nyx`  | Library: full-physics validation, drag extraction, Monte Carlo           |
+| `rpo-wasm` | Library: browser bindings for `rpo-core`                                 |
 | `rpo-cli`  | Binary: CLI tool exercising the pipeline                                 |
-| `rpo-api`  | Binary: WebSocket server wrapping the pipeline                           |
+| `rpo-api`  | Binary: WebSocket server wrapping the `rpo-nyx` operations               |
 
-The dependency graph is `rpo-core` <- `rpo-cli` and `rpo-core` <- `rpo-api`. The two binaries never depend on each other.
+`rpo-wasm` depends only on `rpo-core`. `rpo-nyx` depends on `rpo-core`, and both binaries depend on `rpo-nyx` and `rpo-core`. The two binaries never depend on each other. The web app is in `rpo-app`.
 
 Shared orchestration primitives (`execute_mission_from_transfer`, `replan_from_transfer`) live in `rpo-core/src/pipeline/`. The server-side Lambert-inclusive wrappers (`execute_mission`, `compute_transfer`) live in `rpo-nyx/src/pipeline/`; the CLI and API call them.
 

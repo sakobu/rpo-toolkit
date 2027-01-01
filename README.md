@@ -271,7 +271,7 @@ const safety = compute_safety_analysis(
 );
 
 // Everything above runs in ~1 ms in the browser. See docs/WASM.md for POCA,
-// COLA, covariance, eclipse, formation enrichment, and the full 18-function API.
+// COLA, covariance, eclipse, formation enrichment, and the full API.
 ```
 
 All input/output types have full TypeScript definitions. See [docs/WASM.md](docs/WASM.md) for the complete API reference.
@@ -289,7 +289,7 @@ The CLI provides batch execution and shell-composable plumbing for scripting. Th
 
 ## Testing
 
-727 tests across 5 crates (481 rpo-core, 105 rpo-nyx, 79 rpo-cli, 51 rpo-wasm, 11 rpo-api). 39 slow tests, 37 of them full-physics, are `#[ignore]` by default and run in their own CI job — running `validate`, `mc`, or `cargo test -- --ignored` downloads ~50 MB of ANISE kernels (DE440s, PCK) on first use and caches them. Analytical-only operations (`mission` without `--auto-drag`, all WASM functions) have no external dependencies.
+732 tests across 5 crates (481 rpo-core, 105 rpo-nyx, 83 rpo-cli, 51 rpo-wasm, 12 rpo-api). 39 slow tests, 37 of them full-physics, are `#[ignore]` by default and run in their own CI job — running `validate`, `mc`, or `cargo test -- --ignored` downloads ~50 MB of ANISE kernels (DE440s, PCK) on first use and caches them. Analytical-only operations (`mission` without `--auto-drag`, all WASM functions) have no external dependencies.
 
 ```bash
 cargo test                      # full suite (5 crates)
@@ -303,7 +303,7 @@ cargo clippy --workspace -- -D warnings   # lint (pedantic)
 - **Koenig, Guffanti, D'Amico** -- "New State Transition Matrices for Spacecraft Relative Motion in Perturbed Orbits" ([PDF](docs/references/Koenig_Guffanti_Damico.pdf)), JGCD 2017. J2/drag STMs, ROE definitions, perturbation parameters.
 - **D'Amico** -- "Autonomous Formation Flying in Low Earth Orbit" ([PDF](docs/references/Damico_PhD.pdf)), PhD thesis, TU Delft 2010. QNS ROE, e/i separation, formation design, collision avoidance.
 - **Izzo** -- "Revisiting Lambert's Problem" ([PDF](docs/references/Izzo.pdf)), _Celestial Mechanics and Dynamical Astronomy_ 121.1:1-15, 2015. In-tree Izzo Lambert solver: Lancaster-Blanchard time-of-flight, Householder iteration, multi-revolution branches.
-
+- **Brouwer** -- "Solution of the Problem of Artificial Satellite Theory Without Drag" ([PDF](docs/references/Brouwer1959_AJ_ArtificialSatelliteTheoryWithoutDrag.pdf)), _The Astronomical Journal_ 64, No. 1274, 1959. Mean elements from osculating ones: short-period J2 terms, `rpo-core/src/elements/mean_osculating.rs`.
 - **Meeus** -- _Astronomical Algorithms_, 2nd ed. Sun/Moon ephemeris, eclipse geometry.
 - **Brent** -- _Algorithms for Minimization without Derivatives_, 1973. Root-bracketing for closest-approach refinement.
 
