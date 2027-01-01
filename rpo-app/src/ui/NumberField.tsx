@@ -13,6 +13,7 @@ type NumberFieldProps = {
   value: number;
   schema: Validator<unknown, number>;
   onCommit: (value: number) => void;
+  layout?: 'stacked' | 'inline';
   'aria-label'?: string;
 };
 
@@ -27,6 +28,7 @@ export function NumberField({
   value,
   schema,
   onCommit,
+  layout = 'stacked',
   'aria-label': ariaLabel,
 }: NumberFieldProps) {
   // `null` = not being edited, show the committed value.
@@ -56,22 +58,28 @@ export function NumberField({
 
   return (
     <div className="flex min-w-0 flex-col gap-1">
-      <label htmlFor={id}>
-        <Caps>{label}</Caps>
-      </label>
-      <FieldErrorContext value={error}>
-        <Input
-          id={id}
-          type="number"
-          step="any"
-          value={draft ?? String(value)}
-          onChange={handleChange}
-          onBlur={handleBlur}
-          aria-label={ariaLabel}
-          aria-invalid={error !== undefined}
-          className="w-full min-w-0"
-        />
-      </FieldErrorContext>
+      <div
+        className={
+          layout === 'inline' ? 'flex items-center justify-between gap-2' : 'flex flex-col gap-1'
+        }
+      >
+        <label htmlFor={id}>
+          <Caps>{label}</Caps>
+        </label>
+        <FieldErrorContext value={error}>
+          <Input
+            id={id}
+            type="number"
+            step="any"
+            value={draft ?? String(value)}
+            onChange={handleChange}
+            onBlur={handleBlur}
+            aria-label={ariaLabel}
+            aria-invalid={error !== undefined}
+            className={layout === 'inline' ? 'w-16' : 'w-full min-w-0'}
+          />
+        </FieldErrorContext>
+      </div>
       {error ? (
         <span role="alert" className="font-mono text-[9px] text-signal-abort">
           {error}
