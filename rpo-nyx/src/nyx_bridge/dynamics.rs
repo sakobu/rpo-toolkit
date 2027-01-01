@@ -16,7 +16,7 @@ use rpo_core::propagation::propagator::DragConfig;
 use rpo_core::types::{SpacecraftConfig, StateVector};
 
 use super::errors::NyxBridgeError;
-use super::propagate::{nyx_propagate_segment, propagate_final_state};
+use super::propagate::{fly_both, nyx_propagate_segment, propagate_final_state};
 use crate::run_control::check_cancel;
 
 /// Threshold below which extracted DMF rates are treated as numerical noise
@@ -83,7 +83,7 @@ pub fn extract_dmf_rates(
     let dynamics = build_full_physics_dynamics(almanac)?;
 
     // Propagate chief and deputy in parallel (independent full-physics propagations).
-    let (chief_result, deputy_result) = rayon::join(
+    let (chief_result, deputy_result) = fly_both(
         || nyx_propagate_segment(chief_initial, duration, 0, chief_config, dynamics.clone(), almanac),
         || nyx_propagate_segment(deputy_initial, duration, 0, deputy_config, dynamics.clone(), almanac),
     );
@@ -99,7 +99,7 @@ pub fn extract_dmf_rates(
 ///
 /// Identical algorithm to [`extract_dmf_rates`], but chief and deputy are
 /// propagated sequentially in short steps (`propagate_final_state`) instead
-/// of in parallel via `rayon::join`. This trades ~2× wall-clock time for
+/// of at the same time. This trades ~2× wall-clock time for
 /// responsive cancellation — the flag is checked after every step.
 ///
 /// # Errors

@@ -23,7 +23,7 @@ The regression tests enforce conservative pass/fail gates with ~10× margin over
 | `DRAG_STM_VS_NYX_POS_TOL_KM`         | 1 km      | `rpo-nyx/src/validation/trajectory/pipeline.rs` |
 | `FULL_PHYSICS_MULTI_LEG_POS_TOL_KM`  | 3 km      | `rpo-nyx/src/validation/trajectory/pipeline.rs` |
 | `SUN_DIRECTION_VALIDATION_TOL_RAD`   | 3.5e-4 rad (≈ 0.02°) | `rpo-core/src/constants.rs`          |
-| `ECLIPSE_TIMING_VALIDATION_TOL_S`    | 120 s     | `rpo-core/src/constants.rs`                   |
+| `ECLIPSE_TIMING_VALIDATION_TOL_S`    | 1 s       | `rpo-core/src/constants.rs`                   |
 
 These are intentionally looser than the observed errors (see the README table) so the regression suite stays stable under small numerical perturbations while still catching genuine regressions. When an observed error approaches a gate, it is a signal to investigate and either tighten the test or fix the underlying method — not to loosen the gate.
 
@@ -39,10 +39,11 @@ The test `koenig_table2_j2_accuracy` lives in `rpo-nyx/tests/regression_tests.rs
 
 ## Eclipse validation
 
-Eclipse geometry is validated along two axes:
+Eclipse geometry is validated along three axes:
 
 1. **Sun/Moon direction**: Meeus-series positions are cross-checked against ANISE DE440s ephemerides. Gate: `SUN_DIRECTION_VALIDATION_TOL_RAD` (≈ 0.02°). Observed: ~0.005°.
-2. **Entry/exit timing**: shadow transition epochs are cross-checked against a full-physics propagation with conical shadow geometry. Gate: `ECLIPSE_TIMING_VALIDATION_TOL_S = 120 s`. Observed: ~42 s mean, 83 s max.
+2. **Entry/exit timing**: shadow entry and exit of the planned chief are compared with those of the chief flown in full physics, with the ANISE Sun. Both are found on the continuous path, so the sample count does not matter. Gate: `ECLIPSE_TIMING_VALIDATION_TOL_S = 1 s`. Observed: 0.08 s, which is about the Sun direction error above divided by the orbital rate.
+3. **Shadow model**: entry and exit of penumbra and umbra match the closed-form shadow cones for circular orbits to 10 us (`rpo-core/src/elements/eclipse/intervals.rs`), and ANISE's own eclipse model within 0.05 s (`flown_eclipses_agree_with_anise_shadow_model` in `rpo-nyx`).
 
 Both gates live in `rpo-core/src/constants.rs`.
 

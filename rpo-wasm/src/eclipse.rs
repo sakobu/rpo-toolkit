@@ -4,6 +4,7 @@ use wasm_bindgen::prelude::*;
 
 use rpo_core::mission::types::WaypointMission;
 use rpo_core::propagation::lambert::LambertTransfer;
+use rpo_core::pipeline::{to_propagation_model, PropagatorChoice};
 use rpo_core::types::eclipse::{MissionEclipseData, TransferEclipseData};
 use rpo_core::types::StateVector;
 
@@ -15,7 +16,8 @@ use crate::error::WasmError;
 ///
 /// * `transfer` — Solved Lambert transfer (departure/arrival states, TOF).
 /// * `chief` — Chief ECI state at departure (used for Sun/Moon geometry).
-/// * `arc_steps` — Number of sample points along the transfer arc.
+/// * `arc_steps` — Number of sample points along the transfer arc. Shadow entry
+///   and exit times do not depend on it.
 ///
 /// # Invariants
 ///
@@ -34,11 +36,16 @@ pub fn compute_transfer_eclipse(
         .map_err(WasmError::from)
 }
 
-/// Compute per-leg eclipse data for a planned mission.
+/// Compute eclipse data of both spacecraft for a planned mission.
+///
+/// Shadow entry and exit are found on the continuous path, not at trajectory
+/// points.
 ///
 /// # Arguments
 ///
 /// * `mission` — Planned waypoint mission with per-leg trajectories.
+/// * `propagator` — Propagation model choice the mission was planned with (J2 or
+///   J2+drag).
 ///
 /// # Errors
 ///
@@ -46,6 +53,7 @@ pub fn compute_transfer_eclipse(
 #[wasm_bindgen]
 pub fn compute_mission_eclipse(
     mission: WaypointMission,
+    propagator: PropagatorChoice,
 ) -> Result<MissionEclipseData, WasmError> {
-    rpo_core::mission::compute_mission_eclipse(&mission.legs).map_err(WasmError::from)
+    rpo_core::mission::compute_mission_eclipse(&mission.legs, &to_propagation_model(&propagator)).map_err(WasmError::from)
 }

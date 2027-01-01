@@ -29,12 +29,22 @@ pub fn get_mission_state_at_time(
     elapsed_s: f64,
     propagator: &PropagationModel,
 ) -> Result<Option<PropagatedState>, PropagationError> {
+    get_state_on_legs(&mission.legs, elapsed_s, propagator)
+}
+
+/// [`get_mission_state_at_time`] for the legs of a mission that is still being
+/// put together.
+pub(super) fn get_state_on_legs(
+    legs: &[ManeuverLeg],
+    elapsed_s: f64,
+    propagator: &PropagationModel,
+) -> Result<Option<PropagatedState>, PropagationError> {
     if elapsed_s < 0.0 {
         return Ok(None);
     }
 
     let mut t_offset = 0.0;
-    for leg in &mission.legs {
+    for leg in legs {
         if elapsed_s <= t_offset + leg.tof_s {
             return get_leg_state_at_time(leg, elapsed_s - t_offset, propagator).map(Some);
         }

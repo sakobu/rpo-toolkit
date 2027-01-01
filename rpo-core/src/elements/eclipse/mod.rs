@@ -22,16 +22,13 @@ mod errors;
 mod intervals;
 mod shadow;
 mod snapshots;
-#[cfg(test)]
-mod test_fixtures;
 
 // Public API (visible outside the crate)
 pub use errors::EclipseGeometryError;
 pub use ephemeris::{moon_position_eci_km, sun_position_eci_km};
 pub use shadow::compute_eclipse_state;
 pub use snapshots::{compute_celestial_snapshots, compute_eclipse_from_states};
-pub use intervals::extract_eclipse_intervals;
+pub use intervals::find_eclipse_intervals;
 
 // Crate-internal API (used by mission/waypoints, mission/validation)
 pub(crate) use shadow::build_celestial_snapshot;
-pub(crate) use intervals::is_deeper_shadow;

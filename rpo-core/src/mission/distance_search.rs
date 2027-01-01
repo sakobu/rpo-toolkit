@@ -22,23 +22,13 @@
 //! - Scan points must be close enough that the distance turns at most once
 //!   between two of them, see [`MAX_SCAN_ARC_RAD`].
 
+use crate::bracket_search;
+
 /// Farthest two scan points may be apart, as an angle travelled by the chief
 /// (rad). Relative motion varies on the scale of the orbit and its first
 /// harmonics, so 0.01 rad, about 600 points per orbit, is far below the scale
 /// on which a distance can turn twice.
 pub const MAX_SCAN_ARC_RAD: f64 = 0.01;
-
-/// Convergence tolerance on the location of a minimum, as a fraction of the
-/// bracket it started in. Brackets span at most two scan steps, about 20 s in
-/// low orbit, so this is 20 us. The distance error is of second order in it.
-const BRACKET_FRACTION_TOL: f64 = 1.0e-6;
-
-/// Golden-section steps to shrink a bracket below [`BRACKET_FRACTION_TOL`]:
-/// `ln(1e6) / ln(1.618) = 28.7`.
-const MAX_GOLDEN_STEPS: u32 = 30;
-
-/// Inverse golden ratio, `(sqrt(5) - 1) / 2`.
-const INV_GOLDEN_RATIO: f64 = 0.618_033_988_749_894_9;
 
 /// Local minimum of a distance along a path and the state where it happens.
 #[derive(Debug, Clone)]
@@ -136,41 +126,19 @@ pub fn find_minimum_distance<S: Clone, E>(
         .min_by(|a, b| a.distance_km.total_cmp(&b.distance_km)))
 }
 
-/// Golden-section search for a minimum inside `[lo, hi]` (Brent 1973, Ch. 5).
+/// Golden-section search for a minimum inside `[lo, hi]`.
 fn golden_section<S, E>(
     state_at: &impl Fn(f64) -> Result<S, E>,
     distance_km: &impl Fn(&S) -> Result<f64, E>,
-    mut lo: f64,
-    mut hi: f64,
+    lo: f64,
+    hi: f64,
 ) -> Result<DistanceMinimum<S>, E> {
-    let evaluate = |x: f64| -> Result<DistanceMinimum<S>, E> {
+    let evaluate = |x: f64| {
         let at = state_at(x)?;
-        Ok(DistanceMinimum { distance_km: distance_km(&at)?, at })
+        Ok((distance_km(&at)?, at))
     };
-    let tolerance = BRACKET_FRACTION_TOL * (hi - lo);
-    let mut x1 = hi - INV_GOLDEN_RATIO * (hi - lo);
-    let mut x2 = lo + INV_GOLDEN_RATIO * (hi - lo);
-    let mut m1 = evaluate(x1)?;
-    let mut m2 = evaluate(x2)?;
-    for _ in 0..MAX_GOLDEN_STEPS {
-        if hi - lo < tolerance {
-            break;
-        }
-        if m1.distance_km < m2.distance_km {
-            hi = x2;
-            x2 = x1;
-            m2 = m1;
-            x1 = hi - INV_GOLDEN_RATIO * (hi - lo);
-            m1 = evaluate(x1)?;
-        } else {
-            lo = x1;
-            x1 = x2;
-            m1 = m2;
-            x2 = lo + INV_GOLDEN_RATIO * (hi - lo);
-            m2 = evaluate(x2)?;
-        }
-    }
-    Ok(if m1.distance_km < m2.distance_km { m1 } else { m2 })
+    let (distance_km, at) = bracket_search::golden_section(evaluate, lo, hi)?;
+    Ok(DistanceMinimum { distance_km, at })
 }
 
 #[cfg(test)]

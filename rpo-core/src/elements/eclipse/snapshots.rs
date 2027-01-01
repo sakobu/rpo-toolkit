@@ -25,8 +25,9 @@ use super::shadow::build_celestial_snapshot;
 ///
 /// One [`CelestialSnapshot`] per input point, in the same order. Each
 /// snapshot's `epoch` field is set from the corresponding input pair,
-/// making the output slice self-contained for downstream consumers
-/// (e.g., [`extract_eclipse_intervals`][super::extract_eclipse_intervals]).
+/// making the output slice self-contained for downstream consumers. For shadow
+/// entry and exit times use
+/// [`find_eclipse_intervals`][super::find_eclipse_intervals].
 ///
 /// Returns an empty `Vec` for empty input.
 ///
@@ -44,8 +45,6 @@ use super::shadow::build_celestial_snapshot;
 ///
 /// - Each `MeanElements` must describe a valid bound orbit (`e < 1`, `a > 0`);
 ///   degenerate elements propagate as `Err(ConversionError)` from `mean_to_state()`
-/// - Points should be time-ordered (monotonically increasing epochs) for meaningful
-///   downstream interval extraction; this function does not enforce ordering
 ///
 /// # Validity
 ///
@@ -84,8 +83,6 @@ pub fn compute_celestial_snapshots(
 ///
 /// - Each `state.position_eci_km` must be non-zero; an on-Earth-center sample
 ///   would yield a zero-norm Sun direction.
-/// - Epochs within the slice should be monotonically increasing for meaningful
-///   downstream interval extraction; this function does not enforce ordering.
 /// - Infallible and marked `#[must_use]`; empty input returns an empty `Vec`.
 ///
 /// # Performance
@@ -102,11 +99,8 @@ pub fn compute_eclipse_from_states(states: &[StateVector]) -> Vec<CelestialSnaps
 #[cfg(test)]
 mod tests {
     use super::*;
-    use super::super::test_fixtures::iss_trajectory_points;
     use crate::constants::TWO_PI;
-    use crate::elements::eclipse::{
-        compute_eclipse_state, extract_eclipse_intervals, sun_position_eci_km,
-    };
+    use crate::elements::eclipse::{compute_eclipse_state, sun_position_eci_km};
     use crate::types::EclipseState;
 
     /// ISS eclipse fraction tolerance (absolute).
@@ -167,7 +161,13 @@ mod tests {
     /// Output snapshot count equals input point count.
     #[test]
     fn snapshot_count_matches_trajectory() {
-        let points = iss_trajectory_points(1);
+        let points: Vec<_> = (0..90)
+            .map(|k| {
+                let elapsed = hifitime::Duration::from_seconds(60.0 * f64::from(k));
+                let epoch = crate::test_helpers::test_epoch() + elapsed;
+                (epoch, crate::test_helpers::iss_like_elements())
+            })
+            .collect();
         let snapshots = compute_celestial_snapshots(&points).expect("snapshots failed");
         assert_eq!(
             snapshots.len(),
@@ -184,12 +184,6 @@ mod tests {
         let points: Vec<(Epoch, crate::types::MeanElements)> = vec![];
         let snapshots = compute_celestial_snapshots(&points).expect("snapshots failed");
         assert!(snapshots.is_empty(), "Expected empty snapshots for empty input");
-
-        let summary = extract_eclipse_intervals(&snapshots);
-        assert!(summary.intervals.is_empty());
-        assert!((summary.total_shadow_duration_s).abs() < f64::EPSILON);
-        assert!((summary.time_in_shadow_fraction).abs() < f64::EPSILON);
-        assert!((summary.max_shadow_duration_s).abs() < f64::EPSILON);
     }
 
     /// One point produces one snapshot but no intervals (need >= 2 for transitions).
@@ -204,11 +198,6 @@ mod tests {
         assert!(snapshots[0].sun_distance_km > 0.0);
         assert!(snapshots[0].moon_distance_km > 0.0);
 
-        let summary = extract_eclipse_intervals(&snapshots);
-        assert!(
-            summary.intervals.is_empty(),
-            "Single-point input should produce no intervals"
-        );
     }
 
     /// `compute_eclipse_from_states` returns empty vec for empty input.
@@ -270,39 +259,5 @@ mod tests {
                 "Sun direction diverges by {angle:.4} rad"
             );
         }
-    }
-
-    /// ISS-like orbit via `compute_eclipse_from_states` shows ~35% shadow.
-    #[test]
-    fn eclipse_from_states_iss_orbit() {
-        use crate::test_helpers::{iss_like_elements, test_epoch};
-
-        let elements = iss_like_elements();
-        let epoch = test_epoch();
-        let period_s = elements.period().unwrap();
-
-        // Propagate one full orbit
-        let states: Vec<StateVector> =
-            crate::propagation::keplerian::propagate_keplerian(
-                &crate::elements::mean_osculating::mean_to_state(&elements, epoch).unwrap(),
-                period_s,
-                360,
-            )
-            .unwrap();
-
-        let snapshots = compute_eclipse_from_states(&states);
-        let summary = extract_eclipse_intervals(&snapshots);
-
-        // ISS-like orbit: ~30-40% in shadow
-        assert!(
-            summary.time_in_shadow_fraction > 0.25,
-            "ISS shadow fraction should be >25%, got {:.1}%",
-            summary.time_in_shadow_fraction * 100.0
-        );
-        assert!(
-            summary.time_in_shadow_fraction < 0.45,
-            "ISS shadow fraction should be <45%, got {:.1}%",
-            summary.time_in_shadow_fraction * 100.0
-        );
     }
 }

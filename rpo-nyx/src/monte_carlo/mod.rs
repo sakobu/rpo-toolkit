@@ -13,6 +13,7 @@ pub mod types;
 use std::time::Instant;
 
 use rayon::prelude::*;
+use rayon::ThreadPoolBuilder;
 
 use rpo_core::mission::monte_carlo::MonteCarloError as CoreMonteCarloError;
 use rpo_core::mission::monte_carlo::MonteCarloMode;
@@ -58,6 +59,7 @@ const DEFAULT_MC_SEED: u64 = 42;
 /// - [`MonteCarloError::NyxBridge`] wrapping
 ///   [`NyxBridgeError::Cancelled`](crate::nyx_bridge::NyxBridgeError::Cancelled) if the run is
 ///   stopped through `input.control`.
+/// - [`MonteCarloError::Workers`] if the worker threads cannot be started.
 pub fn run_monte_carlo(
     input: &MonteCarloInput<'_>,
 ) -> Result<rpo_core::mission::monte_carlo::MonteCarloReport, MonteCarloError> {
@@ -82,15 +84,20 @@ pub fn run_monte_carlo(
         RunStage::Samples { completed: 0, total: config.num_samples },
     );
 
-    let results: Vec<Result<execution::SampleOutput, MonteCarloError>> = (0..config.num_samples)
-        .into_par_iter()
-        .map(|i| {
-            meter.check()?;
-            let result = run_single_sample(input, i, master_seed, &dynamics, &meter);
-            meter.complete_sample();
-            result
-        })
-        .collect();
+    // Own threads for this ensemble. In the global pool it would queue behind
+    // the samples of another one and could not see that it was cancelled.
+    let workers = ThreadPoolBuilder::new().build()?;
+    let results: Vec<Result<execution::SampleOutput, MonteCarloError>> = workers.install(|| {
+        (0..config.num_samples)
+            .into_par_iter()
+            .map(|i| {
+                meter.check()?;
+                let result = run_single_sample(input, i, master_seed, &dynamics, &meter);
+                meter.complete_sample();
+                result
+            })
+            .collect()
+    });
 
     // Samples stopped by a cancellation are not failures of the ensemble.
     meter.check()?;
@@ -169,7 +176,7 @@ mod tests {
     use std::sync::Mutex;
 
     use crate::nyx_bridge::NyxBridgeError;
-    use crate::run_control::{RunControl, RunProgress};
+    use crate::run_control::{with_busy_global_pool, RunControl, RunProgress};
     use rpo_core::mission::config::MissionConfig;
     use rpo_core::mission::monte_carlo::{
         DispersionConfig, MonteCarloConfig, MonteCarloMode, StateDispersion,
@@ -860,5 +867,23 @@ mod tests {
         // Less than one of the 12 samples was flown.
         let last = last.into_inner().unwrap();
         assert!(last < 1.0 / 12.0, "flew on to {last}");
+    }
+
+    /// An ensemble can be cancelled while another one keeps the global pool
+    /// busy, so it must not wait for that pool.
+    #[test]
+    #[ignore = "requires MetaAlmanac (network on first run)"]
+    fn ensemble_is_cancelled_while_the_global_pool_is_busy() {
+        // Load it first: the time limit is for the ensemble alone.
+        let _almanac = crate::nyx_bridge::shared_almanac_for_tests();
+        let result = with_busy_global_pool(|| {
+            run_followed(&|_, cancel| cancel.store(true, Ordering::Relaxed))
+        })
+        .expect("the ensemble waited for the global pool");
+        assert!(
+            matches!(&result, Err(MonteCarloError::NyxBridge(e)) if matches!(**e, NyxBridgeError::Cancelled)),
+            "{:?}",
+            result.err()
+        );
     }
 }

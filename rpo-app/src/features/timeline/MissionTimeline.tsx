@@ -101,10 +101,12 @@ function Track({
 }
 
 function Bar({ bar, totalS }: { bar: TimelineBar; totalS: number }) {
+  // Padding and border widen a short bar, so only bars with text have them.
+  const spacing = bar.text ? 'border-l border-surface-1 px-1' : '';
   return (
     <div
       title={bar.title}
-      className={`absolute inset-y-0 overflow-hidden border-l border-surface-1 px-1 text-xs leading-5 whitespace-nowrap text-text ${bar.color}`}
+      className={`absolute inset-y-0 overflow-hidden text-xs leading-5 whitespace-nowrap text-text ${spacing} ${bar.color}`}
       style={{ left: percent(bar.startS, totalS), width: percent(bar.endS - bar.startS, totalS) }}
     >
       {bar.text}

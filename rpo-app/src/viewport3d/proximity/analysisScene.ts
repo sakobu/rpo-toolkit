@@ -1,6 +1,6 @@
 import { Matrix4 } from 'three';
 
-import { avoidanceManeuvers, legStartsS, positionAt } from '@/domain/missionAnalysis';
+import { avoidanceManeuvers, legStartsS, pathBetween, positionAt } from '@/domain/missionAnalysis';
 import type { MissionAnalysis } from '@/stores/analysis';
 import { secondsBetween } from '@/utils/epoch';
 import type { Vec3 } from '@/viewport3d/types';
@@ -60,17 +60,14 @@ export function uncertaintyEllipsoids({ uncertainty, mission }: MissionAnalysis)
   });
 }
 
-/// Parts of the path the deputy flies in Earth's shadow. Single-sample bands
-/// have no length to draw.
+/// Parts of the path the deputy flies in Earth's shadow.
 export function shadowPaths({ eclipse, mission }: MissionAnalysis): Vec3[][] {
   if (eclipse.status === 'err') return [];
-  return eclipse.value.bands.deputy
-    .filter((b) => b.to > b.from)
-    .map((b) =>
-      mission.legs[b.legIndex].trajectory
-        .slice(b.from, b.to + 1)
-        .map((s) => ricToPosition(ricKmToM(s.ric.position_ric_km))),
-    );
+  return eclipse.value.bands.deputy.flatMap((band) =>
+    pathBetween(mission, band.startS, band.endS).map((path) =>
+      path.map((p) => ricToPosition(ricKmToM(p))),
+    ),
+  );
 }
 
 export function avoidanceBurns({ avoidance, mission }: MissionAnalysis): BurnArrow[] {

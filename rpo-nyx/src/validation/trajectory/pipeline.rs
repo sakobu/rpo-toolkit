@@ -13,7 +13,7 @@ use rpo_core::mission::types::{
 use rpo_core::propagation::propagator::PropagationModel;
 use rpo_core::types::{SpacecraftConfig, StateVector};
 
-use super::super::eclipse::{build_eclipse_validation, EclipseSample};
+use super::super::eclipse::{build_eclipse_validation, find_flown_eclipses, EclipseSample};
 use super::super::errors::ValidationError;
 use super::super::statistics::{compute_leg_summaries, compute_report_statistics};
 use super::super::transfer::{validate_transfer, TransferFlightCtx, TransferLeg};
@@ -22,7 +22,7 @@ use super::leg::{
     advance_leg_states, build_leg_comparison_points, collect_cola_effectiveness,
     propagate_leg, LegPropagationCtx, MidLegBurn, PlannedLegCtx,
 };
-use crate::nyx_bridge::{FlownSafetySamples, NyxBridgeError};
+use crate::nyx_bridge::{FlownSafetySamples, NyxBridgeError, TimedState};
 use crate::run_control::{FlightMeter, RunControl, RunStage};
 
 /// Configuration for nyx full-physics validation.
@@ -247,6 +247,7 @@ pub fn validate_mission_nyx(
         Vec::with_capacity(cola.burns.len());
     let mut safety_samples = FlownSafetySamples::default();
     let mut eclipse_samples: Vec<EclipseSample> = Vec::new();
+    let mut chief_path: Vec<TimedState> = Vec::new();
 
     let earth_frame = lookup_earth_frame(almanac, mission.eclipse.is_some())?;
 
@@ -297,6 +298,7 @@ pub fn validate_mission_nyx(
         eclipse_samples.extend(leg_output.eclipse_samples);
         leg_points.push(leg_output.points);
         safety_samples.push_leg(flown.snapshots(cumulative_time), &flown.reported);
+        chief_path.extend(flown.chief_path(cumulative_time));
 
         (chief_state, deputy_state) = advance_leg_states(
             &flown.chief_results,
@@ -309,9 +311,13 @@ pub fn validate_mission_nyx(
     let numerical_safety = safety_samples.metrics(&safety_samples.reported_states()?)?;
 
     // Compute eclipse validation if eclipse data is present
-    let eclipse_validation = mission.eclipse.as_ref().and_then(|eclipse_data| {
-        build_eclipse_validation(eclipse_data, &eclipse_samples)
-    });
+    let eclipse_validation = match mission.eclipse.as_ref() {
+        Some(planned) => {
+            let flown = find_flown_eclipses(&chief_path, almanac)?;
+            build_eclipse_validation(planned, &eclipse_samples, &flown.intervals)
+        }
+        None => None,
+    };
 
     // Compute per-leg summaries (single pass), then derive aggregate stats
     let leg_summaries = compute_leg_summaries(&leg_points);
@@ -347,7 +353,7 @@ mod tests {
         ValidationError, ValidationPipelineCtx, ValidationReport,
     };
     use crate::nyx_bridge;
-    use crate::run_control::RunProgress;
+    use crate::run_control::{with_busy_global_pool, RunProgress};
     use rpo_core::mission::config::MissionConfig;
     use rpo_core::mission::types::Waypoint;
     use rpo_core::propagation::propagator::PropagationModel;
@@ -1136,5 +1142,23 @@ mod tests {
         // Chief and deputy can each finish the step they were on.
         let last = last.into_inner().unwrap();
         assert!(last < 0.3, "flew on to {last}");
+    }
+
+    /// A validation can be cancelled while an ensemble keeps the global pool
+    /// busy, so it must not wait for that pool.
+    #[test]
+    #[ignore = "requires MetaAlmanac (network on first run)"]
+    fn validation_is_cancelled_while_the_global_pool_is_busy() {
+        // Load it first: the time limit is for the validation alone.
+        let _almanac = nyx_bridge::shared_almanac_for_tests();
+        let result = with_busy_global_pool(|| {
+            validate_followed(&|_, cancel| cancel.store(true, Ordering::Relaxed))
+        })
+        .expect("the validation waited for the global pool");
+        assert!(
+            matches!(&result, Err(ValidationError::NyxBridge(e)) if matches!(**e, NyxBridgeError::Cancelled)),
+            "{:?}",
+            result.err()
+        );
     }
 }

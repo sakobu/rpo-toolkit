@@ -38,6 +38,7 @@
 #![warn(missing_docs)]
 #![warn(clippy::pedantic)]
 
+mod bracket_search;
 pub mod constants;
 pub mod elements;
 pub mod engine_constants;

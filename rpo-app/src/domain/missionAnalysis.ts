@@ -3,7 +3,7 @@ import type {
   ClosestApproach,
   ColaAssessment,
   CovarianceState,
-  EclipseState,
+  EclipseSummary,
   FreeDriftAnalysis,
   ManeuverLeg,
   MissionCovarianceReport,
@@ -13,8 +13,11 @@ import type {
   WaypointMission,
 } from 'rpo-wasm';
 
+import { secondsBetween } from '@/utils/epoch';
 import { probabilityWithin } from '@/utils/gaussian';
 import { vectorMag } from '@/utils/math';
+
+import { passBands, type ShadowBand } from './shadowPass';
 
 type RicKm = [number, number, number];
 
@@ -219,58 +222,29 @@ export function summarizeUncertainty(
 
 // ─── Eclipse ───────────────────────────────────────────────────────────────
 
-export type ShadowKind = 'penumbra' | 'umbra';
-
-export type ShadowBand = {
-  kind: ShadowKind;
-  legIndex: number;
-  /// Sample range within the leg trajectory, both ends included.
-  from: number;
-  to: number;
-  /// Seconds from mission start.
-  startS: number;
-  endS: number;
-};
-
-// The engine serializes unit variants as strings and penumbra as an object.
-const shadowKind = (state: EclipseState): ShadowKind | null => {
-  if (state === 'sunlit') return null;
-  return state === 'umbra' ? 'umbra' : 'penumbra';
-};
-
-/// Group consecutive shadowed samples. Edges sit halfway between samples, so
-/// they are as accurate as the plan's own time step.
-function legShadowBands(
-  leg: ManeuverLeg,
-  states: readonly EclipseState[],
-  legIndex: number,
-  legStartS: number,
-): ShadowBand[] {
-  const time = (i: number) => leg.trajectory[i].elapsed_s;
-  const last = states.length - 1;
-  const edge = (a: number, b: number) =>
-    legStartS + (time(Math.max(a, 0)) + time(Math.min(b, last))) / 2;
-  return states.reduce<ShadowBand[]>((bands, state, i) => {
-    const kind = shadowKind(state);
-    if (kind === null) return bands;
-    const open = bands.at(-1);
-    const endS = edge(i, i + 1);
-    return open && open.kind === kind && open.to === i - 1
-      ? [...bands.slice(0, -1), { ...open, to: i, endS }]
-      : [...bands, { kind, legIndex, from: i, to: i, startS: edge(i - 1, i), endS }];
-  }, []);
-}
-
 export type ShadowBands = { chief: ShadowBand[]; deputy: ShadowBand[] };
 
 export function shadowBands(mission: WaypointMission, eclipse: MissionEclipseData): ShadowBands {
+  const missionStart = mission.legs[0].departure_maneuver.epoch;
+  const toS = (epoch: string) => secondsBetween(missionStart, epoch);
+  const bands = ({ intervals }: EclipseSummary) => intervals.flatMap((i) => passBands(i, toS));
+  return { chief: bands(eclipse.summary), deputy: bands(eclipse.deputy_summary) };
+}
+
+/// Planned positions from one time to another, one path per leg, with both ends
+/// interpolated.
+export function pathBetween(mission: WaypointMission, fromS: number, toS: number): RicKm[][] {
   const starts = legStartsS(mission);
-  const bands = (pick: (i: number) => readonly EclipseState[]) =>
-    mission.legs.flatMap((leg, i) => legShadowBands(leg, pick(i), i, starts[i]));
-  return {
-    chief: bands((i) => eclipse.legs[i].chief_celestial.map((c) => c.eclipse_state)),
-    deputy: bands((i) => eclipse.legs[i].deputy_eclipse),
-  };
+  return mission.legs.flatMap((leg, i) => {
+    const from = Math.max(fromS - starts[i], 0);
+    const to = Math.min(toS - starts[i], leg.tof_s);
+    const ends = [positionAt(leg.trajectory, from), positionAt(leg.trajectory, to)];
+    if (to <= from || ends[0] === null || ends[1] === null) return [];
+    const between = leg.trajectory
+      .filter((s) => s.elapsed_s > from && s.elapsed_s < to)
+      .map((s) => s.ric.position_ric_km);
+    return [[ends[0], ...between, ends[1]]];
+  });
 }
 
 // ─── Avoidance ─────────────────────────────────────────────────────────────

@@ -14,6 +14,9 @@ pub enum MonteCarloError {
     /// larger than `CoreMonteCarloError`; the box keeps the enum compact.
     #[error(transparent)]
     NyxBridge(Box<crate::nyx_bridge::NyxBridgeError>),
+    /// The worker threads for the samples could not be started.
+    #[error("cannot start the Monte Carlo worker threads")]
+    Workers(#[from] rayon::ThreadPoolBuildError),
 }
 
 // Boxed + transitive From impls per migration plan §4. Box<NyxBridgeError>

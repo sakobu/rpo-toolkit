@@ -160,6 +160,40 @@ pub(crate) fn check_cancel(cancel: &AtomicBool) -> Result<(), NyxBridgeError> {
 #[cfg(test)]
 pub(crate) static UNTRACKED: FlightMeter<'static> = FlightMeter::new(None, 1.0, RunStage::Transfer);
 
+/// Run `work` while every thread of rayon's global pool is occupied, as it is
+/// during another ensemble. Returns `None` if `work` waited for that pool.
+#[cfg(test)]
+pub(crate) fn with_busy_global_pool<T>(work: impl FnOnce() -> T) -> Option<T> {
+    use std::sync::Barrier;
+    use std::time::{Duration, Instant};
+
+    /// Far longer than a cancelled run needs, which is one propagation step.
+    const HOLD: Duration = Duration::from_secs(10);
+
+    /// Two tests that each hold half of the pool would wait forever.
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    let _guard = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
+
+    let occupied = Barrier::new(rayon::current_num_threads() + 1);
+    let done = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            rayon::broadcast(|_| {
+                occupied.wait();
+                let start = Instant::now();
+                while !done.load(Ordering::Relaxed) && start.elapsed() < HOLD {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            });
+        });
+        occupied.wait();
+        let start = Instant::now();
+        let result = work();
+        done.store(true, Ordering::Relaxed);
+        (start.elapsed() < HOLD).then_some(result)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

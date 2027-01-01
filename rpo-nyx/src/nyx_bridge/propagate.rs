@@ -1,13 +1,13 @@
 //! Nyx-space propagation wrappers, impulse application, and safety state construction.
 
+use std::panic::resume_unwind;
 use std::sync::Arc;
 
 use anise::constants::frames::{SUN_J2000, EARTH_J2000 as ANISE_EARTH_J2000};
 use anise::prelude::{Almanac, Frame, Orbit};
-use hifitime::Duration;
+use hifitime::{Duration, Epoch};
 use nalgebra::Vector3;
 use nyx_space::md::prelude::{Propagator, SpacecraftDynamics};
-use rayon::prelude::*;
 
 use serde::Serialize;
 
@@ -78,19 +78,26 @@ pub fn query_anise_eclipse(
             source: Box::new(e),
         })?;
 
-    // Sun position in ECI J2000 via DE440s ephemeris
-    let sun_state = almanac
-        .translate(SUN_J2000, ANISE_EARTH_J2000, spacecraft_orbit.epoch, None)
+    Ok((occultation.percentage, query_anise_sun(spacecraft_orbit.epoch, almanac)?))
+}
+
+/// Query ANISE for the Sun's geocentric ECI J2000 position (km), from the
+/// DE440s ephemeris.
+///
+/// # Errors
+///
+/// Returns [`NyxBridgeError::EphemerisQuery`] if the almanac has no Sun position
+/// at `epoch`.
+pub(crate) fn query_anise_sun(
+    epoch: Epoch,
+    almanac: &Arc<Almanac>,
+) -> Result<Vector3<f64>, NyxBridgeError> {
+    let sun = almanac
+        .translate(SUN_J2000, ANISE_EARTH_J2000, epoch, None)
         .map_err(|e| NyxBridgeError::EphemerisQuery {
             source: Box::new(e),
         })?;
-    let sun_eci = Vector3::new(
-        sun_state.radius_km.x,
-        sun_state.radius_km.y,
-        sun_state.radius_km.z,
-    );
-
-    Ok((occultation.percentage, sun_eci))
+    Ok(Vector3::new(sun.radius_km.x, sun.radius_km.y, sun.radius_km.z))
 }
 
 /// Propagate a spacecraft through nyx for a given duration, returning
@@ -235,6 +242,25 @@ pub fn apply_impulse(
     })
 }
 
+/// Fly chief and deputy at the same time, each on its own thread.
+///
+/// Uses plain threads because a flight takes long enough to fill a shared
+/// thread pool: another run would then wait in its queue, where it cannot see
+/// that it was cancelled.
+///
+/// # Panics
+/// Passes on a panic of `fly_deputy`.
+pub(crate) fn fly_both<C, D: Send>(
+    fly_chief: impl FnOnce() -> C,
+    fly_deputy: impl FnOnce() -> D + Send,
+) -> (C, D) {
+    std::thread::scope(|scope| {
+        let deputy = scope.spawn(fly_deputy);
+        let chief = fly_chief();
+        (chief, deputy.join().unwrap_or_else(|panic| resume_unwind(panic)))
+    })
+}
+
 /// Build [`PropagatedState`] entries from chief/deputy ECI pairs for safety analysis.
 ///
 /// For each pair, converts ECI states to mean elements, computes QNS ROE,
@@ -254,7 +280,7 @@ pub fn build_nyx_safety_states(
     chief_deputy_pairs: &[ChiefDeputySnapshot],
 ) -> Result<Vec<PropagatedState>, NyxBridgeError> {
     chief_deputy_pairs
-        .par_iter()
+        .iter()
         .map(|snapshot| {
             let chief_mean = state_to_mean(&snapshot.chief)?;
             let deputy_mean = state_to_mean(&snapshot.deputy)?;

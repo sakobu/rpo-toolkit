@@ -8,7 +8,9 @@
 //! The `plan_mission` function (classify + Lambert) that requires nyx-space
 //! lives in `rpo-nyx`; everything else WASM-compatible stays here.
 
-use crate::elements::eclipse::{compute_eclipse_from_states, extract_eclipse_intervals};
+use crate::elements::eclipse::{
+    compute_eclipse_from_states, find_eclipse_intervals, sun_position_eci_km,
+};
 use crate::elements::keplerian_conversions::ConversionError;
 use crate::elements::mean_osculating::state_to_mean;
 use crate::elements::roe::compute_roe;
@@ -177,6 +179,9 @@ pub fn perch_to_roe(
 /// both. The deputy and chief can be hundreds to thousands of km apart
 /// during the transfer — genuinely different eclipse states.
 ///
+/// Shadow entry and exit are searched on the arc between the sample points, so
+/// they do not depend on `arc_steps`.
+///
 /// # Arguments
 ///
 /// * `transfer` — Solved Lambert transfer (departure/arrival states, TOF)
@@ -208,7 +213,21 @@ pub fn compute_transfer_eclipse(
     let chief_celestial = compute_eclipse_from_states(&chief_trajectory);
     let chief_eclipse: Vec<EclipseState> =
         chief_celestial.iter().map(|s| s.eclipse_state).collect();
-    let summary = extract_eclipse_intervals(&deputy_celestial);
+    let departure = transfer.departure_state.epoch;
+    let elapsed_s = |state: &StateVector| (state.epoch - departure).to_seconds();
+    let deputy_at = |t: f64| {
+        // Start from the last point before, so that J2 arcs are integrated once.
+        let after = deputy_trajectory.partition_point(|state| elapsed_s(state) <= t);
+        let before = &deputy_trajectory[after.saturating_sub(1)];
+        let arc = transfer.dynamics.propagate(before, t - elapsed_s(before), 1)?;
+        Ok::<_, PropagationError>(arc[arc.len() - 1])
+    };
+    let summary = find_eclipse_intervals(
+        departure,
+        transfer.tof_s,
+        deputy_at,
+        |epoch| Ok(sun_position_eci_km(epoch)),
+    )?;
 
     Ok(TransferEclipseData {
         summary,

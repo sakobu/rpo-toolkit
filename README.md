@@ -165,7 +165,7 @@ Analytical engine benchmarks (x86-64 cloud VM, single core, `cargo bench -p rpo-
 | `classify_separation`     | 2.0 us  | ECI -> mean elements -> ROE -> classify      |
 | `find_closest_approaches` | 451 us  | all closest points, ends included (1 leg)    |
 | `solve_leg`               | 285 us  | Newton-Raphson dv targeting (1 leg)          |
-| `plan_waypoint_mission`   | 1.2 ms  | full 2-waypoint mission plan (incl. eclipse) |
+| `plan_waypoint_mission`   | 2.2 ms  | full 2-waypoint mission plan (incl. eclipse) |
 | `assess_cola`             | 8.8 ms  | COLA assessment (2-leg mission)              |
 
 Full benchmark suite (component conversions, intermediate eclipse stages, free-drift, etc.) runs via `cargo bench -p rpo-core`; Criterion HTML reports land in `target/criterion/`.
@@ -187,7 +187,7 @@ cargo run -p rpo-cli -- validate --input examples/validate.json --auto-drag  # J
 | J2 + DMF drag, 3 legs (auto-drag)             | **18 m**   | 11 m   | 12 m |
 | J2, same legs, same spacecraft on both sides  | **0.3 m**  | 0.1 m  | 0.2 m |
 | Eclipse Sun direction (Meeus vs ANISE DE440s) | **0.005°** | 0.005° | —    |
-| Eclipse entry/exit timing                     | 83 s       | 42 s   | —    |
+| Eclipse entry/exit timing                     | **0.08 s** | 0.08 s | —    |
 
 Velocity error stays under 40 mm/s (no-drag) and 10 mm/s (auto-drag) across the same run. The no-drag error is the differential drag that model leaves out: the two example spacecraft have different ballistic coefficients. With the same spacecraft on both sides the maximum is 0.3 m, so what remains in the auto-drag row is the drag model too, not the relative motion or the burns.
 
