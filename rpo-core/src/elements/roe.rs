@@ -59,7 +59,15 @@ pub fn compute_roe(
 
 /// Mean elements of the deputy that has the given ROE relative to the chief.
 ///
-/// Inverse of [`compute_roe`] (Koenig Eq. 2).
+/// Inverse of [`compute_roe`] (Koenig Eq. 2, D'Amico Eq. 2.2). Exact at any
+/// separation: the definition itself is inverted, not its linearization.
+///
+/// # Invariants
+/// - `chief.a_km > 0` and `0 <= chief.e < 1`
+/// - `roe` must describe a bound orbit: `da > -1` and a resulting eccentricity
+///   below 1 (caller responsibility). The result is not validated here; anything
+///   that uses it, such as [`mean_to_state`](crate::elements::mean_to_state),
+///   returns an error for invalid elements.
 ///
 /// # Singularities
 ///

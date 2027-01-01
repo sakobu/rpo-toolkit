@@ -49,7 +49,7 @@ use super::trajectory::{ColaValidationInput, LegPropagationCtx, ValidationConfig
 pub(super) const DEFAULT_VALIDATION_SAMPLES_PER_LEG: u32 = 50;
 
 /// Bootstrap state common to every full-physics validation test: the chief
-/// Keplerian elements, derived deputy mean elements, ECI state vectors
+/// mean elements, derived deputy mean elements, ECI state vectors
 /// at a shared epoch, and the loaded (possibly network-backed) almanac.
 ///
 /// Built once per test via [`ValidationContext::iss_with_formation`] or

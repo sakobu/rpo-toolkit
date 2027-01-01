@@ -23,8 +23,8 @@ pub fn run(input_path: &Path) -> Result<(), CliError> {
         input_path,
         Some("roe expects { chief, deputy }; see examples/roe.json"),
     )?;
-    let chief_ke = state_to_mean(&input.chief)?;
-    let deputy_ke = state_to_mean(&input.deputy)?;
-    let roe = compute_roe(&chief_ke, &deputy_ke)?;
+    let chief_mean = state_to_mean(&input.chief)?;
+    let deputy_mean = state_to_mean(&input.deputy)?;
+    let roe = compute_roe(&chief_mean, &deputy_mean)?;
     print_json(&roe)
 }

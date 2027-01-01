@@ -372,13 +372,13 @@ fn retarget_from_dispersed(
     mission_config: &MissionConfig,
     propagator: &PropagationModel,
 ) -> Result<WaypointMission, MissionError> {
-    let chief_ke = state_to_mean(chief).map_err(MissionError::Conversion)?;
-    let deputy_ke = state_to_mean(dispersed_deputy).map_err(MissionError::Conversion)?;
-    let roe = compute_roe(&chief_ke, &deputy_ke).map_err(MissionError::Conversion)?;
+    let chief_mean = state_to_mean(chief).map_err(MissionError::Conversion)?;
+    let deputy_mean = state_to_mean(dispersed_deputy).map_err(MissionError::Conversion)?;
+    let roe = compute_roe(&chief_mean, &deputy_mean).map_err(MissionError::Conversion)?;
 
     let departure = DepartureState {
         roe,
-        chief: chief_ke,
+        chief: chief_mean,
         epoch: chief.epoch,
     };
 

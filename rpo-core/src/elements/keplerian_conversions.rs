@@ -26,10 +26,12 @@ pub enum ConversionError {
     #[error(transparent)]
     KeplerFailure(#[from] KeplerError),
     /// The iteration from a state to its mean elements did not settle.
-    #[error("mean elements did not converge after {iterations} iterations; the orbit passes too close to Earth's center")]
+    #[error("mean elements did not converge after {iterations} iterations (last step {position_change_km:e} km); the orbit passes too close to Earth's center")]
     MeanElementsNoConvergence {
         /// Number of iterations completed.
         iterations: usize,
+        /// Change of the mean position in the last iteration (km).
+        position_change_km: f64,
     },
 }
 

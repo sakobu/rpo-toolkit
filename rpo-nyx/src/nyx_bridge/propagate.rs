@@ -187,14 +187,14 @@ pub fn build_nyx_safety_states(
     chief_deputy_pairs
         .par_iter()
         .map(|snapshot| {
-            let chief_ke = state_to_mean(&snapshot.chief)?;
-            let deputy_ke = state_to_mean(&snapshot.deputy)?;
-            let roe = compute_roe(&chief_ke, &deputy_ke)?;
+            let chief_mean = state_to_mean(&snapshot.chief)?;
+            let deputy_mean = state_to_mean(&snapshot.deputy)?;
+            let roe = compute_roe(&chief_mean, &deputy_mean)?;
             let ric = eci_to_ric_relative(&snapshot.chief, &snapshot.deputy)?;
             Ok(PropagatedState {
                 epoch: snapshot.chief.epoch,
                 roe,
-                chief_mean: chief_ke,
+                chief_mean,
                 ric,
                 elapsed_s: snapshot.elapsed_s,
             })

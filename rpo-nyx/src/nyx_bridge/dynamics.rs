@@ -72,12 +72,12 @@ pub fn extract_dmf_rates(
     almanac: &Arc<Almanac>,
 ) -> Result<DragConfig, NyxBridgeError> {
     // Compute initial ROE
-    let chief_ke_0 = state_to_mean(chief_initial)?;
-    let deputy_ke_0 = state_to_mean(deputy_initial)?;
-    let roe_0 = compute_roe(&chief_ke_0, &deputy_ke_0)?;
+    let chief_mean_0 = state_to_mean(chief_initial)?;
+    let deputy_mean_0 = state_to_mean(deputy_initial)?;
+    let roe_0 = compute_roe(&chief_mean_0, &deputy_mean_0)?;
 
     // Propagation duration: 2 orbital periods
-    let period = chief_ke_0.period()?;
+    let period = chief_mean_0.period()?;
     let duration = 2.0 * period;
 
     // Build dynamics once; clone is cheap (Arc ref-count bumps).
@@ -120,12 +120,12 @@ pub fn extract_dmf_rates_with_cancel(
     }
 
     // Compute initial ROE
-    let chief_ke_0 = state_to_mean(chief_initial)?;
-    let deputy_ke_0 = state_to_mean(deputy_initial)?;
-    let roe_0 = compute_roe(&chief_ke_0, &deputy_ke_0)?;
+    let chief_mean_0 = state_to_mean(chief_initial)?;
+    let deputy_mean_0 = state_to_mean(deputy_initial)?;
+    let roe_0 = compute_roe(&chief_mean_0, &deputy_mean_0)?;
 
     // Propagation duration: 2 orbital periods
-    let period = chief_ke_0.period()?;
+    let period = chief_mean_0.period()?;
     let duration = 2.0 * period;
 
     // Build dynamics once; clone is cheap (Arc ref-count bumps).
@@ -194,9 +194,9 @@ fn compute_drag_rates(
     deputy_final: &StateVector,
     duration: f64,
 ) -> Result<DragConfig, NyxBridgeError> {
-    let chief_ke_f = state_to_mean(chief_final)?;
-    let deputy_ke_f = state_to_mean(deputy_final)?;
-    let roe_f = compute_roe(&chief_ke_f, &deputy_ke_f)?;
+    let chief_mean_f = state_to_mean(chief_final)?;
+    let deputy_mean_f = state_to_mean(deputy_final)?;
+    let roe_f = compute_roe(&chief_mean_f, &deputy_mean_f)?;
 
     let rate_da = (roe_f.da - roe_0.da) / duration;
     let rate_ex = (roe_f.dex - roe_0.dex) / duration;

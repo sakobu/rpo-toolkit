@@ -84,6 +84,7 @@ pub fn state_to_mean(state: &StateVector) -> Result<MeanElements, ConversionErro
     state_to_keplerian(state)?;
 
     let mut mean = *state;
+    let mut position_change_km = f64::INFINITY;
     for _ in 0..MEAN_STATE_MAX_ITER {
         let shift = short_period_shift(&mean);
         let next = StateVector {
@@ -91,7 +92,7 @@ pub fn state_to_mean(state: &StateVector) -> Result<MeanElements, ConversionErro
             velocity_eci_km_s: state.velocity_eci_km_s - shift.velocity_eci_km_s,
             ..*state
         };
-        let position_change_km = (next.position_eci_km - mean.position_eci_km).norm();
+        position_change_km = (next.position_eci_km - mean.position_eci_km).norm();
         let velocity_change_km_s = (next.velocity_eci_km_s - mean.velocity_eci_km_s).norm();
         mean = next;
         if position_change_km <= MEAN_STATE_RELATIVE_TOL * state.position_eci_km.norm()
@@ -100,12 +101,22 @@ pub fn state_to_mean(state: &StateVector) -> Result<MeanElements, ConversionErro
             return state_to_keplerian(&mean).map(mean_from_image);
         }
     }
-    Err(ConversionError::MeanElementsNoConvergence { iterations: MEAN_STATE_MAX_ITER })
+    Err(ConversionError::MeanElementsNoConvergence {
+        iterations: MEAN_STATE_MAX_ITER,
+        position_change_km,
+    })
 }
 
 /// ECI state of a spacecraft from its mean orbital elements.
 ///
 /// This is where the spacecraft really is, short-period J2 motion included.
+///
+/// # Invariants
+/// - `mean.a_km > 0` and `0 <= mean.e < 1`
+/// - The orbit must stay clear of Earth's center (caller responsibility). The
+///   shift grows as `J2 (R/p)^2`, so on orbits that pass deep inside Earth the
+///   first-order result is meaningless. [`state_to_mean`] returns an error
+///   there; this function does not.
 ///
 /// # Errors
 /// [`ConversionError::KeplerFailure`] if `mean.a_km <= 0` or `mean.e` is outside
@@ -262,6 +273,10 @@ mod tests {
     const ROUNDTRIP_TOL_KM: f64 = 1e-7;
     /// Relative agreement of the analytic gradient with central differences.
     const GRADIENT_RELATIVE_TOL: f64 = 1e-6;
+    /// Position step of the central differences (km), about 1e-4 of the radius.
+    const GRADIENT_POSITION_STEP_KM: f64 = 1.0;
+    /// Velocity step of the central differences (km/s), about 1e-4 of the speed.
+    const GRADIENT_VELOCITY_STEP_KM_S: f64 = 1e-3;
     /// Largest ratio of the swing left in the mean semi-major axis to the swing
     /// of the osculating one. Expected to be of order J2 times a small factor.
     const RESIDUAL_SWING_RATIO: f64 = 5e-3;
@@ -347,8 +362,12 @@ mod tests {
                         (8.0 * (w(1.0) - w(-1.0)) - (w(2.0) - w(-2.0))) / (12.0 * step)
                     })
                 };
-                let by_position = gradient(1.0, |s, axis, d| s.position_eci_km[axis] += d);
-                let by_velocity = gradient(1e-3, |s, axis, d| s.velocity_eci_km_s[axis] += d);
+                let by_position = gradient(GRADIENT_POSITION_STEP_KM, |s, axis, d| {
+                    s.position_eci_km[axis] += d;
+                });
+                let by_velocity = gradient(GRADIENT_VELOCITY_STEP_KM_S, |s, axis, d| {
+                    s.velocity_eci_km_s[axis] += d;
+                });
                 let position_error = (shift.position_eci_km - by_velocity).norm() / by_velocity.norm();
                 let velocity_error = (shift.velocity_eci_km_s + by_position).norm() / by_position.norm();
                 assert!(position_error < GRADIENT_RELATIVE_TOL, "{mean:?}: {position_error:e}");
