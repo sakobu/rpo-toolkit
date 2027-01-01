@@ -290,7 +290,7 @@ The CLI provides batch execution and shell-composable plumbing for scripting. Th
 
 ## Testing
 
-739 tests across 5 crates (478 rpo-core, 111 rpo-nyx, 87 rpo-cli, 51 rpo-wasm, 12 rpo-api). 40 slow tests, 38 of them full-physics, are `#[ignore]` by default and run in their own CI job — running `validate`, `mc`, or `cargo test -- --ignored` downloads ~50 MB of ANISE kernels (DE440s, PCK) on first use and caches them. Analytical-only operations (`mission` without `--auto-drag`, all WASM functions) have no external dependencies.
+733 tests across 5 crates (481 rpo-core, 111 rpo-nyx, 79 rpo-cli, 51 rpo-wasm, 11 rpo-api). 40 slow tests, 38 of them full-physics, are `#[ignore]` by default and run in their own CI job — running `validate`, `mc`, or `cargo test -- --ignored` downloads ~50 MB of ANISE kernels (DE440s, PCK) on first use and caches them. Analytical-only operations (`mission` without `--auto-drag`, all WASM functions) have no external dependencies.
 
 ```bash
 cargo test                      # full suite (5 crates)
