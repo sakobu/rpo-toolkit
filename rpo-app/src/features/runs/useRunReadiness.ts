@@ -2,7 +2,7 @@ import { useShallow } from 'zustand/react/shallow';
 
 import { useConfig, type VehicleState } from '@/stores/configuration';
 import { selectMissionSlot, usePlanner } from '@/stores/planner';
-import { selectIsAnyRunning, useRuns } from '@/stores/runs';
+import { type RunKey, selectIsAnyRunning, selectIsValidated, useRuns } from '@/stores/runs';
 import { useConnection } from '@/ws/connection';
 
 import type { RunInputs } from './requests';
@@ -14,8 +14,10 @@ const blocked = (reason: string): RunReadiness => ({ status: 'blocked', reason }
 const isUsable = (vehicle: VehicleState | null): vehicle is VehicleState =>
   vehicle !== null && vehicle.isValid;
 
-/// Everything a server run needs, or the first reason it cannot start.
-export function useRunReadiness(): RunReadiness {
+/// Everything a server run needs, or the first reason it cannot start. Monte
+/// Carlo also needs a validated plan: an ensemble around a plan that misses in
+/// full physics wastes a long run.
+export function useRunReadiness(key: RunKey): RunReadiness {
   const { slot, planAccepted } = usePlanner(
     useShallow((s) => ({ slot: selectMissionSlot(s), planAccepted: s.phases.px.state === 'done' })),
   );
@@ -26,10 +28,12 @@ export function useRunReadiness(): RunReadiness {
     (s) => s.connection.status === 'IDLE' || s.connection.status === 'BUSY',
   );
   const anyRunning = useRuns(selectIsAnyRunning);
+  const validated = useRuns(selectIsValidated);
 
   if (slot === null || !planAccepted) return blocked('accept a waypoint plan first');
   if (!isUsable(chief) || !isUsable(deputy)) return blocked('spacecraft configuration is invalid');
   if (!connected) return blocked('server offline · start rpo-api');
   if (anyRunning) return blocked('another run is in progress');
+  if (key === 'mc' && !validated) return blocked('validate this plan first');
   return { status: 'ready', inputs: { slot, chief: chief.values, deputy: deputy.values } };
 }

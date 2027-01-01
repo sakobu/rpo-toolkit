@@ -22,7 +22,7 @@ import {
 
 export function ValidationPanel() {
   const run = useRuns((s) => s.val);
-  const readiness = useRunReadiness();
+  const readiness = useRunReadiness('val');
   const running = run.status === 'running';
 
   const form = useForm<ValidationFormValues>(validationRequestSchema, {
