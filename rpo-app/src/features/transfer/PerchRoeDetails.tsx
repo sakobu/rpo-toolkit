@@ -10,7 +10,7 @@ export function PerchRoeDetails({
   roe: QuasiNonsingularROE;
   enriched: boolean;
 }) {
-  const label = enriched ? 'Enriched perch ROE' : 'Perch roe';
+  const label = enriched ? 'Enriched perch ROE' : 'Perch ROE';
   return (
     <details className="group rounded-xs border border-border bg-surface-2 px-2 py-1">
       <summary className="flex cursor-pointer items-center justify-between text-xs text-text-muted hover:text-text">

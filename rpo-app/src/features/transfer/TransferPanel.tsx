@@ -41,6 +41,9 @@ import { Slider } from '@/ui/Slider';
 import { formatDurationShort } from '@/utils/format';
 import { computeTransfer } from '@/wasm/transfer';
 
+import { CostCurve } from './CostCurve';
+import { useCostSweep } from './useCostSweep';
+
 function buildPerch(values: LambertFormValues): PerchGeometry {
   switch (values.perch_mode) {
     case 'v_bar':
@@ -115,6 +118,14 @@ export function TransferPanel() {
       err: (e): ComputedTransfer => ({ kind: 'error', message: e.message }),
     });
   }, [formIsValid, chiefState, deputyState, proximityConfigRaw, form.values]);
+
+  // Built from single fields, so moving the flight time does not redo the sweep.
+  const perchKey = formIsValid ? JSON.stringify(buildPerch(form.values)) : null;
+  const perch = useMemo(
+    () => (perchKey === null ? null : (JSON.parse(perchKey) as PerchGeometry)),
+    [perchKey],
+  );
+  useCostSweep(perch, form.values.direction);
 
   const lambertError = computed.kind === 'error' ? computed.message : null;
 
@@ -245,6 +256,15 @@ export function TransferPanel() {
           {...form.getSliderProps('revolutions')}
         />
       </FieldErrorContext>
+
+      <CostCurve
+        current={
+          transferSlot && computed.kind === 'ok'
+            ? { tofS: form.values.lambert_tof_s, dvKmS: transferSlot.transfer.lambert_dv_km_s }
+            : null
+        }
+        onPick={({ tofS, revolutions }) => form.setValues({ lambert_tof_s: tofS, revolutions })}
+      />
 
       <PlanViewSwitch />
       {lambertError !== null ? (
