@@ -191,7 +191,7 @@ Velocity error stays under 40 mm/s (no-drag) and 55 mm/s (auto-drag) across the 
 
 Regression tests enforce conservative pass/fail gates with ~10× margin over observed errors, and the J2 STM is independently validated against the per-component ROE bounds in Koenig et al. (2017), Table 4 Case 1. See [docs/validation.md](docs/validation.md) for the exact constants and test names.
 
-**Outside this regime:** GEO, HEO, highly eccentric orbits, and formations with `δr/r > 0.5%` are not currently validated against full physics. See _Status & Roadmap_.
+**Outside this regime:** GEO, HEO, highly eccentric orbits, and formations with `δr/r > 0.5%` are not currently validated against full physics.
 
 ## Library Usage
 
@@ -310,12 +310,14 @@ Every module traces to specific equations in these papers; see inline doc-commen
 
 ## Status & Roadmap
 
-Solo-authored, actively developed, research-grade Rust. Not on `crates.io` — build from source at the workspace root. See _Validated Accuracy_ above for the regime in which numerical results are backed by full-physics tests; GEO, HEO, and larger separations are on the roadmap below.
+Solo-authored, actively developed, research-grade Rust. Not on `crates.io` — build from source at the workspace root. See _Validated Accuracy_ above for the regime in which numerical results are backed by full-physics tests; GEO, HEO, and larger separations are not validated.
 
 **In progress / next:**
 
-1. **Drag-aware formation design** — DMF-rate feedback into waypoint null-space enrichment so drift compensation happens upstream of the analyst advisory rather than as a post-hoc warning.
-2. **Extended orbit regimes** — GEO and HEO validation; appropriate STM extensions; finite-burn modeling for maneuvers that cannot be treated as impulsive.
+1. **Proximity view planes** — standard RIC orientation in the 3D view, with switching between the RI, IC and RC planes.
+2. **Drag-aware formation design** — DMF-rate feedback into waypoint null-space enrichment so drift compensation happens upstream of the analyst advisory rather than as a post-hoc warning.
+3. **Attitude timeline** — pointing over the mission, including slews and turning to the burn direction.
+4. **Finite burns** — burns with duration, for maneuvers that cannot be treated as impulsive.
 
 ## Contact & Citation
 
