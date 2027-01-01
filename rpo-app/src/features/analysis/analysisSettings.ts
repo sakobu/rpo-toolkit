@@ -31,8 +31,8 @@ export const UNCERTAINTY_FIELDS = [
 ] as const satisfies readonly UncertaintyField[];
 
 export const UNCERTAINTY_LABELS: Record<UncertaintyField, string> = {
-  position_sigma_m: 'position (m)',
-  velocity_sigma_m_s: 'velocity (m/s)',
+  position_sigma_m: 'Position (m)',
+  velocity_sigma_m_s: 'Velocity (m/s)',
   dv_magnitude_sigma_pct: 'Δv size (%)',
   dv_pointing_sigma_deg: 'Δv pointing (°)',
 };

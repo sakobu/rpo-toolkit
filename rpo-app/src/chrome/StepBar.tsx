@@ -1,7 +1,8 @@
 import { Link, useLocation } from 'react-router';
-import { Check, Minus } from 'lucide-react';
+import { Check, Minus, X } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 
+import type { Level, Verdict } from '@/domain/verdict';
 import { type PlannerState, usePlanner } from '@/stores/planner';
 import { useRuns } from '@/stores/runs';
 import {
@@ -12,10 +13,11 @@ import {
   stepFromPath,
   STEPS,
 } from '@/stores/steps';
+import { useVerdicts } from '@/stores/useVerdicts';
 
 import { ConnectionIndicator } from './ConnectionIndicator';
 
-type Progress = 'done' | 'skipped' | 'running' | 'open' | 'blocked';
+type Progress = 'done' | 'warned' | 'failed' | 'skipped' | 'running' | 'open' | 'blocked';
 
 type RunStatuses = Record<'val' | 'mc', ReturnType<typeof useRuns.getState>['val']['status']>;
 
@@ -35,8 +37,16 @@ function stepProgress(
   return planner.phases[step].state === 'done' ? 'done' : 'open';
 }
 
+/// A finished step keeps the color of its verdict, so a bad result stays in sight.
+const FINISHED: Record<Level, Progress> = { pass: 'done', warn: 'warned', fail: 'failed' };
+
+const withVerdict = (progress: Progress, verdict: Verdict | null): Progress =>
+  progress === 'done' && verdict ? FINISHED[verdict.level] : progress;
+
 const BADGE: Record<Progress, string> = {
   done: 'border-signal-go bg-signal-go-dim text-signal-go',
+  warned: 'border-signal-hold bg-signal-hold-dim text-signal-hold',
+  failed: 'border-signal-abort bg-signal-abort-dim text-signal-abort',
   skipped: 'border-border-strong text-text-dim',
   running: 'animate-pulse border-accent text-accent',
   open: 'border-text-dim text-text',
@@ -50,6 +60,7 @@ export function StepBar() {
   const planner = usePlanner(
     useShallow((s) => ({ classification: s.classification, phases: s.phases })),
   );
+  const verdicts = useVerdicts();
   const runs = useRuns(useShallow((s) => ({ val: s.val.status, mc: s.mc.status })));
 
   return (
@@ -59,7 +70,10 @@ export function StepBar() {
       </h1>
       <nav aria-label="Mission steps" className="flex flex-1 items-center gap-1">
         {STEPS.map((step, index) => {
-          const progress = stepProgress(planner, runs, step);
+          const progress = withVerdict(
+            stepProgress(planner, runs, step),
+            step === 'px' || step === 'val' || step === 'mc' ? verdicts[step] : null,
+          );
           const blocker = stepBlocker(planner, step);
           const content = (
             <>
@@ -115,6 +129,10 @@ function StepMark({ progress, number }: { progress: Progress; number: number }) 
   switch (progress) {
     case 'done':
       return <Check size={12} strokeWidth={2.5} aria-label="Done" />;
+    case 'warned':
+      return <span aria-label="Done with warnings">!</span>;
+    case 'failed':
+      return <X size={12} strokeWidth={2.5} aria-label="Failed" />;
     case 'skipped':
       return <Minus size={12} strokeWidth={2} aria-hidden />;
     case 'running':

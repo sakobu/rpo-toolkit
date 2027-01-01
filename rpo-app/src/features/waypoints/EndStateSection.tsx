@@ -27,7 +27,7 @@ export function EndStateSection({ mission }: { mission: WaypointMission }) {
       <div className="flex gap-0.5 text-xs">
         {FRAMES.map((f) => (
           <SegControl key={f} active={f === frame} onClick={() => setFrame(f)}>
-            {f}
+            {f.toUpperCase()}
           </SegControl>
         ))}
       </div>

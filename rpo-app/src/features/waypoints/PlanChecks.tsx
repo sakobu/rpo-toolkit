@@ -1,34 +1,29 @@
-import { useMemo } from 'react';
+import { type ReactNode, useMemo } from 'react';
 
 import { SidePanel } from '@/chrome/SidePanel';
 import type { MissionPlan, SafetyVerdict } from '@/domain/missionPlan';
+import type { Verdict } from '@/domain/verdict';
 import { AnalysisPanel } from '@/features/analysis/AnalysisPanel';
 import { planVerdict, selectProximityConfig, selectTransfer, usePlanner } from '@/stores/planner';
 import { useMissionStart } from '@/stores/useMissionStart';
+import { useVerdicts } from '@/stores/useVerdicts';
 import { Callout } from '@/ui/Callout';
 import { KV } from '@/ui/KV';
+import { VerdictLine } from '@/ui/VerdictLine';
 import { formatDistanceKm, formatDvKmS } from '@/utils/format';
 import { vectorMag } from '@/utils/math';
 
 import { EndStateSection } from './EndStateSection';
 import { PassiveSeparationSection } from './PassiveSeparationSection';
 
-const warningCount = (count: number): string => (count === 1 ? '1 warning' : `${count} warnings`);
-
-function summarize(plan: MissionPlan, verdict: SafetyVerdict | null): string {
+function summarize(plan: MissionPlan, verdict: Verdict | null): ReactNode {
   switch (plan.status) {
     case 'idle':
       return 'Add a waypoint to check the plan.';
     case 'err':
-      return 'The plan could not be computed.';
-    case 'ok': {
-      if (verdict === null) return 'No safety limits set.';
-      if (verdict.keepOutViolated) return 'The plan enters the keep-out.';
-      const warnings = verdict.passiveBelowThreshold ? 1 : 0;
-      return warnings === 0
-        ? 'Keep-out is clear.'
-        : `Keep-out is clear, ${warningCount(warnings)}.`;
-    }
+      return <VerdictLine verdict={{ level: 'fail', text: 'The plan could not be computed.' }} />;
+    case 'ok':
+      return verdict ? <VerdictLine verdict={verdict} /> : 'No safety limits set.';
   }
 }
 
@@ -37,9 +32,10 @@ export function PlanChecks() {
   const plan = usePlanner((s) => s.missionPlan);
   const transferDvKmS = usePlanner((s) => selectTransfer(s)?.lambert_dv_km_s ?? 0);
   const verdict = useMemo(() => planVerdict(plan), [plan]);
+  const summary = useVerdicts().px;
 
   return (
-    <SidePanel title="Plan checks" intro={summarize(plan, verdict)}>
+    <SidePanel title="Plan checks" intro={summarize(plan, summary)}>
       <PlanProblem plan={plan} verdict={verdict} />
       <RangeAdvisory />
       {plan.status === 'ok' ? (
@@ -53,7 +49,11 @@ export function PlanChecks() {
             </div>
           ) : null}
           <AnalysisPanel />
-          <PassiveSeparationSection mission={plan.slot.mission} verdict={verdict} />
+          <PassiveSeparationSection
+            mission={plan.slot.mission}
+            verdict={verdict}
+            limitKm={plan.slot.config.safety?.min_ei_separation_km ?? null}
+          />
           <EndStateSection mission={plan.slot.mission} />
         </div>
       ) : null}

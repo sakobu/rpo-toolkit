@@ -3,6 +3,7 @@ import { useMemo } from 'react';
 import type { MissionCovarianceReport, WaypointMission } from 'rpo-wasm';
 
 import { legStartsS, type UncertaintySummary } from '@/domain/missionAnalysis';
+import { isUncertaintyTight, MIN_SIGMA_DISTANCE } from '@/domain/verdict';
 import { type MissionAnalysis, useAnalysis } from '@/stores/analysis';
 import { useUI } from '@/stores/ui';
 import { KV } from '@/ui/KV';
@@ -22,12 +23,6 @@ import { LegTable } from './LegTable';
 
 type Props = Pick<MissionAnalysis, 'uncertainty' | 'mission'>;
 
-// Same tiers as the CLI report.
-function sigmaColor(distance: number): string {
-  if (distance < 1) return 'text-signal-abort';
-  return distance < 3 ? 'text-signal-hold' : 'text-signal-go';
-}
-
 const formatSigma = (distance: number): string => `${formatNumber(distance, 1)} σ`;
 
 function formatBound(probability: number): string {
@@ -41,7 +36,7 @@ export function UncertaintySection({ uncertainty, mission }: Props) {
 
   if (uncertainty.status === 'err') {
     return (
-      <AnalysisSection title="Uncertainty" headline="unavailable" headlineColor="text-signal-hold">
+      <AnalysisSection title="Uncertainty" headline="Unavailable" level="warn">
         <SigmaInputs />
         <Note>{uncertainty.message}</Note>
       </AnalysisSection>
@@ -52,7 +47,8 @@ export function UncertaintySection({ uncertainty, mission }: Props) {
     <AnalysisSection
       title="Uncertainty"
       headline={formatSigma(summary.minSigmaDistance)}
-      headlineColor={sigmaColor(summary.minSigmaDistance)}
+      limit={`At least ${MIN_SIGMA_DISTANCE} σ, with no corrections after the start`}
+      level={isUncertaintyTight(summary) ? 'warn' : 'pass'}
     >
       <OverlayToggle
         label="3-sigma ellipsoids"
@@ -74,8 +70,8 @@ export function UncertaintySection({ uncertainty, mission }: Props) {
         }))}
       />
       <Note>
-        distance in σ is the Mahalanobis distance to the chief; below 3 the chief is inside the 3σ
-        ellipsoid. assumes no navigation updates or correction burns after the start.
+        Distance in σ is the Mahalanobis distance to the chief; below 3 the chief is inside the 3σ
+        ellipsoid. Assumes no navigation updates or correction burns after the start.
       </Note>
     </AnalysisSection>
   );

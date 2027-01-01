@@ -38,7 +38,7 @@ export function ValidationReportView({
       <div className="flex flex-col gap-1 rounded-xs border border-border bg-surface-2 px-2 py-1.5">
         <Label>Analytical vs full physics</Label>
         <KV k="Max position error" v={formatDistanceKm(report.max_position_error_km)} />
-        <KV k="Rms position error" v={formatDistanceKm(report.rms_position_error_km)} />
+        <KV k="RMS position error" v={formatDistanceKm(report.rms_position_error_km)} />
         <KV k="Max velocity error" v={formatVelocityErrorKmS(report.max_velocity_error_km_s)} />
         <KV k="Run time" v={formatDurationShort(elapsedMs / 1000)} />
       </div>

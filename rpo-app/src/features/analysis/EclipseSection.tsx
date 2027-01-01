@@ -15,7 +15,7 @@ export function EclipseSection({ eclipse }: Props) {
 
   if (eclipse.status === 'err') {
     return (
-      <AnalysisSection title="Eclipse" headline="unavailable" headlineColor="text-signal-hold">
+      <AnalysisSection title="Time in shadow" headline="Unavailable" level="warn">
         <Note>{eclipse.message}</Note>
       </AnalysisSection>
     );
@@ -23,8 +23,8 @@ export function EclipseSection({ eclipse }: Props) {
   const { summary } = eclipse.value;
   return (
     <AnalysisSection
-      title="Eclipse"
-      headline={`${formatPercent(summary.time_in_shadow_fraction)} in shadow`}
+      title="Time in shadow"
+      headline={formatPercent(summary.time_in_shadow_fraction)}
     >
       <OverlayToggle label="Deputy shadow on path" shown={showShadow} onToggle={toggleShadow} />
       <KV k="Shadow passes" v={String(summary.intervals.length)} />

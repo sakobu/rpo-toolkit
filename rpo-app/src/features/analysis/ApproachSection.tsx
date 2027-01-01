@@ -32,7 +32,8 @@ export function ApproachSection({ approaches, keepOutKm }: Props) {
     <AnalysisSection
       title="Closest approach"
       headline={formatDistanceKm(minimum?.distanceKm)}
-      headlineColor={minimum && minimum.distanceKm < keepOutKm ? 'text-signal-abort' : 'text-text'}
+      limit={`Keep-out is ${formatDistanceKm(keepOutKm)}`}
+      level={minimum && minimum.distanceKm < keepOutKm ? 'fail' : 'pass'}
     >
       <LegTable columns={['Leg', 'Range', 'Into leg']} rows={rows} />
       <LegTable columns={['Leg', 'R (m)', 'I (m)', 'C (m)']} rows={positions} />

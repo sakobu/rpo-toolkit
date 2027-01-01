@@ -1,6 +1,7 @@
 import type { AvoidanceManeuver, ColaAssessment, CorrectionType } from 'rpo-wasm';
 
 import { avoidanceManeuvers, type LegApproach } from '@/domain/missionAnalysis';
+import type { Level } from '@/domain/verdict';
 import { type MissionAnalysis, useAnalysis } from '@/stores/analysis';
 import { KV } from '@/ui/KV';
 import { NumberField } from '@/ui/NumberField';
@@ -27,30 +28,28 @@ const legsViolatedAtEnd = (
   keepOutKm: number,
 ): number[] => approaches.flatMap((a, i) => (a?.atLegEnd && a.distanceKm < keepOutKm ? [i] : []));
 
-type Headline = { text: string; color: string };
+type Headline = { text: string; level?: Level };
 
 function toHeadline(avoidance: Props['avoidance'], uncovered: readonly number[]): Headline {
-  if (avoidance.status === 'err') return { text: 'unavailable', color: 'text-signal-hold' };
+  if (avoidance.status === 'err') return { text: 'unavailable', level: 'warn' };
   const { assessment } = avoidance.value;
   if (assessment.status === 'nominal') {
-    return uncovered.length > 0
-      ? { text: 'Move waypoint', color: 'text-signal-abort' }
-      : { text: 'Not needed', color: 'text-signal-go' };
+    return uncovered.length > 0 ? { text: 'Move waypoint', level: 'fail' } : { text: 'Not needed' };
   }
   const burns = avoidanceManeuvers(assessment);
   return burns.length === 0
-    ? { text: 'No usable burn', color: 'text-signal-abort' }
+    ? { text: 'No usable burn', level: 'fail' }
     : {
         text: formatDvKmS(burns.reduce((sum, m) => sum + m.fuel_cost_km_s, 0)),
-        color: 'text-signal-hold',
+        level: 'warn',
       };
 }
 
 export function AvoidanceSection({ avoidance, approaches, keepOutKm }: Props) {
   const uncovered = legsViolatedAtEnd(approaches, keepOutKm);
-  const { text, color } = toHeadline(avoidance, uncovered);
+  const { text, level } = toHeadline(avoidance, uncovered);
   return (
-    <AnalysisSection title="Avoidance" headline={text} headlineColor={color}>
+    <AnalysisSection title="Avoidance burn" headline={text} level={level}>
       {avoidance.status === 'ok' ? (
         <>
           <AvoidanceInputs
@@ -67,7 +66,7 @@ export function AvoidanceSection({ avoidance, approaches, keepOutKm }: Props) {
       )}
       {uncovered.length > 0 ? (
         <Note>
-          {`${legList(uncovered)}: closest at an end of the leg, where the engine does not design a burn. move the waypoint or the start.`}
+          {`${legList(uncovered)}: closest at an end of the leg, where the engine does not design a burn. Move the waypoint or the start.`}
         </Note>
       ) : null}
     </AnalysisSection>

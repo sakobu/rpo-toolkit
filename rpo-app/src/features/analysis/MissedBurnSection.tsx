@@ -20,7 +20,8 @@ export function MissedBurnSection({ missedBurns, keepOutKm }: Props) {
     <AnalysisSection
       title="If a burn is missed"
       headline={formatDistanceKm(worst?.distanceKm)}
-      headlineColor={missedBurns.some(inside) ? 'text-signal-hold' : 'text-text'}
+      limit={`Keep-out is ${formatDistanceKm(keepOutKm)}`}
+      level={missedBurns.some(inside) ? 'warn' : 'pass'}
     >
       <OverlayToggle label="Free-drift paths" shown={showAbortPaths} onToggle={toggleAbortPaths} />
       <LegTable
@@ -37,7 +38,7 @@ export function MissedBurnSection({ missedBurns, keepOutKm }: Props) {
         }))}
       />
       <Note>
-        the deputy coasts for the leg&apos;s flight time with no departure burn. drift is J2 only.
+        The deputy coasts for the leg&apos;s flight time with no departure burn. Drift is J2 only.
       </Note>
     </AnalysisSection>
   );
