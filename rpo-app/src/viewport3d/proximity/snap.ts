@@ -14,12 +14,14 @@ function snapToKm(meters: number, sectionM: number, extentM: number): number {
   return Number(Math.min(limitKm, Math.max(-limitKm, km)).toFixed(6)) || 0;
 }
 
-/// Waypoint position for a point in the R/I plane. Cross-track passes through
-/// untouched because the pointer does not control it.
+/// Waypoint position for a point in the view plane. The coordinate along
+/// `normalAxis` is `heldKm` exactly, because the pointer does not control it.
 export function snapPositionKm(
-  [rM, iM]: Vec3,
-  crossTrackKm: number,
+  positionRicM: Vec3,
+  { normalAxis, heldKm }: { normalAxis: 0 | 1 | 2; heldKm: number },
   { sectionM, extentM }: { sectionM: number; extentM: number },
 ): Vec3 {
-  return [snapToKm(rM, sectionM, extentM), snapToKm(iM, sectionM, extentM), crossTrackKm];
+  const coordinate = (axis: 0 | 1 | 2) =>
+    axis === normalAxis ? heldKm : snapToKm(positionRicM[axis], sectionM, extentM);
+  return [coordinate(0), coordinate(1), coordinate(2)];
 }

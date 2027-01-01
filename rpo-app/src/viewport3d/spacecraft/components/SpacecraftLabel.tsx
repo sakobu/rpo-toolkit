@@ -11,8 +11,11 @@ export function SpacecraftLabel({
   fontSize = DEFAULT_FONT_SIZE,
 }: SpacecraftLabelProps) {
   return (
-    <Billboard position={[0, offsetY, 0]}>
+    // Offset inside the billboard, so the label stays below the spacecraft on
+    // screen whichever way the scene is turned.
+    <Billboard>
       <Text
+        position={[0, offsetY, 0]}
         fontSize={fontSize}
         color={color}
         anchorX="center"

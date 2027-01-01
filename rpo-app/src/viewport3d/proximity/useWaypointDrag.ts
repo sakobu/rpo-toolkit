@@ -2,12 +2,13 @@ import { useEffect, useEffectEvent, useRef } from 'react';
 import { type RootState, type ThreeEvent, useThree } from '@react-three/fiber';
 import { type EventDispatcher, Plane, Raycaster, Vector2, Vector3 } from 'three';
 
+import type { ProximityPlane } from '@/stores/ui';
 import type { Vec3 } from '@/viewport3d/types';
 
 import { PLACEMENT_MAX_DRAG_PX } from './constants';
-import { ricToPosition, threeToRicPosition } from './coordinates';
+import { ricToView, viewToRic } from './viewPlane';
 
-const CROSS_TRACK_AXIS = new Vector3(0, 0, 1);
+const VIEW_PLANE_NORMAL = new Vector3(0, 0, 1);
 
 type ClientPoint = { clientX: number; clientY: number };
 
@@ -22,6 +23,7 @@ type Grab = {
 };
 
 type Options = {
+  viewPlane: ProximityPlane;
   draggingId: number | null;
   onDragStart: (id: number) => void;
   onDrag: (id: number, positionRicM: Vec3) => void;
@@ -47,11 +49,17 @@ function setControlsEnabled(controls: EventDispatcher | null, enabled: boolean):
 }
 
 /**
- * Drag waypoint markers in the R/I plane through their own cross-track offset.
+ * Drag waypoint markers parallel to the view plane, at their own offset from it.
  * The camera controls are paused while a marker is held, and a press that
  * barely moves leaves the waypoint alone. Returns the press handler.
  */
-export function useWaypointDrag({ draggingId, onDragStart, onDrag, onDragEnd }: Options) {
+export function useWaypointDrag({
+  viewPlane,
+  draggingId,
+  onDragStart,
+  onDrag,
+  onDragEnd,
+}: Options) {
   const get = useThree((s) => s.get);
   const grab = useRef<Grab | null>(null);
 
@@ -62,7 +70,7 @@ export function useWaypointDrag({ draggingId, onDragStart, onDrag, onDragEnd }: 
     if (!held.moved && travelPx <= PLACEMENT_MAX_DRAG_PX) return;
     held.moved = true;
     const point = pointOnPlane(e, held.plane, get());
-    if (point !== null) onDrag(held.id, threeToRicPosition(point.add(held.offsetM)));
+    if (point !== null) onDrag(held.id, viewToRic(viewPlane, point.add(held.offsetM)));
   });
 
   const handleRelease = useEffectEvent((e: PointerEvent) => {
@@ -89,8 +97,8 @@ export function useWaypointDrag({ draggingId, onDragStart, onDrag, onDragEnd }: 
 
   return (id: number, positionRicM: Vec3) => (e: ThreeEvent<PointerEvent>) => {
     if (e.button !== 0 || grab.current !== null) return;
-    const origin = new Vector3(...ricToPosition(positionRicM));
-    const plane = new Plane().setFromNormalAndCoplanarPoint(CROSS_TRACK_AXIS, origin);
+    const origin = ricToView(viewPlane, positionRicM);
+    const plane = new Plane().setFromNormalAndCoplanarPoint(VIEW_PLANE_NORMAL, origin);
     const start = { clientX: e.clientX, clientY: e.clientY };
     const point = pointOnPlane(start, plane, get());
     if (point === null) return;

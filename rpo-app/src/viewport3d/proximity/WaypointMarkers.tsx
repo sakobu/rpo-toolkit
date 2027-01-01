@@ -2,14 +2,17 @@ import { useState } from 'react';
 import { Billboard, Sphere, Text, useCursor } from '@react-three/drei';
 
 import { usePlanner } from '@/stores/planner';
+import type { ProximityPlane } from '@/stores/ui';
 import type { Vec3 } from '@/viewport3d/types';
 
 import { PLAN_COLORS, PLAN_MARKER_RATIOS } from './constants';
 import { ricToPosition } from './coordinates';
 import { snapPositionKm } from './snap';
 import { useWaypointDrag } from './useWaypointDrag';
+import { PLANE_VIEWS } from './viewPlane';
 
 type Props = {
+  plane: ProximityPlane;
   waypoints: readonly { id: number; positionRicM: Vec3 }[];
   extentM: number;
   sectionM: number;
@@ -22,6 +25,7 @@ type Props = {
 
 /** Numbered waypoint markers. While the plan is editable they can be dragged. */
 export default function WaypointMarkers({
+  plane,
   waypoints,
   extentM,
   sectionM,
@@ -40,13 +44,16 @@ export default function WaypointMarkers({
   );
 
   const handlePointerDown = useWaypointDrag({
+    viewPlane: plane,
     draggingId,
     onDragStart,
     onDragEnd,
     onDrag: (id, positionRicM) => {
       const current = usePlanner.getState().waypoints.find((w) => w.id === id)?.position_ric_km;
       if (!current) return;
-      const next = snapPositionKm(positionRicM, current[2], { extentM, sectionM });
+      const { normalAxis } = PLANE_VIEWS[plane];
+      const held = { normalAxis, heldKm: current[normalAxis] };
+      const next = snapPositionKm(positionRicM, held, { extentM, sectionM });
       // Most pointer moves stay within one snap step; replan only on a change.
       if (next.some((v, axis) => v !== current[axis]))
         updateWaypoint(id, { position_ric_km: next });
@@ -72,8 +79,9 @@ export default function WaypointMarkers({
                 onPointerOut={() => setHoveredId((current) => (current === id ? null : current))}
               />
             )}
-            <Billboard position={[0, PLAN_MARKER_RATIOS.labelOffset * sectionM, 0]}>
+            <Billboard>
               <Text
+                position={[0, PLAN_MARKER_RATIOS.labelOffset * sectionM, 0]}
                 fontSize={labelFontSizeM}
                 color={color}
                 anchorX="center"

@@ -315,10 +315,9 @@ Solo-authored, actively developed, research-grade Rust. Not on `crates.io` — b
 
 **In progress / next:**
 
-1. **Proximity view planes** — standard RIC orientation in the 3D view, with switching between the RI, IC and RC planes.
-2. **Drag-aware formation design** — DMF-rate feedback into waypoint null-space enrichment so drift compensation happens upstream of the analyst advisory rather than as a post-hoc warning.
-3. **Attitude timeline** — pointing over the mission, including slews and turning to the burn direction.
-4. **Finite burns** — burns with duration, for maneuvers that cannot be treated as impulsive.
+1. **Drag-aware formation design** — DMF-rate feedback into waypoint null-space enrichment so drift compensation happens upstream of the analyst advisory rather than as a post-hoc warning.
+2. **Attitude timeline** — pointing over the mission, including slews and turning to the burn direction.
+3. **Finite burns** — burns with duration, for maneuvers that cannot be treated as impulsive.
 
 ## Contact & Citation
 
