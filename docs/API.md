@@ -84,6 +84,7 @@ Full-physics nyx validation of an analytical mission plan. Background job (secon
 | `type`                    | `"validate"`          | yes      |         | Message discriminator                                            |
 | `request_id`              | `u64`                 | yes      |         | Client-assigned correlation ID                                   |
 | `mission`                 | `WaypointMission`     | yes      |         | Analytical mission to validate                                   |
+| `transfer`                | `TransferLeg \| null` | no       | `null`  | Far-field transfer to fly as well, for missions that have one    |
 | `chief`                   | `StateVector`         | yes      |         | Chief ECI state at mission start                                 |
 | `deputy`                  | `StateVector`         | yes      |         | Deputy ECI state at mission start                                |
 | `chief_config`            | `SpacecraftConfig`    | yes      |         | Chief spacecraft physical properties                             |
@@ -92,6 +93,15 @@ Full-physics nyx validation of an analytical mission plan. Background job (secon
 | `cola_burns`              | `ColaBurn[]`          | no       | `[]`    | Optional COLA avoidance burns to inject during validation        |
 | `analytical_cola`         | `AvoidanceManeuver[]` | no       | `[]`    | Analytical COLA avoidance maneuvers for effectiveness comparison |
 | `cola_target_distance_km` | `f64 \| null`         | no       | `null`  | Target COLA separation threshold (km) from ColaConfig            |
+
+`TransferLeg` fields:
+
+| Field             | Type              | Description                               |
+| ----------------- | ----------------- | ----------------------------------------- |
+| `chief_departure` | `StateVector`     | Chief ECI state when the transfer starts  |
+| `transfer`        | `LambertTransfer` | Planned transfer (`plan.transfer` in WASM) |
+
+When `transfer` is given, `report.transfer` says how close the deputy came to the perch in full physics. `status: "flown"` carries the planned and flown positions relative to the chief, and the position and velocity errors. `status: "not_flown"` means the planned arc drops below 100 km, and carries its lowest altitude. Leg results start from the planned perch and do not include the transfer error.
 
 `ColaBurn` fields:
 

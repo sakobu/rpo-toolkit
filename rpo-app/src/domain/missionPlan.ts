@@ -1,5 +1,6 @@
 import type {
   DepartureState,
+  LambertTransfer,
   ManeuverLeg,
   MissionConfig,
   MissionPhase,
@@ -15,12 +16,21 @@ import { vectorMag } from '@/utils/math';
 
 type RicKm = [number, number, number];
 
+/// The far-field transfer that leads to the perch, with the chief state it
+/// starts from. Mirrors `TransferLeg` in rpo-nyx.
+export type TransferLeg = {
+  chief_departure: StateVector;
+  transfer: LambertTransfer;
+};
+
 /// Where waypoint planning begins: the deputy's relative state for the
-/// targeting solver, plus the same moment as a pair of ECI states.
+/// targeting solver, plus the same moment as a pair of ECI states. `transfer` is
+/// how the deputy got there, or `null` when the mission starts in proximity.
 export type MissionStart = {
   departure: DepartureState;
   chief: StateVector;
   deputy: StateVector;
+  transfer: TransferLeg | null;
 };
 
 /// A planned mission with everything needed to replay it elsewhere. Replaced
@@ -32,6 +42,7 @@ export type MissionSlot = {
   propagator: PropagatorChoice;
   chief: StateVector;
   deputy: StateVector;
+  transfer: TransferLeg | null;
 };
 
 export type MissionPlan =
@@ -41,7 +52,11 @@ export type MissionPlan =
 
 export const IDLE_PLAN: MissionPlan = { status: 'idle' };
 
-export function startFromTransfer(transfer: TransferResult): MissionStart {
+export function startFromTransfer(
+  transfer: TransferResult,
+  chiefDeparture: StateVector | null,
+): MissionStart {
+  const planned = transfer.plan.transfer;
   return {
     departure: {
       roe: transfer.plan.perch_roe,
@@ -50,6 +65,8 @@ export function startFromTransfer(transfer: TransferResult): MissionStart {
     },
     chief: transfer.perch_chief,
     deputy: transfer.perch_deputy,
+    transfer:
+      planned && chiefDeparture ? { chief_departure: chiefDeparture, transfer: planned } : null,
   };
 }
 
@@ -67,6 +84,7 @@ export function startFromProximity(
     },
     chief,
     deputy,
+    transfer: null,
   };
 }
 

@@ -361,6 +361,35 @@ pub struct LegValidationSummary {
     pub num_post_cola_excluded: u32,
 }
 
+/// Full-physics check of the far-field transfer that leads to the perch.
+///
+/// Defined in rpo-core for WASM serialization. Values are populated by
+/// the full-physics nyx validation pipeline.
+#[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
+#[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum TransferValidation {
+    /// The transfer was flown with both planned burns applied exactly.
+    Flown {
+        /// Planned deputy position relative to the chief at arrival (km).
+        #[cfg_attr(feature = "wasm", tsify(type = "[number, number, number]"))]
+        planned_position_ric_km: Vector3<f64>,
+        /// Deputy position relative to the chief at arrival as flown (km).
+        #[cfg_attr(feature = "wasm", tsify(type = "[number, number, number]"))]
+        flown_position_ric_km: Vector3<f64>,
+        /// Distance between the planned and flown positions (km).
+        position_error_km: f64,
+        /// Relative velocity error after the arrival burn (km/s).
+        velocity_error_km_s: f64,
+    },
+    /// The planned arc passes too low in the atmosphere to be flown.
+    NotFlown {
+        /// Lowest altitude along the planned arc (km), negative below the surface.
+        min_altitude_km: f64,
+    },
+}
+
 /// Aggregate validation results for a mission.
 ///
 /// Defined in rpo-core for WASM serialization. Values are populated by
@@ -369,6 +398,13 @@ pub struct LegValidationSummary {
 #[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ValidationReport {
+    /// Check of the far-field transfer. `None` for missions that start in
+    /// proximity, or when no transfer was given to validate.
+    ///
+    /// Leg results do not include this error: the legs start from the planned
+    /// perch, as if the arrival had been corrected.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub transfer: Option<TransferValidation>,
     /// Per-leg comparison points
     pub leg_points: Vec<Vec<ValidationPoint>>,
     /// Maximum position error across all points (km)

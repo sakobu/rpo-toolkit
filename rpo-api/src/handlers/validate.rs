@@ -8,7 +8,8 @@ use rpo_core::types::spacecraft::SpacecraftConfig;
 use rpo_core::types::state::StateVector;
 use rpo_nyx::nyx_bridge::build_full_physics_dynamics;
 use rpo_nyx::validation::{
-    ColaBurn, ColaValidationInput, ValidationConfig, ValidationPipelineCtx, validate_mission_nyx,
+    ColaBurn, ColaValidationInput, TransferLeg, ValidationConfig, ValidationPipelineCtx,
+    validate_mission_nyx,
 };
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -18,11 +19,13 @@ use super::send_progress;
 
 /// Domain inputs for a validation job.
 ///
-/// Groups the 7 domain parameters needed by [`handle_validate`], keeping the
+/// Groups the domain parameters needed by [`handle_validate`], keeping the
 /// handler signature at 4 arguments (input + almanac + progress + cancel).
 pub(crate) struct ValidateJobInput {
     /// Analytical mission to validate against nyx full-physics propagation.
     pub mission: WaypointMission,
+    /// Far-field transfer that leads to the mission start.
+    pub transfer: Option<TransferLeg>,
     /// Chief ECI state at mission start.
     pub chief_eci: StateVector,
     /// Deputy ECI state at mission start.
@@ -80,6 +83,7 @@ pub(crate) fn handle_validate(
     let dynamics = build_full_physics_dynamics(almanac)?;
     let pipeline = ValidationPipelineCtx {
         mission: &input.mission,
+        transfer: input.transfer.as_ref(),
         chief_initial: &input.chief_eci,
         deputy_initial: &input.deputy_eci,
         config: &config,

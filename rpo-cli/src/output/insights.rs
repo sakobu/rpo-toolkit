@@ -535,6 +535,7 @@ mod tests {
         post_cola_3d_km: f64,
     ) -> ValidationReport {
         ValidationReport {
+            transfer: None,
             leg_points: vec![],
             max_position_error_km: 0.1,
             mean_position_error_km: 0.05,
@@ -611,6 +612,7 @@ mod tests {
     #[test]
     fn validation_nonconservative_3d() {
         let report = ValidationReport {
+            transfer: None,
             leg_points: vec![],
             max_position_error_km: 0.1,
             mean_position_error_km: 0.05,
@@ -811,6 +813,7 @@ mod tests {
     #[test]
     fn cola_overestimation_produces_info_insight() {
         let report = ValidationReport {
+            transfer: None,
             leg_points: vec![],
             leg_summaries: vec![],
             max_position_error_km: 0.1,
@@ -843,6 +846,7 @@ mod tests {
     #[test]
     fn cola_no_overestimation_when_within_threshold() {
         let report = ValidationReport {
+            transfer: None,
             leg_points: vec![],
             leg_summaries: vec![],
             max_position_error_km: 0.1,

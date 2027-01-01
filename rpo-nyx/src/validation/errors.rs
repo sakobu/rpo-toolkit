@@ -2,6 +2,8 @@
 
 use rpo_core::elements::eci_ric_dcm::DcmError;
 use rpo_core::mission::safety::SafetyError;
+use rpo_core::propagation::propagator::PropagationError;
+
 use crate::nyx_bridge::NyxBridgeError;
 
 /// Errors from nyx high-fidelity validation.
@@ -23,6 +25,9 @@ pub enum ValidationError {
     /// ECI-RIC frame conversion failed.
     #[error("frame conversion failed: {0}")]
     DcmFailure(#[from] DcmError),
+    /// The planned transfer arc could not be sampled.
+    #[error("planned transfer arc: {0}")]
+    TransferArc(#[from] PropagationError),
     /// COLA burn epoch falls outside the valid range for its leg.
     #[error("COLA burn elapsed_s={elapsed_s:.3} outside (0, {tof_s:.3}) on leg {leg_index}")]
     ColaEpochOutOfBounds {

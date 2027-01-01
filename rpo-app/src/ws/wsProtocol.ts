@@ -12,6 +12,8 @@ import type {
   WaypointMission,
 } from 'rpo-wasm';
 
+import type { TransferLeg } from '@/domain/missionPlan';
+
 // ─── Wire tags ─────────────────────────────────────────────────────────────
 
 export const CLIENT_MESSAGE_TYPES = ['extract_drag', 'validate', 'run_mc', 'cancel'] as const;
@@ -78,6 +80,7 @@ export type ValidateMsg = {
   deputy_eci: StateVector;
   chief_config: SpacecraftConfig;
   deputy_config: SpacecraftConfig;
+  transfer?: TransferLeg;
   samples_per_leg: number;
   cola_burns?: unknown[];
   analytical_cola?: unknown[];

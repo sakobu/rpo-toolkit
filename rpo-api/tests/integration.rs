@@ -305,6 +305,7 @@ async fn validate_mission_roundtrip() {
 
     // Plan mission analytically — same pipeline as WASM/CLI.
     let output = rpo_nyx::pipeline::execute_mission(&input).expect("execute_mission");
+    let transfer = rpo_core::pipeline::compute_transfer(&(&input).into()).expect("transfer");
 
     // Extract spacecraft configs from SpacecraftChoice.
     let chief_config = input.chief_config.unwrap_or_default().resolve();
@@ -315,8 +316,12 @@ async fn validate_mission_roundtrip() {
         "type": "validate",
         "request_id": 20,
         "mission": serde_json::to_value(&output.mission).unwrap(),
-        "chief_eci": serde_json::to_value(input.base.chief).unwrap(),
-        "deputy_eci": serde_json::to_value(input.base.deputy).unwrap(),
+        "transfer": {
+            "chief_departure": serde_json::to_value(input.base.chief).unwrap(),
+            "transfer": serde_json::to_value(&transfer.plan.transfer).unwrap(),
+        },
+        "chief_eci": serde_json::to_value(transfer.perch_chief).unwrap(),
+        "deputy_eci": serde_json::to_value(transfer.perch_deputy).unwrap(),
         "chief_config": serde_json::to_value(chief_config).unwrap(),
         "deputy_config": serde_json::to_value(deputy_config).unwrap(),
         "samples_per_leg": 2
@@ -333,6 +338,12 @@ async fn validate_mission_roundtrip() {
     assert_eq!(resp["request_id"], 20);
     let report = &resp["report"];
     assert!(report["leg_points"].is_array(), "should have per-leg validation data");
+    assert_eq!(report["transfer"]["status"], "flown");
+    assert!(
+        report["transfer"]["position_error_km"].as_f64().unwrap() < 1.0,
+        "corrected transfer should arrive near the perch: {}",
+        report["transfer"]
+    );
     assert!(
         report["max_position_error_km"].as_f64().unwrap() > 0.0,
         "max position error should be positive (analytical vs nyx)"

@@ -13,7 +13,7 @@ use rpo_core::propagation::covariance::types::MissionCovarianceReport;
 use rpo_core::propagation::propagator::DragConfig;
 use rpo_core::types::spacecraft::SpacecraftConfig;
 use rpo_core::types::state::StateVector;
-use rpo_nyx::validation::ColaBurn;
+use rpo_nyx::validation::{ColaBurn, TransferLeg};
 use serde::{Deserialize, Serialize};
 
 // ---- Progress ----
@@ -87,6 +87,10 @@ pub enum ClientMessage {
         request_id: u64,
         /// Analytical mission to validate.
         mission: WaypointMission,
+        /// Far-field transfer that leads to the mission start, to be flown as
+        /// well. Omit for missions that start in proximity.
+        #[serde(default)]
+        transfer: Option<TransferLeg>,
         /// Chief state vector in ECI at mission start.
         chief_eci: StateVector,
         /// Deputy state vector in ECI at mission start.

@@ -9,13 +9,14 @@ use nyx_space::md::prelude::SpacecraftDynamics;
 
 use rpo_core::mission::safety::analyze_trajectory_safety;
 use rpo_core::mission::types::{
-    ColaEffectivenessEntry, ManeuverLeg, ValidationReport, WaypointMission,
+    ColaEffectivenessEntry, ManeuverLeg, TransferValidation, ValidationReport, WaypointMission,
 };
 use rpo_core::types::{SpacecraftConfig, StateVector};
 
 use super::super::eclipse::{build_eclipse_validation, EclipseSample};
 use super::super::errors::ValidationError;
 use super::super::statistics::{compute_leg_summaries, compute_report_statistics};
+use super::super::transfer::{validate_transfer, TransferFlightCtx, TransferLeg};
 use super::cola::{ColaBurn, ColaValidationInput};
 use super::leg::{
     advance_leg_states, build_leg_comparison_points, collect_cola_effectiveness,
@@ -40,7 +41,7 @@ pub struct ValidationConfig {
 
 /// Bundled context for [`validate_mission_nyx`].
 ///
-/// Groups the 7 parameters that every validation call requires, following
+/// Groups the parameters that every validation call requires, following
 /// the Codebase "struct-based public APIs" rule. Borrows everything;
 /// caller is responsible for building `dynamics` via
 /// [`build_full_physics_dynamics`](crate::nyx_bridge::build_full_physics_dynamics).
@@ -53,6 +54,8 @@ pub struct ValidationConfig {
 pub struct ValidationPipelineCtx<'a> {
     /// Analytical waypoint mission to validate.
     pub mission: &'a WaypointMission,
+    /// Far-field transfer that leads to the mission start, if there is one.
+    pub transfer: Option<&'a TransferLeg>,
     /// Chief ECI state at mission start.
     pub chief_initial: &'a StateVector,
     /// Deputy ECI state at mission start.
@@ -186,12 +189,32 @@ fn assign_safety_leg_indices(
     }
 }
 
+/// Fly the far-field transfer, if the mission has one.
+fn check_transfer(
+    pipeline: &ValidationPipelineCtx<'_>,
+) -> Result<Option<TransferValidation>, ValidationError> {
+    let ctx = TransferFlightCtx {
+        chief_config: &pipeline.config.chief_config,
+        deputy_config: &pipeline.config.deputy_config,
+        almanac: pipeline.almanac,
+        dynamics: pipeline.dynamics,
+    };
+    pipeline
+        .transfer
+        .map(|leg| validate_transfer(leg, pipeline.chief_initial, &ctx))
+        .transpose()
+}
+
 /// Validate a waypoint mission against nyx full-physics propagation.
 ///
 /// Propagates chief and deputy through each mission leg using nyx with full
 /// force models (J2 harmonics, drag, SRP, Sun/Moon third-body), applies
 /// impulsive delta-v maneuvers at burn epochs, and compares the resulting RIC
 /// trajectory against the analytical trajectory from the mission planner.
+///
+/// A far-field transfer, when given, is flown separately and reported as an
+/// arrival error. The legs still start from `chief_initial` and
+/// `deputy_initial`, so their errors do not include it.
 ///
 /// # Algorithm
 /// 1. For each leg: propagate chief through nyx, apply departure delta-v to deputy,
@@ -220,6 +243,7 @@ pub fn validate_mission_nyx(
 ) -> Result<ValidationReport, ValidationError> {
     let ValidationPipelineCtx {
         mission,
+        transfer: _,
         chief_initial,
         deputy_initial,
         config,
@@ -324,6 +348,7 @@ pub fn validate_mission_nyx(
     let stats = compute_report_statistics(&leg_summaries);
 
     Ok(ValidationReport {
+        transfer: check_transfer(pipeline)?,
         leg_points,
         max_position_error_km: stats.max_position_error_km,
         mean_position_error_km: stats.mean_position_error_km,
@@ -898,6 +923,7 @@ mod tests {
             .expect("dynamics should build from test almanac");
         let pipeline = crate::validation::ValidationPipelineCtx {
             mission: &mission,
+            transfer: None,
             chief_initial: &ctx.chief_state,
             deputy_initial: &ctx.deputy_state,
             config: &val_config,

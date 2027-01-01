@@ -7,7 +7,8 @@ use rpo_core::pipeline::PipelineOutput;
 use rpo_nyx::nyx_bridge::build_full_physics_dynamics;
 use rpo_nyx::pipeline::compute_validation_burns;
 use rpo_nyx::validation::{
-    validate_mission_nyx, ColaValidationInput, ValidationConfig, ValidationPipelineCtx,
+    validate_mission_nyx, ColaValidationInput, TransferLeg, ValidationConfig,
+    ValidationPipelineCtx,
 };
 
 use crate::cli::OutputMode;
@@ -68,8 +69,13 @@ pub fn run(
     };
 
     let dynamics = build_full_physics_dynamics(&plan.almanac)?;
+    let transfer_leg = plan.transfer.plan.transfer.clone().map(|transfer| TransferLeg {
+        chief_departure: input.base.chief,
+        transfer,
+    });
     let pipeline = ValidationPipelineCtx {
         mission: &plan.wp_mission,
+        transfer: transfer_leg.as_ref(),
         chief_initial: &plan.transfer.perch_chief,
         deputy_initial: &plan.transfer.perch_deputy,
         config: &val_config,

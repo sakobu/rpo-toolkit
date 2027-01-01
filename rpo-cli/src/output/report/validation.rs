@@ -2,6 +2,8 @@
 
 use std::fmt::Write;
 
+use nalgebra::Vector3;
+use rpo_core::mission::types::TransferValidation;
 use rpo_core::mission::{assess_safety, ValidationReport};
 use rpo_core::pipeline::{PipelineInput, PipelineOutput};
 
@@ -141,6 +143,10 @@ fn write_validation_section(
         "## Nyx Validation ({samples_per_leg} samples/leg)\n",
     );
 
+    if let Some(ref transfer) = report.transfer {
+        write_transfer_arrival(out, transfer);
+    }
+
     // Position error
     let _ = writeln!(out, "### Position Error (Analytical vs Nyx Full-Physics)\n");
     let _ = writeln!(out, "| Metric | Value |");
@@ -220,16 +226,69 @@ fn write_validation_section(
     }
 }
 
+/// Write how close the far-field transfer came to the planned perch.
+fn write_transfer_arrival(out: &mut String, transfer: &TransferValidation) {
+    let _ = writeln!(out, "### Transfer Arrival (Plan vs Nyx Full-Physics)\n");
+    match transfer {
+        TransferValidation::Flown {
+            planned_position_ric_km,
+            flown_position_ric_km,
+            position_error_km,
+            velocity_error_km_s,
+        } => {
+            let ric = |p: &Vector3<f64>| format!("[{:.3}, {:.3}, {:.3}] km", p.x, p.y, p.z);
+            let _ = writeln!(out, "| Metric | Value |");
+            let _ = writeln!(out, "| --- | --- |");
+            let _ = writeln!(out, "| Position error | {} |", fmt_m(*position_error_km, 1));
+            let _ = writeln!(out, "| Velocity error | {} |", fmt_m_s(*velocity_error_km_s, 3));
+            let _ = writeln!(out, "| Planned position (RIC) | {} |", ric(planned_position_ric_km));
+            let _ = writeln!(out, "| Flown position (RIC) | {} |", ric(flown_position_ric_km));
+            let _ = writeln!(
+                out,
+                "\n> The legs below start from the planned perch and do not include this error.\n",
+            );
+        }
+        TransferValidation::NotFlown { min_altitude_km } => {
+            let _ = writeln!(
+                out,
+                "The transfer was not flown: its lowest altitude is {min_altitude_km:.0} km.\n",
+            );
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nalgebra::Vector3;
     use rpo_core::mission::{
         MissionConfig, OperationalSafety, PassiveSafety, SafetyConfig, SafetyMetrics,
         ValidationReport,
     };
     use rpo_nyx::pipeline::execute_mission;
     use std::path::PathBuf;
+
+    #[test]
+    fn transfer_arrival_reports_error_or_reason() {
+        let mut flown = String::new();
+        write_transfer_arrival(
+            &mut flown,
+            &TransferValidation::Flown {
+                planned_position_ric_km: Vector3::new(0.0, 5.0, 0.0),
+                flown_position_ric_km: Vector3::new(0.03, 4.9, -0.006),
+                position_error_km: 0.1046,
+                velocity_error_km_s: 1.2e-4,
+            },
+        );
+        assert!(flown.contains("| Position error | 104.6 m |"), "{flown}");
+        assert!(flown.contains("[0.030, 4.900, -0.006] km"), "{flown}");
+
+        let mut skipped = String::new();
+        write_transfer_arrival(
+            &mut skipped,
+            &TransferValidation::NotFlown { min_altitude_km: -1046.4 },
+        );
+        assert!(skipped.contains("lowest altitude is -1046 km"), "{skipped}");
+    }
 
     fn examples_dir() -> PathBuf {
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -270,6 +329,7 @@ mod tests {
         post_cola_3d_km: f64,
     ) -> ValidationReport {
         ValidationReport {
+            transfer: None,
             leg_points: vec![],
             max_position_error_km: 0.1,
             mean_position_error_km: 0.05,
@@ -293,6 +353,7 @@ mod tests {
         numerical_3d_km: f64,
     ) -> ValidationReport {
         ValidationReport {
+            transfer: None,
             leg_points: vec![],
             max_position_error_km: 0.1,
             mean_position_error_km: 0.05,
@@ -425,6 +486,7 @@ mod tests {
             vec![]
         };
         ValidationReport {
+            transfer: None,
             leg_points: vec![],
             max_position_error_km: 0.300,
             mean_position_error_km: 0.170,
