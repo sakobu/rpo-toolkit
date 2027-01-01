@@ -245,11 +245,11 @@ pub fn damico_table21_case1_roe() -> QuasiNonsingularROE {
 pub fn koenig_table2_case2_roe() -> QuasiNonsingularROE {
     let a_km = 8348.0;
     QuasiNonsingularROE {
-        da: 25.0 / a_km,
-        dlambda: 4000.0 / a_km,
-        dex: -1000.0 / a_km,
-        dey: 1000.0 / a_km,
-        dix: 1000.0 / a_km,
+        da: 0.025 / a_km,
+        dlambda: 4.000 / a_km,
+        dex: -1.000 / a_km,
+        dey: 1.000 / a_km,
+        dix: 1.000 / a_km,
         diy: 0.0,
     }
 }
@@ -259,12 +259,12 @@ pub fn koenig_table2_case2_roe() -> QuasiNonsingularROE {
 pub fn koenig_table2_case3_roe() -> QuasiNonsingularROE {
     let a_km = 13256.0;
     QuasiNonsingularROE {
-        da: 100.0 / a_km,
-        dlambda: 5000.0 / a_km,
-        dex: 5000.0 / a_km,
-        dey: 5000.0 / a_km,
-        dix: -5000.0 / a_km,
-        diy: 20000.0 / a_km,
+        da: 0.100 / a_km,
+        dlambda: 5.000 / a_km,
+        dex: 5.000 / a_km,
+        dey: 5.000 / a_km,
+        dix: -5.000 / a_km,
+        diy: 20.000 / a_km,
     }
 }
 

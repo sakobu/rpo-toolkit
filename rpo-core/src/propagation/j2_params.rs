@@ -28,7 +28,7 @@ pub struct J2Params {
     pub big_e: f64,
     /// F = 4 + 3η (Koenig Eq. 14) — dimensionless auxiliary
     pub big_f: f64,
-    /// G = 1/(η²·(1+η)) (Koenig Eq. 14) — dimensionless auxiliary
+    /// G = 1/η² (Koenig Eq. 14) — dimensionless auxiliary
     pub big_g: f64,
     /// Eccentricity vector x-component: ex = e·cos(ω)
     pub ex: f64,
@@ -68,10 +68,10 @@ pub struct J2Params {
 ///
 /// # Invariants
 /// - `mean.a_km > 0`
-/// - `0 <= mean.e < 1` (`e = 1` → `η = 0` → division by zero in `G = 1/(η²(1+η))`)
+/// - `0 <= mean.e < 1` (`e = 1` → `η = 0` → division by zero in `G = 1/η²`)
 ///
 /// # Singularities and regime boundaries
-/// - **e → 1:** `η = √(1−e²)` → 0, causing `G = 1/(η²(1+η))` → ∞ and
+/// - **e → 1:** `η = √(1−e²)` → 0, causing `G = 1/η²` → ∞ and
 ///   `κ = (3/4)·n·J2·(R_E/p)²` → ∞ (since `p = a(1−e²)` → 0). All
 ///   downstream secular rates diverge. Rejected at the boundary by
 ///   `e < 1` validation.
@@ -84,7 +84,7 @@ pub struct J2Params {
 ///   formulation is well-defined at all inclinations.
 /// - **Near-polar (i → π/2):** P → −1, Q → −1, R → 0. RAAN rate vanishes.
 ///   Well-conditioned.
-/// - **Near-circular (e → 0):** η → 1, G → 0.5, ex → 0, ey → 0. All
+/// - **Near-circular (e → 0):** η → 1, G → 1, ex → 0, ey → 0. All
 ///   quantities are well-conditioned. This is the regime the QNS formulation
 ///   is designed for.
 ///
@@ -119,7 +119,7 @@ pub fn compute_j2_params(mean: &MeanElements) -> Result<J2Params, PropagationErr
     // Eq. 14 auxiliaries
     let big_e = 1.0 + eta;
     let big_f = 4.0 + 3.0 * eta;
-    let big_g = 1.0 / (eta * eta * big_e);
+    let big_g = 1.0 / (eta * eta);
 
     // Eccentricity vector components (Eq. A2)
     let ex = e * mean.aop_rad.cos();
@@ -280,10 +280,10 @@ mod tests {
             (j2p.eta - 1.0).abs() < EXACT_RECOMPUTATION_TOL,
             "eta should be 1.0 for circular orbit, got {}", j2p.eta
         );
-        // G = 1/(1·2) = 0.5
+        // G = 1/1 = 1
         assert!(
-            (j2p.big_g - 0.5).abs() < EXACT_RECOMPUTATION_TOL,
-            "G should be 0.5 for circular orbit, got {}", j2p.big_g
+            (j2p.big_g - 1.0).abs() < EXACT_RECOMPUTATION_TOL,
+            "G should be 1 for circular orbit, got {}", j2p.big_g
         );
         // ex = ey = 0
         assert!(j2p.ex.abs() < EXACT_RECOMPUTATION_TOL, "ex should be 0 for e=0");
@@ -353,11 +353,11 @@ mod tests {
             "F should be 4+3η"
         );
 
-        // G = 1/(η²(1+η))
-        let expected_g = 1.0 / (j2p.eta * j2p.eta * (1.0 + j2p.eta));
+        // G = 1/η²
+        let expected_g = 1.0 / (j2p.eta * j2p.eta);
         assert!(
             (j2p.big_g - expected_g).abs() < AUXILIARY_CONSISTENCY_TOL,
-            "G should be 1/(η²(1+η))"
+            "G should be 1/η²"
         );
 
         // P = 3cos²i - 1
@@ -441,8 +441,8 @@ mod tests {
             "F: got {}, expected {}", j2p.big_f, 4.0 + 3.0 * expected_eta
         );
 
-        // G = 1/(eta²·(1+eta))
-        let expected_g = 1.0 / (expected_eta * expected_eta * (1.0 + expected_eta));
+        // G = 1/eta²
+        let expected_g = 1.0 / (expected_eta * expected_eta);
         assert!(
             (j2p.big_g - expected_g).abs() < TRIG_VALUE_TOL,
             "G: got {}, expected {expected_g}", j2p.big_g
@@ -558,9 +558,9 @@ mod tests {
             "T: got {}, expected 0.5", j2p.big_t
         );
 
-        // G = 1/(eta²·(1+eta)) = 1/(3/4 · (1 + √3/2))
+        // G = 1/eta² = 4/3
         let eta2 = 0.75;
-        let expected_g = 1.0 / (eta2 * (1.0 + expected_eta));
+        let expected_g = 1.0 / eta2;
         assert!(
             (j2p.big_g - expected_g).abs() < TRIG_VALUE_TOL,
             "G: got {}, expected {expected_g}", j2p.big_g

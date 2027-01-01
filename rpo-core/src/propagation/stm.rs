@@ -71,7 +71,7 @@ pub fn compute_stm_with_params(j2p: &J2Params, chief_mean: &MeanElements, tau_s:
     let e = chief_mean.e;
     let big_e = j2p.big_e;
     let big_f = j2p.big_f; // F = 4 + 3η
-    let big_g = j2p.big_g; // G = 1/(η²(1+η))
+    let big_g = j2p.big_g; // G = 1/η²
     let big_p = j2p.big_p; // P = 3cos²i - 1
     let big_q = j2p.big_q; // Q = 5cos²i - 1
     let big_s = j2p.big_s; // S = sin(2i)
@@ -210,7 +210,7 @@ mod tests {
     #![allow(clippy::similar_names)]
 
     use super::*;
-    use crate::elements::wrap_angle;
+    use crate::elements::{compute_roe, deputy_from_roe, wrap_angle};
     use crate::test_helpers::{
         iss_like_elements, koenig_table2_case1, koenig_table2_case1_roe, koenig_table2_case2,
         koenig_table2_case3,
@@ -272,6 +272,52 @@ mod tests {
     /// Relative tolerance on eccentricity vector magnitude conservation.
     /// Magnitude changes are second-order under J2, so 1% is conservative.
     const DE_MAGNITUDE_RELATIVE_TOL: f64 = 0.01;
+
+    /// Step of the ROE central differences (dimensionless). Truncation is of
+    /// order `1e-10` relative, rounding of order `1e-16 / 1e-5`.
+    const ROE_STEP: f64 = 1e-5;
+    /// Agreement with central differences, relative to the largest entry of the
+    /// row. The step leaves about 1e-9.
+    const STM_DERIVATIVE_TOL: f64 = 1e-6;
+
+    /// Every entry of Eq. A6 is the derivative of the final ROE with respect to
+    /// the initial ROE when chief and deputy both advance at the secular rates of
+    /// Eq. 13. Independent of the printed matrix, so it catches a wrong factor.
+    #[test]
+    fn stm_is_the_derivative_of_the_secular_motion() {
+        let advance = |mean: &MeanElements, tau_s: f64| {
+            propagate_chief_mean(mean, &compute_j2_params(mean).unwrap(), tau_s)
+        };
+        for chief in [
+            iss_like_elements(),
+            koenig_table2_case1(),
+            koenig_table2_case2(),
+            koenig_table2_case3(),
+        ] {
+            let tau_s = 10.0 * chief.period().unwrap();
+            let stm = compute_stm(&chief, tau_s).unwrap();
+            let chief_final = advance(&chief, tau_s);
+            for column in 0..6 {
+                let final_roe = |step: f64| {
+                    let mut roe = nalgebra::Vector6::zeros();
+                    roe[column] = step;
+                    let deputy =
+                        deputy_from_roe(&chief, &QuasiNonsingularROE::from_vector(&roe));
+                    compute_roe(&chief_final, &advance(&deputy, tau_s)).unwrap().to_vector()
+                };
+                let derivative = (final_roe(ROE_STEP) - final_roe(-ROE_STEP)) / (2.0 * ROE_STEP);
+                for row in 0..6 {
+                    let error = (stm[(row, column)] - derivative[row]).abs();
+                    let scale = stm.row(row).amax();
+                    assert!(
+                        error < STM_DERIVATIVE_TOL * scale,
+                        "e = {}, entry ({row}, {column}): {} vs {}",
+                        chief.e, stm[(row, column)], derivative[row]
+                    );
+                }
+            }
+        }
+    }
 
     #[test]
     fn zero_tau_gives_near_identity() {

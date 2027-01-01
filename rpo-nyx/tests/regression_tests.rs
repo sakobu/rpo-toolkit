@@ -142,16 +142,10 @@ const LAMBERT_POSITION_TOL_KM: f64 = 1.0;
 /// accounts for integration truncation and the Lambert Δv residual.
 const LAMBERT_VELOCITY_TOL_KM_S: f64 = 0.01;
 
-/// Koenig Table 4 Case 1 error bounds (meters).
-/// 10x the published QNS J2 STM errors vs. Harris-Priester gravity model.
-/// Our comparison is J2 STM vs. J2-only RK4, so errors are dominated by
-/// linearization rather than unmodeled harmonics; 10x provides generous margin.
-const KOENIG_T4C1_DA_BOUND_M: f64 = 385.0;
-const KOENIG_T4C1_DLAMBDA_BOUND_M: f64 = 18088.0;
-const KOENIG_T4C1_DEX_BOUND_M: f64 = 135.0;
-const KOENIG_T4C1_DEY_BOUND_M: f64 = 113.0;
-const KOENIG_T4C1_DIX_BOUND_M: f64 = 9.0;
-const KOENIG_T4C1_DIY_BOUND_M: f64 = 25.0;
+/// Largest J2 STM error after 10 orbits, relative to the initial separation.
+/// Chief and deputy are integrated with J2 alone and converted to mean elements,
+/// so only terms of order `J2^2` and the linearization are left.
+const KOENIG_STM_RELATIVE_TOL: f64 = 1e-3;
 
 /// Eccentricity vector magnitude conservation tolerance.
 /// The STM rotates the eccentricity vector by ω̇τ without growth.
@@ -557,39 +551,30 @@ fn compare_stm_vs_rk4(
     ]
 }
 
-/// Koenig Table 4 Case 1: J2 STM accuracy over 10 orbits vs. RK4 J2 numerical integrator.
+/// J2 STM accuracy over 10 orbits for the three chief orbits of Koenig Table 2
+/// (e = 0.005, 0.2 and 0.5) against J2 numerical integration.
 ///
-/// Chief: a=6812 km, e=0.005, i=30°. ROE: 200m physical separation in each component.
-/// Koenig Table 4 reports QNS J2 STM errors vs. a 20×20 gravity model:
-///   aδa=38.5m, aδλ=1808.8m, aδex'=13.5m, aδey'=11.3m, aδix=0.9m, aδiy=2.5m.
-/// Our comparison is J2 STM vs. J2-only RK4, so errors should be dominated by
-/// linearization rather than unmodeled harmonics, yielding much smaller values.
-/// We use 10× Table 4 as generous bounds.
+/// Koenig Table 4 compares with a 20x20 gravity field and reports kilometers in
+/// δλ. Here both sides have the same force model, so the errors are far smaller.
 #[test]
-fn koenig_table4_j2_stm_accuracy_case1() {
-    let chief = koenig_table2_case1();
-    let roe = koenig_table2_case1_roe();
-    let errors = compare_stm_vs_rk4(&chief, &roe, 10.0);
-
-    // Bounds: 10× Koenig Table 4 QNS J2 values (Harris-Priester)
-    assert!(errors[0] < KOENIG_T4C1_DA_BOUND_M,      "aδa  = {:.1}m (bound {KOENIG_T4C1_DA_BOUND_M}m)", errors[0]);
-    assert!(errors[1] < KOENIG_T4C1_DLAMBDA_BOUND_M,  "aδλ  = {:.1}m (bound {KOENIG_T4C1_DLAMBDA_BOUND_M}m)", errors[1]);
-    assert!(errors[2] < KOENIG_T4C1_DEX_BOUND_M,      "aδex = {:.1}m (bound {KOENIG_T4C1_DEX_BOUND_M}m)", errors[2]);
-    assert!(errors[3] < KOENIG_T4C1_DEY_BOUND_M,      "aδey = {:.1}m (bound {KOENIG_T4C1_DEY_BOUND_M}m)", errors[3]);
-    assert!(errors[4] < KOENIG_T4C1_DIX_BOUND_M,      "aδix = {:.1}m (bound {KOENIG_T4C1_DIX_BOUND_M}m)", errors[4]);
-    assert!(errors[5] < KOENIG_T4C1_DIY_BOUND_M,      "aδiy = {:.1}m (bound {KOENIG_T4C1_DIY_BOUND_M}m)", errors[5]);
-
-    // Print actual errors for diagnostic purposes
-    eprintln!("Case 1 STM vs RK4 J2 errors (m): da={:.2}, dλ={:.2}, dex={:.2}, dey={:.2}, dix={:.2}, diy={:.2}",
-        errors[0], errors[1], errors[2], errors[3], errors[4], errors[5]);
+fn koenig_table2_j2_stm_accuracy() {
+    for (label, chief, roe) in [
+        ("Case 1", koenig_table2_case1(), koenig_table2_case1_roe()),
+        ("Case 2", koenig_table2_case2(), koenig_table2_case2_roe()),
+        ("Case 3", koenig_table2_case3(), koenig_table2_case3_roe()),
+    ] {
+        let errors_m = compare_stm_vs_rk4(&chief, &roe, 10.0);
+        let separation_m = chief.a_km * 1e3 * roe.to_vector().norm();
+        let worst = errors_m.iter().copied().fold(0.0, f64::max) / separation_m;
+        eprintln!("{label}: STM vs RK4 J2 {errors_m:.2?} m over {separation_m:.0} m");
+        assert!(worst < KOENIG_STM_RELATIVE_TOL, "{label}: {worst:e} of the separation");
+    }
 }
 
 /// Koenig Table 2 Cases 2-3: verify RK4 J2 integrator correctly propagates
 /// eccentric orbits (energy conservation, orbit stability).
 ///
-/// Direct ROE comparison between the mean-element STM and osculating-element
-/// numerical integration is not meaningful for eccentric orbits (e=0.2, 0.5)
-/// without osculating-to-mean averaging (Koenig Fig. 4). Instead, we verify:
+/// The STM itself is checked in `koenig_table2_j2_stm_accuracy`. Here:
 /// 1. The RK4 integrator maintains energy conservation for eccentric orbits
 /// 2. The orbit remains bound after 10 orbits
 /// 3. The STM preserves δa and eccentricity vector magnitude (structural)

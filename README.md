@@ -183,14 +183,14 @@ cargo run -p rpo-cli -- validate --input examples/validate.json --auto-drag  # J
 
 | Scenario                                      | Max        | Mean   | RMS  |
 | --------------------------------------------- | ---------- | ------ | ---- |
-| J2 STM, 3 legs, ~4.5 orbits (no drag)         | **54 m**   | 27 m   | 30 m |
-| J2 + DMF-drag STM, 3 legs (auto-drag)         | 184 m      | 96 m   | 112 m |
+| J2 STM, 3 legs, ~4.5 orbits (no drag)         | 205 m      | 71 m   | 95 m |
+| J2 + DMF-drag STM, 3 legs (auto-drag)         | **26 m**   | 9 m    | 10 m |
 | Eclipse Sun direction (Meeus vs ANISE DE440s) | **0.005°** | 0.005° | —    |
 | Eclipse entry/exit timing                     | 83 s       | 32 s   | —    |
 
-Velocity error stays under 40 mm/s (no-drag) and 55 mm/s (auto-drag) across the same run. Per-leg growth under drag: position RMS grows roughly 4× from leg 1 to leg 3 (41 m → 93 m → 166 m) as DMF linearization accumulates — a known linear-regime characteristic, not a bug.
+Velocity error stays under 40 mm/s (no-drag) and 20 mm/s (auto-drag) across the same run. The no-drag error is the differential drag that model leaves out: the two example spacecraft have different ballistic coefficients. With the same spacecraft on both sides, the no-drag maximum is 11 m.
 
-Regression tests enforce conservative pass/fail gates with ~10× margin over observed errors, and the J2 STM is independently validated against the per-component ROE bounds in Koenig et al. (2017), Table 4 Case 1. See [docs/validation.md](docs/validation.md) for the exact constants and test names.
+Regression tests enforce conservative pass/fail gates with ~10× margin over observed errors, and the J2 STM is checked against numerical J2 propagation for the three test orbits in Koenig et al. (2017), Table 2. See [docs/validation.md](docs/validation.md) for the exact constants and test names.
 
 **Outside this regime:** GEO, HEO, highly eccentric orbits, and formations with `δr/r > 0.5%` are not currently validated against full physics.
 
@@ -282,14 +282,14 @@ All input/output types have full TypeScript definitions. See [docs/WASM.md](docs
 - [API Reference](docs/API.md) -- WebSocket protocol, message types, error codes
 - [WASM Reference](docs/WASM.md) -- WASM bindings, TypeScript API, browser usage
 - [Formation Design](docs/formation-design.md) -- D'Amico primitive-to-equation mapping
-- [Validation](docs/validation.md) -- test-suite gates, per-component Koenig accuracy
+- [Validation](docs/validation.md) -- test-suite gates, J2 STM accuracy on the Koenig test orbits
 - [Input Schema](docs/schema/pipeline-input.schema.json) -- shared JSON schema for `PipelineInput`
 
 The CLI provides batch execution and shell-composable plumbing for scripting. The WebSocket API is a stateless backend for the 3 nyx-dependent operations (drag extraction, validation, Monte Carlo) with progress streaming. The WASM crate exposes the full analytical engine to the browser with auto-generated TypeScript definitions.
 
 ## Testing
 
-689 tests across 5 crates (455 rpo-core, 98 rpo-nyx, 77 rpo-cli, 48 rpo-wasm, 11 rpo-api). 34 full-physics tests are `#[ignore]` by default — running `validate`, `mc`, or `cargo test -- --ignored` downloads ~50 MB of ANISE kernels (DE440s, PCK) on first use and caches them. Analytical-only operations (`mission` without `--auto-drag`, all WASM functions) have no external dependencies.
+726 tests across 5 crates (480 rpo-core, 105 rpo-nyx, 79 rpo-cli, 51 rpo-wasm, 11 rpo-api). 37 full-physics tests and 2 stress tests are `#[ignore]` by default — running `validate`, `mc`, or `cargo test -- --ignored` downloads ~50 MB of ANISE kernels (DE440s, PCK) on first use and caches them. Analytical-only operations (`mission` without `--auto-drag`, all WASM functions) have no external dependencies.
 
 ```bash
 cargo test                      # full suite (5 crates)
