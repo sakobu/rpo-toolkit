@@ -81,6 +81,7 @@ export function WaypointsPanel() {
               locked={accepted}
               leg={slot?.mission.legs[index] ?? null}
               requirements={requirements}
+              propagator={slot?.propagator ?? 'j2'}
               onChange={(patch) => updateWaypoint(waypoint.id, patch)}
               onRemove={() => removeWaypoint(waypoint.id)}
             />

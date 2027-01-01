@@ -498,6 +498,7 @@ fn failed_leg_analysis_throws_with_leg_and_cause() {
 fn compute_transit_safety_covers_every_leg() {
     let requirements = rpo_core::mission::formation::SafetyRequirements {
         min_separation_km: 0.1,
+        coast_s: rpo_core::mission::formation::DEFAULT_COAST_S,
         alignment: rpo_core::mission::formation::EiAlignment::default(),
     };
     let planned = test_mission();
@@ -805,6 +806,7 @@ fn apply_perch_enrichment_nominal() {
     let mut input = test_mission_input();
     input.safety_requirements = Some(SafetyRequirements {
         min_separation_km: TEST_MIN_SEPARATION_KM,
+        coast_s: rpo_core::mission::formation::DEFAULT_COAST_S,
         alignment: EiAlignment::default(),
     });
 
@@ -1155,32 +1157,37 @@ mod wasm_boundary {
     #[wasm_bindgen_test]
     fn enrich_waypoint_nominal() {
         let chief_mean = iss_like_elements();
-        let pos_js = serde_wasm_bindgen::to_value(&[0.0_f64, 0.5, 0.0]).expect("pos ser");
+        let pos_js = serde_wasm_bindgen::to_value(&[0.3_f64, 0.5, 0.2]).expect("pos ser");
         let vel_js =
             serde_wasm_bindgen::to_value(&Option::<[f64; 3]>::None).expect("vel ser");
         let requirements = SafetyRequirements {
             min_separation_km: TEST_MIN_SEPARATION_KM,
+            coast_s: rpo_core::mission::formation::DEFAULT_COAST_S,
             alignment: Default::default(),
         };
 
         let result =
-            rpo_wasm::enrichment::enrich_waypoint(pos_js, vel_js, chief_mean, requirements);
+            rpo_wasm::enrichment::enrich_waypoint(
+                pos_js, vel_js, chief_mean, requirements, PropagatorChoice::J2,
+            );
         assert!(result.is_ok(), "enrich_waypoint should succeed: {result:?}");
     }
 
     #[wasm_bindgen_test]
     fn roe_to_ric_keeps_enriched_waypoint_position() {
-        /// Null-space projection and its first-order inverse, in double precision.
+        /// Above the tolerance that the engine places the arrival with.
         const POSITION_TOL_KM: f64 = 1e-6;
-        let position_km = [0.0_f64, 0.5, 0.0];
+        let position_km = [0.3_f64, 0.5, 0.2];
         let enriched = rpo_wasm::enrichment::enrich_waypoint(
             serde_wasm_bindgen::to_value(&position_km).expect("pos ser"),
             serde_wasm_bindgen::to_value(&Option::<[f64; 3]>::None).expect("vel ser"),
             iss_like_elements(),
             SafetyRequirements {
                 min_separation_km: TEST_MIN_SEPARATION_KM,
+                coast_s: rpo_core::mission::formation::DEFAULT_COAST_S,
                 alignment: Default::default(),
             },
+            PropagatorChoice::J2,
         )
         .expect("enrich_waypoint should succeed");
 
@@ -1203,11 +1210,14 @@ mod wasm_boundary {
             serde_wasm_bindgen::to_value(&Option::<[f64; 3]>::None).expect("ser");
         let requirements = SafetyRequirements {
             min_separation_km: TEST_MIN_SEPARATION_KM,
+            coast_s: rpo_core::mission::formation::DEFAULT_COAST_S,
             alignment: Default::default(),
         };
 
         let result =
-            rpo_wasm::enrichment::enrich_waypoint(bad_pos, vel_js, chief_mean, requirements);
+            rpo_wasm::enrichment::enrich_waypoint(
+                bad_pos, vel_js, chief_mean, requirements, PropagatorChoice::J2,
+            );
         assert!(result.is_err(), "should fail on bad position");
         let err = result.unwrap_err();
         assert!(

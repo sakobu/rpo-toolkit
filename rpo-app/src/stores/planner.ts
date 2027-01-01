@@ -30,6 +30,7 @@ import {
 } from '@/domain/missionPlan';
 import {
   type AlignmentValue,
+  DEFAULT_HOLD_S,
   DEFAULT_SAFETY_CONFIG,
   toSafetyRequirements,
 } from '@/features/safety/missionSafety';
@@ -90,8 +91,11 @@ type MissionSlice = {
   /// What the formation is designed for, `null` while it is only checked. Its
   /// separation always equals `safetyConfig.min_ei_separation_km`.
   safetyRequirements: SafetyRequirements | null;
+  /// How long the formation has to keep its separation without burns. Kept while
+  /// formation design is off.
+  formationHoldS: number;
   transferSlot: TransferSlot | null;
-  // Derived from the transfer and safety requirements by the subscription at
+  // Derived from the transfer, safety requirements and dynamics by the subscription at
   // the bottom of this file. Never set directly.
   perchEnrichment: PerchEnrichment;
   planView: PlanView;
@@ -104,6 +108,7 @@ type MissionSlice = {
   setProximityConfig: (config: ProximityConfig) => void;
   /// `null` turns formation design off and keeps the limits.
   setFormationAlignment: (alignment: AlignmentValue | null) => void;
+  setFormationHold: (holdS: number) => void;
   setTransfer: (transfer: TransferResult, perch: PerchGeometry) => void;
   clearTransfer: () => void;
 };
@@ -202,6 +207,9 @@ const selectActiveDragRates = (
   s: Pick<PlannerState, 'propagatorModel' | 'dragRates'>,
 ): DragConfig | null => (s.propagatorModel === 'j2_drag' ? s.dragRates : null);
 
+const toPropagator = (drag: DragConfig | null): PropagatorChoice =>
+  drag === null ? 'j2' : { j2_drag: { drag } };
+
 /// True when J2 + drag is selected but the plan is still J2. Accepting now would
 /// let the plan change under the user once the estimate arrives.
 export const selectIsAwaitingDrag = (s: PlannerState): boolean =>
@@ -260,6 +268,7 @@ const createMissionSlice: StateCreator<
   classification: IDLE_CLASSIFICATION,
   proximityConfig: null,
   safetyRequirements: null,
+  formationHoldS: DEFAULT_HOLD_S,
   transferSlot: null,
   perchEnrichment: NO_ENRICHMENT,
   planView: 'baseline',
@@ -278,15 +287,33 @@ const createMissionSlice: StateCreator<
   setFormationAlignment: (alignment) => {
     // An enriched start moves with the requirements, so a plan accepted on it
     // has to be looked at again.
-    const { safetyConfig, safetyRequirements, planView, phases, editPhase } = get();
+    const { safetyConfig, safetyRequirements, formationHoldS, planView, phases, editPhase } = get();
     if (alignment === (safetyRequirements?.alignment ?? null)) return;
     if (planView === 'enriched' && phases.px.state === 'done') editPhase('px');
     set(
       alignment === null
         ? { safetyRequirements: null, planView: 'baseline' }
-        : { safetyRequirements: toSafetyRequirements(safetyConfig, alignment) },
+        : { safetyRequirements: toSafetyRequirements(safetyConfig, alignment, formationHoldS) },
       false,
       'setFormationAlignment',
+    );
+  },
+  setFormationHold: (formationHoldS) => {
+    const { formationHoldS: previous, safetyRequirements, planView, phases, editPhase } = get();
+    if (formationHoldS === previous) return;
+    if (safetyRequirements !== null && planView === 'enriched' && phases.px.state === 'done') {
+      editPhase('px');
+    }
+    set(
+      {
+        formationHoldS,
+        safetyRequirements: safetyRequirements && {
+          ...safetyRequirements,
+          coast_s: formationHoldS,
+        },
+      },
+      false,
+      'setFormationHold',
     );
   },
   setTransfer: (transfer, perch) =>
@@ -506,21 +533,20 @@ usePlanner.subscribe((s) => s.proximityConfig?.roe_threshold, recomputeClassific
 // ─── Perch enrichment derivation ───────────────────────────────────────────
 // Registered before the mission plan below, which reads the result.
 
-function derivePerchEnrichment({
-  transferSlot: slot,
-  safetyRequirements: requirements,
-}: PlannerState): PerchEnrichment {
+function derivePerchEnrichment(s: PlannerState): PerchEnrichment {
+  const { transferSlot: slot, safetyRequirements: requirements } = s;
   // Without a Lambert leg the deputy is already in proximity and there is no
   // transfer to re-aim.
   if (slot === null || requirements === null || !slot.transfer.plan.transfer) return NO_ENRICHMENT;
-  return match(enrichPerch(slot.transfer, slot.perch, requirements), {
+  const propagator = toPropagator(selectActiveDragRates(s));
+  return match(enrichPerch(slot.transfer, slot.perch, requirements, propagator), {
     ok: (enriched): PerchEnrichment => ({ status: 'ok', ...enriched }),
     err: (e): PerchEnrichment => ({ status: 'err', message: e.message }),
   });
 }
 
 usePlanner.subscribe(
-  (s) => [s.transferSlot, s.safetyRequirements] as const,
+  (s) => [s.transferSlot, s.safetyRequirements, selectActiveDragRates(s)] as const,
   () =>
     usePlanner.setState(
       { perchEnrichment: derivePerchEnrichment(usePlanner.getState()) },
@@ -534,9 +560,6 @@ usePlanner.subscribe(
 // Like classification, the plan is derived rather than owned. It lives in the
 // store instead of a component because the sidebar, HUD and 3D view all read
 // it, and any of them can be unmounted.
-
-const toPropagator = (drag: DragConfig | null): PropagatorChoice =>
-  drag === null ? 'j2' : { j2_drag: { drag } };
 
 function deriveMissionPlan(s: PlannerState): MissionPlan {
   if (s.waypoints.length === 0) return IDLE_PLAN;

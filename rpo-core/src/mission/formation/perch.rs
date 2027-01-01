@@ -1,48 +1,40 @@
-//! Safe perch enrichment for V-bar/R-bar/Custom geometries.
+//! Passively safe perches.
 //!
-//! Enriches geometric perch ROE with passively safe e/i vectors.
-//! V-bar and R-bar perches have degenerate (zero) e/i vectors from
-//! `perch_to_roe()` — this module adds sized, aligned e/i components
-//! to ensure passive safety (D'Amico Eq. 2.23).
-//!
-//! Custom perches apply `compute_safety_projection()` directly to the
-//! original ROE, preserving e/i structure when already above threshold.
+//! V-bar and R-bar perches have no e/i vectors: the deputy sits on the flight
+//! path of the chief or in its orbit plane. This module gives them parallel e/i
+//! vectors sized to hold a separation over a coast. Custom perches keep their
+//! position and only change if they do not hold the separation already.
 //!
 //! # References
 //!
-//! - D'Amico Eq. 2.23: `d_min = a · min(|δe|, |δi|)` for parallel e/i
+//! - D'Amico Eq. 2.23: `d_min = a * min(|de|, |di|)` for parallel e/i
 //! - D'Amico Eq. 2.32: nominal safe formation configuration
 
 use crate::elements::roe_to_ric::roe_to_ric;
 use crate::mission::errors::MissionError;
 use crate::mission::planning::perch_to_roe;
-use crate::mission::safety::compute_ei_separation;
 use crate::mission::types::PerchGeometry;
+use crate::propagation::propagator::PropagationModel;
 use crate::types::{MeanElements, QuasiNonsingularROE};
 
-use super::safety_envelope::enrich_at_position;
+use super::passive_coast::{Candidate, PassiveCoast, SizedFormation};
+use super::waypoint::{nearest_alignment, safe_orbit_at_position};
 use super::{
-    AppliedEiAlignment, EiAlignment, FormationDesignError, LINEARIZATION_PERTURBATION_BOUND, SafePerch,
-    SafetyRequirements,
+    AppliedEiAlignment, EiAlignment, FormationDesignError, SafePerch, SafetyRequirements,
 };
 
-// ---------------------------------------------------------------------------
-// Public API
-// ---------------------------------------------------------------------------
-
-/// Enrich a perch geometry with safe e/i vectors.
+/// Perch that holds a radial/cross-track separation over a coast without burns.
+///
+/// A perch that already holds it is returned unchanged.
 ///
 /// # Algorithm
 ///
-/// **V-bar / R-bar** (zero e/i baseline):
-/// 1. Compute geometric ROE via `perch_to_roe()`
-/// 2. Size e/i: `de_nom = min_separation_km / a`
-/// 3. Assign `dey = ±de_nom`, `diy = ±de_nom` (sign from alignment)
-/// 4. `min_rc_separation_km = a · de_nom` (D'Amico Eq. 2.23, equal magnitudes)
-///
-/// **Custom** (arbitrary ROE baseline):
-/// 1. Apply `compute_safety_projection()` directly to the original custom ROE
-/// 2. Preserves existing e/i structure when already above threshold
+/// - **V-bar / R-bar**: the nominal configuration of D'Amico Eq. 2.32 at
+///   mid-coast, with the semi-major axis offset of the perch. Its phase keeps the
+///   secular J2 motion of the i-vector at zero. The along-track offset at the
+///   start stays that of the perch.
+/// - **Custom**: the smallest safe orbit through the position of the perch, see
+///   [`enrich_waypoint`](super::waypoint::enrich_waypoint).
 ///
 /// # Invariants
 ///
@@ -51,146 +43,85 @@ use super::{
 ///
 /// # Errors
 ///
-/// - `SingularGeometry` — V-bar/R-bar perch with zero offset
-/// - `InvalidChiefElements` — invalid chief orbital elements
-/// - `SeparationUnachievable` — requested separation would produce a
-///   perturbation norm exceeding the shared `LINEARIZATION_PERTURBATION_BOUND`
-///   (formation module constant, 0.01 dimensionless); reachable from both
-///   the V-bar/R-bar branch and the Custom branch (the latter via
-///   `compute_safety_projection`).
+/// - [`FormationDesignError::SingularGeometry`]: V-bar/R-bar perch with zero offset
+/// - [`FormationDesignError::SeparationUnachievable`]: the change of the ROE
+///   exceeds [`LINEARIZATION_PERTURBATION_BOUND`](super::LINEARIZATION_PERTURBATION_BOUND)
+/// - [`FormationDesignError::SeparationNotHeld`]: the drift over the coast
+///   cannot be made up for by size
+/// - [`FormationDesignError::PositionTooClose`]: custom perch closer to the
+///   flight path of the chief than the required separation
+/// - Conversion and propagation errors for invalid chief elements
 ///
 /// # Validity regime
 ///
-/// Near-circular chief (e < ~0.1). Both branches enforce the same
-/// linearization envelope (`LINEARIZATION_PERTURBATION_BOUND`, D'Amico §2.3.4):
-/// V-bar/R-bar checks `sqrt(2) · de_nom` directly (since only `dey`/`diy`
-/// are modified); Custom delegates to `compute_safety_projection` which
-/// checks the full 6-vector perturbation norm.
+/// Near-circular chief (e < ~0.1) and ROE within the linearization bound
+/// (D'Amico Sec. 2.3.4).
 ///
 /// # References
 ///
-/// - D'Amico Eq. 2.23 (`d_min = a · min(|δe|, |δi|)` for parallel e/i)
-/// - D'Amico Eq. 2.32 (nominal safe configuration)
-/// - D'Amico §2.3.4 (ROE linearization validity)
+/// - D'Amico Eqs. 2.21 to 2.23 (separation), Eq. 2.32 (nominal configuration)
 #[must_use = "enrichment result should be inspected"]
 pub fn enrich_perch(
     perch: &PerchGeometry,
     chief_mean: &MeanElements,
     requirements: &SafetyRequirements,
+    propagator: &PropagationModel,
 ) -> Result<SafePerch, FormationDesignError> {
-    match perch {
-        PerchGeometry::VBar { .. } | PerchGeometry::RBar { .. } => {
-            enrich_simple_perch(perch, chief_mean, requirements)
-        }
-        PerchGeometry::Custom(custom_roe) => {
-            enrich_custom_perch(custom_roe, chief_mean, requirements)
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Private helpers
-// ---------------------------------------------------------------------------
-
-/// Enrich V-bar or R-bar perch with direct e/i assignment.
-///
-/// V-bar/R-bar baselines have zero e/i vectors, so enrichment directly
-/// assigns `dey` and `diy` to reach the target separation. The geometric
-/// offset (`dlambda` for V-bar, `da` for R-bar) is preserved.
-///
-/// # Errors
-///
-/// - [`FormationDesignError::SeparationUnachievable`] when `sqrt(2) · de_nom`
-///   would exceed [`LINEARIZATION_PERTURBATION_BOUND`]. Since only `dey` and
-///   `diy` are modified, the 6-vector perturbation norm reduces to
-///   `sqrt(dey² + diy²) = sqrt(2) · de_nom`; this gate matches the envelope
-///   `compute_safety_projection` enforces for the Custom branch, keeping the
-///   two paths behaviorally indistinguishable at the boundary. See D'Amico
-///   §2.3.4.
-fn enrich_simple_perch(
-    perch: &PerchGeometry,
-    chief_mean: &MeanElements,
-    requirements: &SafetyRequirements,
-) -> Result<SafePerch, FormationDesignError> {
-    // 1. Geometric baseline ROE
-    let baseline_roe =
-        perch_to_roe(perch, chief_mean).map_err(|e| map_mission_error(e, chief_mean))?;
-    let mut roe = baseline_roe;
-
-    // 2. Dimensionless target magnitude
-    let de_nom = requirements.min_separation_km / chief_mean.a_km;
-
-    // Validity gate — identical envelope to `compute_safety_projection`.
-    // The enrichment only modifies `dey` and `diy`, so the 6-vector perturbation
-    // norm is `sqrt(dey² + diy²) = sqrt(2) · de_nom`. Reject when that norm would
-    // exceed the shared linearization bound. D'Amico §2.3.4.
-    let perturbation_norm = std::f64::consts::SQRT_2 * de_nom;
-    if perturbation_norm > LINEARIZATION_PERTURBATION_BOUND {
-        let achievable_km =
-            chief_mean.a_km * LINEARIZATION_PERTURBATION_BOUND / std::f64::consts::SQRT_2;
-        return Err(FormationDesignError::SeparationUnachievable {
-            requested_km: requirements.min_separation_km,
-            achievable_km,
-        });
-    }
-
-    // 3. Resolve alignment and set dey, diy (D'Amico Eq. 2.32)
-    //    Auto → Parallel for zero-baseline e/i (simple perch has no prior e/i to compare).
-    let resolved = match requirements.alignment {
-        EiAlignment::Auto | EiAlignment::Parallel => {
-            roe.dey = de_nom;
-            roe.diy = de_nom;
-            AppliedEiAlignment::Parallel
-        }
-        EiAlignment::AntiParallel => {
-            roe.dey = de_nom;
-            roe.diy = -de_nom;
-            AppliedEiAlignment::AntiParallel
+    let coast = PassiveCoast::new(chief_mean, propagator, requirements.coast_s)?;
+    let baseline = perch_to_roe(perch, chief_mean).map_err(|e| map_mission_error(e, chief_mean))?;
+    let baseline_held_km = coast.min_separation_km(&baseline)?;
+    let (enriched, alignment) = if baseline_held_km >= requirements.min_separation_km {
+        let unchanged = SizedFormation { roe: baseline, min_separation_km: baseline_held_km };
+        (unchanged, nearest_alignment(&baseline))
+    } else {
+        match perch {
+            PerchGeometry::VBar { .. } | PerchGeometry::RBar { .. } => {
+                nominal_formation(&baseline, chief_mean, requirements, &coast)?
+            }
+            PerchGeometry::Custom(_) => {
+                let position_ric_km = roe_to_ric(&baseline, chief_mean)?.position_ric_km;
+                safe_orbit_at_position(
+                    &baseline,
+                    &position_ric_km,
+                    chief_mean,
+                    requirements,
+                    &coast,
+                )?
+            }
         }
     };
-
-    // 4. Compute separation (D'Amico Eq. 2.23 with equal magnitudes)
-    let magnitude_km = chief_mean.a_km * de_nom;
-
     Ok(SafePerch {
-        baseline_roe,
-        roe,
-        de_magnitude_km: magnitude_km,
-        di_magnitude_km: magnitude_km,
-        min_rc_separation_km: magnitude_km,
-        alignment: resolved,
+        baseline_roe: baseline,
+        roe: enriched.roe,
+        de_magnitude_km: chief_mean.a_km * enriched.roe.de_magnitude(),
+        di_magnitude_km: chief_mean.a_km * enriched.roe.di_magnitude(),
+        min_rc_separation_km: enriched.min_separation_km,
+        alignment,
     })
 }
 
-/// Enrich Custom perch via direct safety projection on original ROE.
+/// D'Amico Eq. 2.32 at mid-coast, around the offsets of a V-bar or R-bar perch.
 ///
-/// Applies `enrich_at_position` directly to the user's custom ROE, keeping the
-/// RIC position it has at the perch epoch and preserving the original e/i structure when it already meets the safety
-/// threshold. This avoids the lossy ROE→RIC→minimum-norm roundtrip that
-/// would discard the original ROE's e/i information.
-fn enrich_custom_perch(
-    custom_roe: &QuasiNonsingularROE,
+/// `Auto` gives parallel vectors: the perch has none to compare with.
+fn nominal_formation(
+    baseline: &QuasiNonsingularROE,
     chief_mean: &MeanElements,
     requirements: &SafetyRequirements,
-) -> Result<SafePerch, FormationDesignError> {
-    let position_ric_km = roe_to_ric(custom_roe, chief_mean)?.position_ric_km;
-    let (enriched_roe, resolved) = enrich_at_position(
-        custom_roe,
-        &position_ric_km,
-        chief_mean,
-        requirements,
-        0.0, // no J2 pre-rotation: static perch geometry
-    )?;
-    let enriched_ei = compute_ei_separation(&enriched_roe, chief_mean);
-
-    Ok(SafePerch {
-        baseline_roe: *custom_roe,
-        roe: enriched_roe,
-        de_magnitude_km: chief_mean.a_km * enriched_roe.de_magnitude(),
-        di_magnitude_km: chief_mean.a_km * enriched_roe.di_magnitude(),
-        min_rc_separation_km: enriched_ei.min_separation_km,
-        alignment: resolved,
-    })
+    coast: &PassiveCoast<'_>,
+) -> Result<(SizedFormation, AppliedEiAlignment), FormationDesignError> {
+    let (alignment, sign) = match requirements.alignment {
+        EiAlignment::Auto | EiAlignment::Parallel => (AppliedEiAlignment::Parallel, 1.0),
+        EiAlignment::AntiParallel => (AppliedEiAlignment::AntiParallel, -1.0),
+    };
+    let formation = coast.size_for(baseline, requirements.min_separation_km, |size_km| {
+        let size = size_km / chief_mean.a_km;
+        let mid = QuasiNonsingularROE { dey: size, diy: sign * size, ..*baseline };
+        let start = coast.start_for_mid_coast(&mid)?;
+        // The motion of the other elements does not depend on the longitude.
+        let roe = QuasiNonsingularROE { dlambda: baseline.dlambda, ..start };
+        Ok(Candidate { roe, at_limit: false })
+    })?;
+    Ok((formation, alignment))
 }
 
 /// Map `MissionError` from `perch_to_roe()` to `FormationDesignError`.
@@ -218,486 +149,191 @@ fn map_mission_error(
 
 #[cfg(test)]
 mod tests {
-    // Tests intentionally mirror D'Amico paper symbols (δe/δi magnitudes)
-    // for equation traceability; renaming to satisfy `similar_names` would
-    // break the paper-to-code mapping required by Codebase Published-method
-    // fidelity and Traceability rules.
-    #![allow(clippy::similar_names)]
-
     use super::*;
-    use crate::mission::planning::perch_to_roe;
-    use crate::test_helpers::damico_table21_chief;
+    use crate::mission::formation::{
+        DEFAULT_COAST_S, LINEARIZATION_PERTURBATION_BOUND, VBAR_RBAR_PERTURBATION_RATIO,
+    };
+    use crate::mission::safety::compute_ei_separation;
+    use crate::test_helpers::{damico_table21_chief, iss_like_elements, test_drag_config};
 
-    /// Tolerance for enriched separation threshold tests (km).
-    /// The V-bar/R-bar enrichment formula is exact: `min_rc = a * (min_sep / a) = min_sep`.
-    /// Only f64 rounding contributes error. 1e-10 km = 0.1 nanometer.
-    const ENRICHMENT_SEPARATION_TOL: f64 = 1e-10;
+    /// Rounding of `offset / a` and of a day of secular motion, in ROE.
+    const ROE_TOL: f64 = 1e-13;
+    /// The sizing ends within its margin of 1 mm above the requirement.
+    const SIZING_TOL_KM: f64 = 2e-6;
 
-    /// Tolerance for ROE component preservation tests (dimensionless).
-    /// V-bar/R-bar enrichment only modifies dey/diy; other components should be
-    /// unchanged at the bit level. 1e-15 covers any f64 arithmetic noise from
-    /// the `perch_to_roe` normalization (`offset / a_km`).
-    const ROE_PRESERVATION_TOL: f64 = 1e-15;
+    fn requirements(min_separation_km: f64, alignment: EiAlignment) -> SafetyRequirements {
+        SafetyRequirements { min_separation_km, coast_s: DEFAULT_COAST_S, alignment }
+    }
 
-    /// V-bar perch enriched with `min_separation_km` = 0.15 km (TanDEM-X baseline)
-    /// on D'Amico Table 2.1 chief orbit (a = 7078.135 km).
-    ///
-    /// Verify: `min_rc_separation_km ≥ 0.15 km` (D'Amico Eq. 2.23).
-    /// Verify: `dey` and `diy` are both nonzero and have the same sign (parallel).
-    ///
-    /// Tolerance: `ENRICHMENT_SEPARATION_TOL` = 1e-10 km.
-    /// Regression target: `min_rc = a · (0.15 / a) = 0.15 km` (exact by construction).
-    ///
-    /// # References
-    /// - D'Amico Eq. 2.23 (`d_min = a · min(|δe|, |δi|)` for parallel e/i)
-    /// - D'Amico Eq. 2.32 (nominal safe configuration)
+    fn drag_model() -> PropagationModel {
+        PropagationModel::J2DragStm { drag: test_drag_config() }
+    }
+
+    /// The reported separation is the smallest over a fine scan of the coast.
+    fn assert_holds(perch: &SafePerch, chief: &MeanElements, model: &PropagationModel, km: f64) {
+        const SCAN_STEPS: u32 = 5_000;
+        let scanned = (0..=SCAN_STEPS)
+            .map(|k| {
+                let t = DEFAULT_COAST_S * f64::from(k) / f64::from(SCAN_STEPS);
+                let (roe, at) = model.propagate_elements(&perch.roe, chief, t).unwrap();
+                compute_ei_separation(&roe, &at).min_separation_km
+            })
+            .fold(f64::INFINITY, f64::min);
+        assert!(scanned >= km, "{model:?}: falls to {scanned} km, required {km} km");
+        assert!((scanned - perch.min_rc_separation_km).abs() < SIZING_TOL_KM, "{scanned}");
+    }
+
     #[test]
-    fn vbar_perch_meets_separation_threshold() {
-        let chief = damico_table21_chief();
-        let perch = PerchGeometry::VBar {
-            along_track_km: 1.0,
-        };
-        let reqs = SafetyRequirements {
-            min_separation_km: 0.15,
-            alignment: EiAlignment::Parallel,
-        };
+    fn vbar_perch_holds_the_separation_for_a_day() {
+        for chief in [iss_like_elements(), damico_table21_chief()] {
+            for alignment in [EiAlignment::Parallel, EiAlignment::AntiParallel] {
+                for model in [PropagationModel::J2Stm, drag_model()] {
+                    let perch = PerchGeometry::VBar { along_track_km: 5.0 };
+                    let safe =
+                        enrich_perch(&perch, &chief, &requirements(0.2, alignment), &model)
+                            .unwrap();
+                    assert_holds(&safe, &chief, &model, 0.2);
+                    // Just large enough, not more.
+                    assert!(safe.min_rc_separation_km < 0.2 + SIZING_TOL_KM);
+                    assert_eq!(EiAlignment::from(safe.alignment), alignment);
+                    let offset = safe.roe.dlambda - safe.baseline_roe.dlambda;
+                    assert!(offset.abs() < ROE_TOL, "along-track offset moved by {offset}");
+                }
+            }
+        }
+    }
 
-        let result = enrich_perch(&perch, &chief, &reqs).expect("enrichment should succeed");
-
+    /// With drag the deputy starts above its nominal height by half of what it
+    /// loses, and the ellipse is larger by about as much. J2 and drag take their
+    /// share at different phases, so together they need less than their sum.
+    #[test]
+    fn drag_offsets_and_enlarges_the_perch() {
+        let chief = iss_like_elements();
+        let perch = PerchGeometry::VBar { along_track_km: 5.0 };
+        let requirements = requirements(0.2, EiAlignment::Parallel);
+        let j2 = enrich_perch(&perch, &chief, &requirements, &PropagationModel::J2Stm).unwrap();
+        let drag = enrich_perch(&perch, &chief, &requirements, &drag_model()).unwrap();
+        let half_loss_km =
+            -0.5 * test_drag_config().mean.da_dot * DEFAULT_COAST_S * chief.a_km;
+        // The harmonics add a few percent, which repeat every revolution.
+        let tolerance_km = 0.05 * half_loss_km;
+        let offset_km = drag.roe.da * chief.a_km;
+        assert!((offset_km - half_loss_km).abs() < tolerance_km, "{offset_km} vs {half_loss_km}");
+        let growth_km = drag.di_magnitude_km - j2.di_magnitude_km;
+        let j2_share_km = j2.di_magnitude_km - 0.2;
         assert!(
-            result.min_rc_separation_km >= 0.15 - ENRICHMENT_SEPARATION_TOL,
-            "min_rc_separation_km = {}, expected >= 0.15",
-            result.min_rc_separation_km
-        );
-        assert!(
-            result.roe.dey.abs() > 0.0,
-            "dey should be nonzero after enrichment"
-        );
-        assert!(
-            result.roe.diy.abs() > 0.0,
-            "diy should be nonzero after enrichment"
-        );
-        assert_eq!(
-            result.roe.dey.is_sign_positive(),
-            result.roe.diy.is_sign_positive(),
-            "dey and diy should have same sign for Parallel alignment"
+            (half_loss_km - j2_share_km..half_loss_km + tolerance_km).contains(&growth_km),
+            "{growth_km} vs {half_loss_km}"
         );
     }
 
-    /// R-bar perch enriched with `min_separation_km` = 0.15 km on D'Amico Table 2.1
-    /// chief orbit.
-    ///
-    /// Verify: `min_rc_separation_km ≥ 0.15 km`.
-    /// Verify: `da` preserved from geometric perch.
-    /// Verify: `dey` and `diy` nonzero with same sign (Parallel).
-    ///
-    /// Tolerance: `ENRICHMENT_SEPARATION_TOL` for separation,
-    /// `ROE_PRESERVATION_TOL` for `da` preservation.
+    /// An R-bar perch drifts past at its own height. Far enough above or below it
+    /// needs no e/i vectors, and closer ones go around the chief.
     #[test]
-    fn rbar_perch_meets_separation_threshold() {
+    fn rbar_perch_keeps_its_height() {
         let chief = damico_table21_chief();
-        let perch = PerchGeometry::RBar { radial_km: 0.5 };
-        let reqs = SafetyRequirements {
-            min_separation_km: 0.15,
-            alignment: EiAlignment::Parallel,
-        };
-
-        let geometric_roe = perch_to_roe(&perch, &chief).expect("geometric perch valid");
-        let result = enrich_perch(&perch, &chief, &reqs).expect("enrichment should succeed");
-
-        // Separation met
-        assert!(
-            result.min_rc_separation_km >= 0.15 - ENRICHMENT_SEPARATION_TOL,
-            "min_rc_separation_km = {}, expected >= 0.15",
-            result.min_rc_separation_km
-        );
-
-        // da preserved from geometric perch
-        assert!(
-            (result.roe.da - geometric_roe.da).abs() < ROE_PRESERVATION_TOL,
-            "da should be preserved: enriched = {}, geometric = {}",
-            result.roe.da,
-            geometric_roe.da
-        );
-
-        // e/i vectors nonzero and parallel
-        assert!(result.roe.dey.abs() > 0.0, "dey should be nonzero");
-        assert!(result.roe.diy.abs() > 0.0, "diy should be nonzero");
-        assert_eq!(
-            result.roe.dey.is_sign_positive(),
-            result.roe.diy.is_sign_positive(),
-            "dey and diy should have same sign for Parallel"
-        );
+        let requirements = requirements(0.15, EiAlignment::Parallel);
+        for (radial_km, changes) in [(0.5, false), (-0.5, false), (0.05, true), (-0.1, true)] {
+            let perch = PerchGeometry::RBar { radial_km };
+            let model = PropagationModel::J2Stm;
+            let safe = enrich_perch(&perch, &chief, &requirements, &model).unwrap();
+            assert_holds(&safe, &chief, &model, 0.15);
+            assert!((safe.roe.da - safe.baseline_roe.da).abs() < ROE_TOL);
+            assert_eq!(safe.de_magnitude_km > 0.0, changes, "{radial_km} km");
+        }
     }
 
-    /// Custom perch with e/i already above threshold → enrichment is near-no-op.
-    ///
-    /// Regression test for the bug where `enrich_custom_perch` converted custom ROE
-    /// to RIC position, then recomputed minimum-norm ROE via pseudo-inverse, discarding
-    /// the original ROE's e/i structure. With the fix, `compute_safety_projection` sees
-    /// the original ROE's |δe| = 209m and |δi| = 313m (both above 100m threshold) and
-    /// preserves them with minimal adjustment.
-    ///
-    /// Tolerance: `CUSTOM_PERCH_NOOP_TOL` = 1e-6 dimensionless ROE. The safety
-    /// projection adjusts e/i phase alignment (rotating e-vector to match i-vector),
-    /// which can shift individual components while preserving magnitudes. The norm
-    /// change should be small but not exactly zero.
+    /// Custom ROE with `a|de| = 209 m` and `a|di| = 313 m`, parallel: already safe
+    /// at 100 m, so nothing may change.
     #[test]
-    fn custom_perch_above_threshold_is_near_noop() {
+    fn safe_custom_perch_is_unchanged() {
         let chief = damico_table21_chief();
-        // Custom ROE from bug report reproduction: |δe| ≈ 209m, |δi| ≈ 313m
-        let custom_roe = QuasiNonsingularROE {
-            da: 0.0,
+        let custom = QuasiNonsingularROE {
             dlambda: 4.42e-4,
-            dex: 0.0,
             dey: 2.95e-5,
-            dix: 0.0,
             diy: 4.42e-5,
+            ..Default::default()
         };
-        let reqs = SafetyRequirements {
-            min_separation_km: 0.1, // 100m threshold
-            alignment: EiAlignment::Auto,
-        };
-
-        let result = enrich_perch(
-            &PerchGeometry::Custom(custom_roe),
+        let safe = enrich_perch(
+            &PerchGeometry::Custom(custom),
             &chief,
-            &reqs,
+            &requirements(0.1, EiAlignment::Auto),
+            &PropagationModel::J2Stm,
         )
-        .expect("enrichment should succeed");
-
-        // Enriched magnitudes should preserve originals (both above threshold)
-        let original_de_km = chief.a_km * custom_roe.de_magnitude();
-        let original_di_km = chief.a_km * custom_roe.di_magnitude();
-        assert!(
-            (result.de_magnitude_km - original_de_km).abs() < 0.001,
-            "de should be preserved: enriched={:.4} km, original={:.4} km",
-            result.de_magnitude_km,
-            original_de_km,
-        );
-        assert!(
-            (result.di_magnitude_km - original_di_km).abs() < 0.001,
-            "di should be preserved: enriched={:.4} km, original={:.4} km",
-            result.di_magnitude_km,
-            original_di_km,
-        );
-
-        // ROE vector change should be small (near-no-op)
-        let norm_change = ((result.roe.da - custom_roe.da).powi(2)
-            + (result.roe.dlambda - custom_roe.dlambda).powi(2)
-            + (result.roe.dex - custom_roe.dex).powi(2)
-            + (result.roe.dey - custom_roe.dey).powi(2)
-            + (result.roe.dix - custom_roe.dix).powi(2)
-            + (result.roe.diy - custom_roe.diy).powi(2))
-        .sqrt();
-        assert!(
-            norm_change < 1e-6,
-            "enrichment should be near-no-op for ROE already above threshold, norm_change={norm_change}",
-        );
-
-        // Baseline ROE should be the original custom ROE
-        assert!(
-            (result.baseline_roe.dlambda - custom_roe.dlambda).abs() < 1e-15,
-            "baseline should preserve original dlambda",
-        );
+        .unwrap();
+        assert!((safe.roe.to_vector() - custom.to_vector()).norm() < ROE_TOL);
     }
 
-    /// Custom perch with e/i below threshold → enrichment inflates to meet threshold.
-    ///
-    /// The custom ROE has |δe| ≈ 35m and |δi| ≈ 35m, both below the 100m threshold.
-    /// Enrichment should increase both to at least 100m. Note: `compute_safety_projection`
-    /// applies null-space adjustments to `da`/`dlambda` to preserve the RIC position
-    /// when inflating e/i, so those components may shift.
+    /// An unsafe custom perch keeps its position. `a|de|` of 300 m puts it far
+    /// enough above the flight path, but without an i-vector it crosses it.
     #[test]
-    fn custom_perch_below_threshold_inflates_to_meet() {
+    fn unsafe_custom_perch_is_replaced_at_its_position() {
         let chief = damico_table21_chief();
-        // Small e/i: a * 5e-6 ≈ 35m (below 100m threshold)
-        let custom_roe = QuasiNonsingularROE {
-            da: 0.0,
+        let (sin_u, cos_u) = chief.mean_arg_of_lat().sin_cos();
+        let de = 0.3 / chief.a_km;
+        let custom = QuasiNonsingularROE {
             dlambda: 4.42e-4,
-            dex: 0.0,
-            dey: 5e-6,
-            dix: 0.0,
-            diy: 5e-6,
+            dex: de * cos_u,
+            dey: de * sin_u,
+            ..Default::default()
         };
-        let reqs = SafetyRequirements {
-            min_separation_km: 0.1, // 100m threshold
-            alignment: EiAlignment::Parallel,
-        };
-
-        let result = enrich_perch(
-            &PerchGeometry::Custom(custom_roe),
+        let model = PropagationModel::J2Stm;
+        let safe = enrich_perch(
+            &PerchGeometry::Custom(custom),
             &chief,
-            &reqs,
+            &requirements(0.1, EiAlignment::Auto),
+            &model,
         )
-        .expect("enrichment should succeed");
-
-        // Both magnitudes should meet threshold
-        assert!(
-            result.de_magnitude_km >= 0.1 - ENRICHMENT_SEPARATION_TOL,
-            "de should meet threshold: {:.4} km",
-            result.de_magnitude_km,
-        );
-        assert!(
-            result.di_magnitude_km >= 0.1 - ENRICHMENT_SEPARATION_TOL,
-            "di should meet threshold: {:.4} km",
-            result.di_magnitude_km,
-        );
-
-        // min_rc_separation should meet threshold
-        assert!(
-            result.min_rc_separation_km >= 0.1 - ENRICHMENT_SEPARATION_TOL,
-            "min_rc should meet threshold: {:.4} km",
-            result.min_rc_separation_km,
-        );
-
-        // Baseline should be the original custom ROE
-        assert!(
-            (result.baseline_roe.dey - custom_roe.dey).abs() < ROE_PRESERVATION_TOL,
-            "baseline should preserve original dey",
-        );
+        .unwrap();
+        assert_holds(&safe, &chief, &model, 0.1);
+        let position = |roe| roe_to_ric(roe, &chief).unwrap().position_ric_km;
+        let moved_km = (position(&safe.roe) - position(&custom)).norm();
+        assert!(moved_km < SIZING_TOL_KM, "moved by {moved_km} km");
     }
 
-    /// V-bar perch enrichment preserves geometric offset.
-    ///
-    /// The enriched perch ROE must preserve the original geometric offset:
-    /// `dlambda` unchanged, `da = dex = dix = 0`. Only `dey` and `diy`
-    /// are added.
-    ///
-    /// Tolerance: `ROE_PRESERVATION_TOL` = 1e-15 (f64 arithmetic noise only).
+    /// The cap that the app shows is where the engine starts to reject. Without a
+    /// coast there is no drift to add to the size.
     #[test]
-    fn vbar_perch_preserves_dlambda() {
+    fn rejects_separations_beyond_the_linear_regime() {
         let chief = damico_table21_chief();
-        let perch = PerchGeometry::VBar {
-            along_track_km: 2.0,
-        };
-        let reqs = SafetyRequirements {
-            min_separation_km: 0.15,
-            alignment: EiAlignment::Parallel,
-        };
-
-        let geometric_roe = perch_to_roe(&perch, &chief).expect("geometric perch valid");
-        let result = enrich_perch(&perch, &chief, &reqs).expect("enrichment should succeed");
-
-        // dlambda preserved
-        assert!(
-            (result.roe.dlambda - geometric_roe.dlambda).abs() < ROE_PRESERVATION_TOL,
-            "dlambda should be preserved: enriched = {}, geometric = {}",
-            result.roe.dlambda,
-            geometric_roe.dlambda
-        );
-
-        // Only dey, diy modified — da, dex, dix remain zero
-        assert!(
-            result.roe.da.abs() < ROE_PRESERVATION_TOL,
-            "da should remain zero: {}",
-            result.roe.da
-        );
-        assert!(
-            result.roe.dex.abs() < ROE_PRESERVATION_TOL,
-            "dex should remain zero: {}",
-            result.roe.dex
-        );
-        assert!(
-            result.roe.dix.abs() < ROE_PRESERVATION_TOL,
-            "dix should remain zero: {}",
-            result.roe.dix
-        );
-
-        // dey and diy are nonzero
-        assert!(result.roe.dey.abs() > ROE_PRESERVATION_TOL, "dey should be nonzero");
-        assert!(result.roe.diy.abs() > ROE_PRESERVATION_TOL, "diy should be nonzero");
-
-        // Baseline ROE should have zero e/i components (geometric V-bar)
-        assert!(
-            result.baseline_roe.dey.abs() < ROE_PRESERVATION_TOL,
-            "baseline dey should be zero (geometric V-bar): {}",
-            result.baseline_roe.dey
-        );
-        assert!(
-            result.baseline_roe.diy.abs() < ROE_PRESERVATION_TOL,
-            "baseline diy should be zero (geometric V-bar): {}",
-            result.baseline_roe.diy
-        );
-    }
-
-    // -----------------------------------------------------------------------
-    // Validity-gate tests (Phase 2c)
-    //
-    // `enrich_simple_perch` now rejects requests whose perturbation norm
-    // would exceed `LINEARIZATION_PERTURBATION_BOUND`, matching the envelope
-    // `compute_safety_projection` has always enforced for the Custom branch.
-    // The four tests below pin the inequality direction, confirm the two
-    // branches agree at the boundary, and prevent the V-bar/R-bar path from
-    // silently drifting past validity in the future.
-    // -----------------------------------------------------------------------
-
-    /// V-bar perch at D'Amico Table 2.1 orbit (a ≈ 7078.135 km) with
-    /// `min_separation_km = 100.0` has `sqrt(2) · de_nom ≈ 2.0e-2`, well past
-    /// `LINEARIZATION_PERTURBATION_BOUND = 0.01`. The engine must reject with
-    /// `SeparationUnachievable` reporting the exact symbolic boundary
-    /// `a · bound / sqrt(2)`.
-    ///
-    /// Regression target: achievable ≈ 7078.135 · 0.01 / sqrt(2) ≈ 50.05 km.
-    #[test]
-    fn vbar_perch_rejects_separation_past_validity() {
-        let chief = damico_table21_chief();
+        let cap_km = chief.a_km * LINEARIZATION_PERTURBATION_BOUND / VBAR_RBAR_PERTURBATION_RATIO;
         let perch = PerchGeometry::VBar { along_track_km: 1.0 };
-        let reqs = SafetyRequirements {
-            min_separation_km: 100.0,
-            alignment: EiAlignment::Parallel,
+        let at = |min_separation_km| {
+            let requirements = SafetyRequirements {
+                min_separation_km,
+                coast_s: 0.0,
+                alignment: EiAlignment::Parallel,
+            };
+            enrich_perch(&perch, &chief, &requirements, &PropagationModel::J2Stm)
         };
-
-        let result = enrich_perch(&perch, &chief, &reqs);
-        let expected_achievable =
-            chief.a_km * LINEARIZATION_PERTURBATION_BOUND / std::f64::consts::SQRT_2;
-
-        match result {
-            Err(FormationDesignError::SeparationUnachievable {
-                requested_km,
-                achievable_km,
-            }) => {
-                assert!(
-                    (requested_km - 100.0).abs() < ENRICHMENT_SEPARATION_TOL,
-                    "requested_km = {requested_km}, expected 100.0"
-                );
-                assert!(
-                    (achievable_km - expected_achievable).abs() < ENRICHMENT_SEPARATION_TOL,
-                    "achievable_km = {achievable_km}, expected {expected_achievable}"
-                );
+        assert!(at(cap_km - 1e-3).is_ok());
+        match at(cap_km + 1e-3) {
+            Err(FormationDesignError::SeparationUnachievable { achievable_km, .. }) => {
+                assert!((achievable_km - cap_km).abs() < SIZING_TOL_KM, "{achievable_km}");
             }
             other => panic!("expected SeparationUnachievable, got {other:?}"),
         }
     }
 
-    /// R-bar variant of `vbar_perch_rejects_separation_past_validity`.
-    /// Same algebra (only `dey`/`diy` are modified for R-bar too), so the
-    /// same symbolic achievable bound applies.
+    /// J2 turns the e-vector away from the i-vector. After a quarter turn no size
+    /// helps, which has to end in an error and not in a huge formation.
     #[test]
-    fn rbar_perch_rejects_separation_past_validity() {
-        let chief = damico_table21_chief();
-        let perch = PerchGeometry::RBar { radial_km: 0.5 };
-        let reqs = SafetyRequirements {
-            min_separation_km: 100.0,
+    fn reports_a_coast_that_no_size_survives() {
+        let chief = iss_like_elements();
+        let requirements = SafetyRequirements {
+            min_separation_km: 0.2,
+            coast_s: 60.0 * DEFAULT_COAST_S,
             alignment: EiAlignment::Parallel,
         };
-
-        let result = enrich_perch(&perch, &chief, &reqs);
-        let expected_achievable =
-            chief.a_km * LINEARIZATION_PERTURBATION_BOUND / std::f64::consts::SQRT_2;
-
-        match result {
-            Err(FormationDesignError::SeparationUnachievable {
-                achievable_km, ..
-            }) => {
-                assert!(
-                    (achievable_km - expected_achievable).abs() < ENRICHMENT_SEPARATION_TOL,
-                    "achievable_km = {achievable_km}, expected {expected_achievable}"
-                );
-            }
-            other => panic!("expected SeparationUnachievable, got {other:?}"),
-        }
-    }
-
-    /// At `min_separation_km = a · bound / sqrt(2)` (the strict symbolic
-    /// boundary), the gate must accept — pins the inequality as strict `>`
-    /// and guards against future regressions flipping to `>=`.
-    ///
-    /// Tolerance: `ENRICHMENT_SEPARATION_TOL` = 1e-10 km on the enriched
-    /// magnitude, matching existing V-bar/R-bar tests.
-    #[test]
-    fn vbar_perch_accepts_separation_at_validity_edge() {
-        let chief = damico_table21_chief();
-        let edge_km = chief.a_km * LINEARIZATION_PERTURBATION_BOUND / std::f64::consts::SQRT_2;
-        let perch = PerchGeometry::VBar { along_track_km: 1.0 };
-        let reqs = SafetyRequirements {
-            min_separation_km: edge_km,
-            alignment: EiAlignment::Parallel,
-        };
-
-        let result = enrich_perch(&perch, &chief, &reqs).expect(
-            "request at the symbolic validity edge must be accepted (strict `>` boundary)",
-        );
-
-        // Regression target: min_rc_separation_km = a · (edge_km / a) = edge_km.
+        let perch = PerchGeometry::VBar { along_track_km: 5.0 };
+        let result = enrich_perch(&perch, &chief, &requirements, &PropagationModel::J2Stm);
         assert!(
-            (result.min_rc_separation_km - edge_km).abs() < ENRICHMENT_SEPARATION_TOL,
-            "min_rc_separation_km = {}, expected {edge_km}",
-            result.min_rc_separation_km
-        );
-    }
-
-    /// Architectural invariant: both enrichment branches gate on the same
-    /// `LINEARIZATION_PERTURBATION_BOUND` constant. V-bar uses a tight
-    /// shape-aware bound (`a · BOUND / sqrt(2)`) because its perturbation has
-    /// a known two-component shape; Custom uses the loose norm bound
-    /// (`a · BOUND`) because `compute_safety_projection` reports against the
-    /// 6-norm directly without assuming a fixed shape. Both are derived from
-    /// the same constant — if future work harmonizes the reporting, update
-    /// this test to match and note the decision in the PR.
-    ///
-    /// This test is the sentinel that catches **drift in the gating
-    /// constant itself**: if someone introduces a second threshold for the
-    /// V-bar path (e.g. `0.005`), the V-bar assertion fails against the
-    /// symbolic `BOUND / sqrt(2)` expected value. If someone relaxes
-    /// `compute_safety_projection`'s clamp, the Custom assertion fails.
-    #[test]
-    fn simple_and_custom_reject_at_same_threshold() {
-        let chief = damico_table21_chief();
-        let reqs = SafetyRequirements {
-            min_separation_km: 100.0,
-            alignment: EiAlignment::Parallel,
-        };
-
-        // V-bar baseline: geometric perch has zero e/i (same shape as the
-        // zero-e/i Custom baseline built below).
-        let vbar = PerchGeometry::VBar { along_track_km: 1.0 };
-        let vbar_err = enrich_perch(&vbar, &chief, &reqs).expect_err(
-            "V-bar at 100 km must reject at the validity boundary",
-        );
-
-        // Custom baseline: matches `perch_to_roe(vbar)` — zero e/i, nonzero dlambda.
-        let custom_baseline = perch_to_roe(&vbar, &chief).expect("geometric V-bar is valid");
-        let custom = PerchGeometry::Custom(custom_baseline);
-        let custom_err = enrich_perch(&custom, &chief, &reqs).expect_err(
-            "Custom zero-e/i at 100 km must reject at the validity boundary",
-        );
-
-        let vbar_expected = chief.a_km * LINEARIZATION_PERTURBATION_BOUND / std::f64::consts::SQRT_2;
-        let custom_expected = chief.a_km * LINEARIZATION_PERTURBATION_BOUND;
-
-        match (vbar_err, custom_err) {
-            (
-                FormationDesignError::SeparationUnachievable {
-                    achievable_km: vbar_cap,
-                    ..
-                },
-                FormationDesignError::SeparationUnachievable {
-                    achievable_km: custom_cap,
-                    ..
-                },
-            ) => {
-                // V-bar reports tight shape-aware bound.
-                assert!(
-                    (vbar_cap - vbar_expected).abs() < ENRICHMENT_SEPARATION_TOL,
-                    "V-bar achievable = {vbar_cap} km; expected a · BOUND / sqrt(2) = {vbar_expected}"
-                );
-                // Custom reports loose 6-norm bound (compute_safety_projection convention).
-                assert!(
-                    (custom_cap - custom_expected).abs() < ENRICHMENT_SEPARATION_TOL,
-                    "Custom achievable = {custom_cap} km; expected a · BOUND = {custom_expected}"
-                );
-                // And the loose bound must always exceed the tight one —
-                // i.e. nothing the V-bar path rejects would have passed the
-                // Custom path's clamp on the same baseline.
-                assert!(
-                    custom_cap > vbar_cap,
-                    "loose Custom bound ({custom_cap}) should exceed tight V-bar bound ({vbar_cap})"
-                );
-            }
-            (vbar_other, custom_other) => panic!(
-                "expected SeparationUnachievable from both; got vbar={vbar_other:?}, custom={custom_other:?}"
+            matches!(
+                result,
+                Err(FormationDesignError::SeparationNotHeld { .. }
+                    | FormationDesignError::SeparationUnachievable { .. })
             ),
-        }
+            "{result:?}"
+        );
     }
 }

@@ -2,12 +2,12 @@ import { useMemo } from 'react';
 
 import { match } from '@railway-ts/pipelines/result';
 
-import type { ManeuverLeg, SafetyRequirements } from 'rpo-wasm';
+import type { ManeuverLeg, PropagatorChoice, SafetyRequirements } from 'rpo-wasm';
 
-import { ALIGNMENT_LABELS } from '@/features/safety/missionSafety';
+import { ALIGNMENT_LABELS, DEFAULT_HOLD_S } from '@/features/safety/missionSafety';
 import { InlineActionButton } from '@/ui/InlineActionButton';
 import { KV } from '@/ui/KV';
-import { formatDistanceKm } from '@/utils/format';
+import { formatDistanceKm, formatDurationShort } from '@/utils/format';
 import { type SafeAlternative, safeAlternative } from '@/wasm/enrichment';
 
 import { isGivenArrival, isSafeArrival, type WaypointDraft, type WaypointPatch } from './waypoint';
@@ -20,36 +20,44 @@ type Props = {
   name: string;
   leg: ManeuverLeg;
   requirements: SafetyRequirements;
+  propagator: PropagatorChoice;
   onChange: (patch: WaypointPatch) => void;
 };
 
 /**
- * Passive e/i separation this waypoint leaves behind, and a safer arrival when
+ * Separation this waypoint keeps without further burns, and a safer arrival when
  * it falls short. Advisory: nothing changes until the user accepts.
  */
-export function SafeAlternativeCard({ waypoint, name, leg, requirements, onChange }: Props) {
+export function SafeAlternativeCard({
+  waypoint,
+  name,
+  leg,
+  requirements,
+  propagator,
+  onChange,
+}: Props) {
   const alternative = useMemo(
     () =>
-      match(safeAlternative(leg, requirements), {
+      match(safeAlternative(leg, requirements, propagator), {
         ok: (a): SafeAlternative | string => a,
         err: (e): SafeAlternative | string => e.message,
       }),
-    [leg, requirements],
+    [leg, requirements, propagator],
   );
 
   if (typeof alternative === 'string') {
-    return (
-      <span className="text-xs text-text-dim">{`No safe alternative here. ${alternative}`}</span>
-    );
+    return <span className="text-xs text-text-dim">{`No safe arrival here: ${alternative}.`}</span>;
   }
 
-  const { plannedEiKm, safeEiKm, perturbationNorm, alignment, velocityRicKmS } = alternative;
-  const met = plannedEiKm >= requirements.min_separation_km * MET_FRACTION;
+  const { plannedSeparationKm, safeSeparationKm, perturbationNorm, alignment, velocityRicKmS } =
+    alternative;
+  const met = plannedSeparationKm >= requirements.min_separation_km * MET_FRACTION;
   const accepted = isSafeArrival(waypoint.arrival);
+  const hold = formatDurationShort(requirements.coast_s ?? DEFAULT_HOLD_S);
   const planned = (
     <KV
-      k="Passive separation"
-      v={formatDistanceKm(plannedEiKm)}
+      k={`Without burns, ${hold}`}
+      v={formatDistanceKm(plannedSeparationKm)}
       color={met ? 'text-signal-go' : 'text-signal-hold'}
     />
   );
@@ -106,7 +114,7 @@ export function SafeAlternativeCard({ waypoint, name, leg, requirements, onChang
     >
       <span className="text-xs font-semibold text-signal-hold">Passively safe arrival</span>
       {planned}
-      <KV k="Safe arrival" v={formatDistanceKm(safeEiKm)} color="text-signal-go" />
+      <KV k="Safe arrival" v={formatDistanceKm(safeSeparationKm)} color="text-signal-go" />
       <KV k="Alignment" v={ALIGNMENT_LABELS[alignment].toLowerCase()} />
       <KV k="δroe norm" v={perturbationNorm.toExponential(1)} />
       <span className="text-xs leading-relaxed text-text-dim">

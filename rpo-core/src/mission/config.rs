@@ -104,12 +104,13 @@ impl Default for TofOptConfig {
 ///
 /// Contains thresholds for both operational and passive safety checks:
 /// - `min_distance_3d_km`: operational keep-out sphere (3D distance)
-/// - `min_ei_separation_km`: passive/abort e/i separation (D'Amico Eq. 2.22)
+/// - `min_ei_separation_km`: passive/abort e/i separation (minimum of D'Amico Eq. 2.21)
 #[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
 #[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct SafetyConfig {
-    /// e/i vector separation threshold (km) — passive/abort safety bound (D'Amico Eq. 2.22).
+    /// e/i vector separation threshold (km) — passive/abort safety bound
+    /// (minimum of D'Amico Eq. 2.21).
     /// Violations indicate the formation geometry would be unsafe in free drift,
     /// not necessarily during active guidance.
     pub min_ei_separation_km: f64,

@@ -10,6 +10,7 @@ import {
 import { validate } from '@railway-ts/pipelines/schema';
 
 import { MONTE_CARLO_REQUEST_DEFAULTS } from '@/features/monte-carlo/monteCarloRequest';
+import { DEFAULT_HOLD_S } from '@/features/safety/missionSafety';
 import { LAMBERT_REQUEST_DEFAULTS } from '@/features/transfer/lambertRequest';
 import type { VehicleState, VehicleStateSlot } from '@/stores/configuration';
 import { openMission, type Snapshot } from '@/stores/savedMission';
@@ -77,6 +78,7 @@ function toSnapshot(mission: MissionFile, { file }: DemoMission): Snapshot {
       proximityConfig: null,
       safetyConfig: mission.config.safety,
       safetyRequirements: null,
+      formationHoldS: DEFAULT_HOLD_S,
       planView: 'baseline',
       propagatorModel: 'j2',
       waypoints: toWaypoints(mission),

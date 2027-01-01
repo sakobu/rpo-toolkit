@@ -6,9 +6,9 @@ import { type PlanView, usePlanner } from '@/stores/planner';
 import { Chip } from '@/ui/Chip';
 import { Label } from '@/ui/Label';
 import { SegControl } from '@/ui/SegControl';
-import { formatDistanceKm, formatDvKmS } from '@/utils/format';
+import { formatDistanceKm, formatDurationShort, formatDvKmS } from '@/utils/format';
 
-import { ALIGNMENT_LABELS } from './missionSafety';
+import { ALIGNMENT_LABELS, DEFAULT_ALIGNMENT } from './missionSafety';
 
 const PLAN_VIEWS: readonly PlanView[] = ['baseline', 'enriched'];
 
@@ -21,11 +21,12 @@ const isSubSurface = (transfer: TransferResult): boolean =>
  * requirements exist.
  */
 export function PlanViewSwitch() {
-  const { slot, enrichment, planView, setPlanView } = usePlanner(
+  const { slot, enrichment, planView, holdS, setPlanView } = usePlanner(
     useShallow((s) => ({
       slot: s.transferSlot,
       enrichment: s.perchEnrichment,
       planView: s.planView,
+      holdS: s.formationHoldS,
       setPlanView: s.setPlanView,
     })),
   );
@@ -39,7 +40,7 @@ export function PlanViewSwitch() {
           <Chip tone="hold">fallback</Chip>
         </div>
         <span className="text-xs text-signal-hold">
-          {`Using the baseline perch. ${enrichment.message}`}
+          {`Using the baseline perch: ${enrichment.message}.`}
         </span>
       </div>
     );
@@ -49,7 +50,7 @@ export function PlanViewSwitch() {
     baseline: slot.transfer,
     enriched: enrichment.transfer,
   };
-  const { min_separation_km: separation, alignment = 'parallel' } = enrichment.requirements;
+  const { min_separation_km: separation, alignment = DEFAULT_ALIGNMENT } = enrichment.requirements;
 
   return (
     <div className="flex flex-col gap-1 rounded-xs border border-border bg-surface-2 px-2 py-1.5">
@@ -71,7 +72,7 @@ export function PlanViewSwitch() {
       </div>
       <span className="text-xs leading-relaxed text-text-dim">
         {planView === 'enriched'
-          ? `${formatDistanceKm(separation)} passive separation, ${ALIGNMENT_LABELS[alignment].toLowerCase()}. Transfer ${formatDvKmS(transfers.enriched.lambert_dv_km_s)}, baseline ${formatDvKmS(transfers.baseline.lambert_dv_km_s)}.`
+          ? `${formatDistanceKm(separation)} passive separation for ${formatDurationShort(holdS)} without burns, ${ALIGNMENT_LABELS[alignment].toLowerCase()}. Transfer ${formatDvKmS(transfers.enriched.lambert_dv_km_s)}, baseline ${formatDvKmS(transfers.baseline.lambert_dv_km_s)}.`
           : 'Requested perch, without the safety adjustment.'}
       </span>
     </div>

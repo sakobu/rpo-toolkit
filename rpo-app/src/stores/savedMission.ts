@@ -12,7 +12,7 @@ import { useFormDrafts } from './formDrafts';
 import { planVerdict, selectProximityConfig, usePlanner } from './planner';
 
 /// Raise the number when the saved shape changes. Older saves are then ignored.
-const STORAGE_KEY = 'rpo-mission-v1';
+const STORAGE_KEY = 'rpo-mission-v2';
 const SAVE_DELAY_MS = 300;
 
 // ─── Snapshot ──────────────────────────────────────────────────────────────
@@ -28,6 +28,7 @@ function takeSnapshot() {
       proximityConfig: planner.proximityConfig,
       safetyConfig: planner.safetyConfig,
       safetyRequirements: planner.safetyRequirements,
+      formationHoldS: planner.formationHoldS,
       planView: planner.planView,
       propagatorModel: planner.propagatorModel,
       waypoints: planner.waypoints,

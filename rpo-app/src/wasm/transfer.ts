@@ -42,7 +42,7 @@ export function computeTransfer(input: ComputeTransferInput): Result<TransferRes
   };
 
   return pipe(
-    callWasm(() => compute_transfer_with_enrichment(transferInput)),
+    callWasm(() => compute_transfer_with_enrichment(transferInput, undefined, 'j2')),
     mapWith((out: ComputeTransferOutput) => out.transfer),
   );
 }

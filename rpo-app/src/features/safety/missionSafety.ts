@@ -16,8 +16,8 @@ export const DEFAULT_ALIGNMENT: AlignmentValue = 'parallel';
 /// Typo guard. What an orbit can really support is lower, see `useAchievableCap`.
 export const SAFETY_LIMIT_MAX_KM = 50;
 
-/// Lower bound on passive separation (1 m). Below this the engine's e/i
-/// null-space projection works at the scale of its own numerical noise.
+/// Lower bound on passive separation (1 m), a thousand times the margin that the
+/// engine sizes formations with.
 export const PASSIVE_SEPARATION_MIN_KM = 0.001;
 
 /// Initial limits for the operator to edit: 100 m keep-out sphere, 200 m
@@ -26,6 +26,13 @@ export const DEFAULT_SAFETY_CONFIG = {
   min_distance_3d_km: 0.1,
   min_ei_separation_km: 0.2,
 } as const satisfies SafetyConfig;
+
+/// How long a designed formation keeps its separation without burns. A day is the
+/// engine's own default.
+export const DEFAULT_HOLD_S = 24 * 3600;
+
+/// Hours. Within a week, J2 turns a formation by less than 30 degrees.
+export const holdHoursSchema = boundedNumber(1, 168, 'Must be 1–168 h');
 
 export const keepOutSchema = boundedNumber(
   0,
@@ -39,7 +46,12 @@ export const keepOutSchema = boundedNumber(
 export const toSafetyRequirements = (
   config: SafetyConfig,
   alignment: AlignmentValue,
-): SafetyRequirements => ({ min_separation_km: config.min_ei_separation_km, alignment });
+  holdS: number,
+): SafetyRequirements => ({
+  min_separation_km: config.min_ei_separation_km,
+  coast_s: holdS,
+  alignment,
+});
 
 export const passiveSeparationSchema = (maxKm: number) =>
   boundedNumber(

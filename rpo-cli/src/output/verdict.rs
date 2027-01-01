@@ -995,7 +995,6 @@ mod tests {
             waypoints: vec![],
             transit_safety: vec![],
             mission_min_ei_separation_km: None,
-            drift_prediction: None,
         };
 
         PipelineOutput {

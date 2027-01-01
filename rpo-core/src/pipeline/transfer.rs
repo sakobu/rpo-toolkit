@@ -22,7 +22,7 @@ use crate::propagation::lambert::{
     correct_for_j2, solve_lambert_with_config, LambertConfig, LambertError, LambertTransfer,
     TransferDynamics,
 };
-use crate::propagation::propagator::PropagationError;
+use crate::propagation::propagator::{PropagationError, PropagationModel};
 use crate::types::{MeanElements, QuasiNonsingularROE, StateVector};
 
 use super::errors::PipelineError;
@@ -305,11 +305,17 @@ fn build_far_field_outputs(
 pub fn compute_transfer_with_enrichment(
     input: &TransferComputationInput,
     safety_requirements: Option<&SafetyRequirements>,
+    propagator: &PropagationModel,
 ) -> Result<(TransferResult, EnrichmentSuggestion), PipelineError> {
     let transfer = compute_transfer(input)?;
     let enrichment = match safety_requirements {
         Some(reqs) => {
-            suggest_enrichment_from_parts(&input.perch, &transfer.plan.chief_at_arrival, reqs)?
+            suggest_enrichment_from_parts(
+                &input.perch,
+                &transfer.plan.chief_at_arrival,
+                reqs,
+                propagator,
+            )?
         }
         None => EnrichmentSuggestion::Baseline {
             perch_roe: transfer.plan.perch_roe,
@@ -387,10 +393,9 @@ mod tests {
     use crate::elements::roe_to_ric::roe_to_ric;
     use crate::mission::config::MissionConfig;
     use crate::mission::errors::MissionError;
-    use crate::mission::formation::safety_envelope::enrich_waypoint;
-    use crate::mission::formation::types::EnrichmentMode;
+    use crate::mission::formation::waypoint::enrich_waypoint;
     use crate::mission::formation::{
-        EiAlignment, EnrichmentSuggestion, SafetyRequirements,
+        EiAlignment, EnrichmentSuggestion, SafetyRequirements, WaypointEnrichment, DEFAULT_COAST_S,
     };
     use crate::mission::planning::compute_transfer_eclipse;
     use crate::mission::safety::compute_ei_separation;
@@ -402,9 +407,9 @@ mod tests {
     use crate::propagation::lambert::{
         solve_lambert, TransferDirection, TransferDynamics, TransferFeasibility,
     };
-    use crate::propagation::secular::propagate_roe_j2;
     use crate::test_helpers::{
-        far_field_chief, far_field_deputy, iss_like_elements, rk4_j2_propagate, test_epoch,
+        far_field_chief, far_field_deputy, iss_like_elements, rk4_j2_propagate,
+        test_drag_config, test_epoch,
     };
     use hifitime::Epoch;
 
@@ -424,10 +429,6 @@ mod tests {
     const ENRICHMENT_NONZERO_TOL: f64 = 1e-10;
     /// Exact-equality tolerance for ROE that should be bitwise identical.
     const ROE_IDENTITY_TOL: f64 = 1e-15;
-    /// Drift-prediction phase residual upper bound (rad).
-    const PIPELINE_DRIFT_PHASE_TOL_RAD: f64 = 1.0e-3;
-    /// Pipeline-roundtrip enrichment phase tolerance (rad).
-    const PIPELINE_ENRICHMENT_PHASE_TOL_RAD: f64 = 0.05;
     /// |`delta_da`| upper bound after enrichment (dimensionless).
     const ENRICHMENT_DA_DRIFT_TOL: f64 = 1e-3;
     /// Default test waypoint TOF (seconds).
@@ -600,6 +601,7 @@ mod tests {
         let mut input = proximity_input();
         input.base.safety_requirements = Some(SafetyRequirements {
             min_separation_km: ENRICHMENT_SAFETY_MIN_SEP_KM,
+            coast_s: DEFAULT_COAST_S,
             alignment: EiAlignment::Parallel,
         });
         input
@@ -1034,6 +1036,7 @@ mod tests {
         let mut input = far_field_input();
         input.base.safety_requirements = Some(SafetyRequirements {
             min_separation_km: ENRICHMENT_SAFETY_MIN_SEP_LOOSE_KM,
+            coast_s: DEFAULT_COAST_S,
             alignment: EiAlignment::Parallel,
         });
         let output = execute_mission(&input).unwrap();
@@ -1063,7 +1066,7 @@ mod tests {
 
         assert_eq!(report.waypoints.len(), output.mission.legs.len());
         assert_eq!(report.transit_safety.len(), output.mission.legs.len());
-        assert!(report.waypoints.iter().all(Option::is_some));
+        assert!(report.waypoints.iter().all(|w| w.available().is_some()));
         assert!(report.transit_safety.iter().all(Option::is_some));
 
         let mission_min = report
@@ -1073,28 +1076,12 @@ mod tests {
     }
 
     #[test]
-    fn formation_report_has_drift_prediction() {
-        let mut input = proximity_input();
-        input.base.safety_requirements = Some(SafetyRequirements {
-            min_separation_km: ENRICHMENT_SAFETY_MIN_SEP_LOOSE_KM,
-            alignment: EiAlignment::Parallel,
-        });
-
-        let output = execute_mission(&input).unwrap();
-        let report = output.formation_design.as_ref().unwrap();
-        assert!(report.drift_prediction.is_some());
-        let pred = report.drift_prediction.as_ref().unwrap();
-        assert!(pred.predicted_min_ei_km > 0.0);
-        assert!(pred.predicted_phase_angle_rad.abs() < PIPELINE_DRIFT_PHASE_TOL_RAD);
-    }
-
-    #[test]
     fn test_suggest_enrichment_does_not_mutate() {
         let input = proximity_input_with_enrichment();
         let transfer = compute_transfer_from_pipeline(&input).unwrap();
 
         let original_perch_roe = transfer.plan.perch_roe;
-        let suggestion = suggest_enrichment(&transfer, &input.base).unwrap();
+        let suggestion = suggest_enrichment(&transfer, &input.base, &PropagationModel::J2Stm).unwrap();
 
         assert!(suggestion.is_some());
         assert!(
@@ -1107,7 +1094,7 @@ mod tests {
     fn test_suggest_enrichment_none_without_requirements() {
         let input = far_field_input();
         let transfer = compute_transfer_from_pipeline(&input).unwrap();
-        let suggestion = suggest_enrichment(&transfer, &input.base).unwrap();
+        let suggestion = suggest_enrichment(&transfer, &input.base, &PropagationModel::J2Stm).unwrap();
         assert!(suggestion.is_none());
     }
 
@@ -1117,7 +1104,7 @@ mod tests {
         let mut transfer = compute_transfer_from_pipeline(&input).unwrap();
 
         let original_perch_roe = transfer.plan.perch_roe;
-        let suggestion = suggest_enrichment(&transfer, &input.base).unwrap().unwrap();
+        let suggestion = suggest_enrichment(&transfer, &input.base, &PropagationModel::J2Stm).unwrap().unwrap();
 
         apply_perch_enrichment(&mut transfer, &suggestion).unwrap();
 
@@ -1145,12 +1132,13 @@ mod tests {
             input.lambert_config.revolutions = revolutions;
             input.base.safety_requirements = Some(SafetyRequirements {
                 min_separation_km: ENRICHMENT_SAFETY_MIN_SEP_KM,
+                coast_s: DEFAULT_COAST_S,
                 alignment: EiAlignment::Parallel,
             });
             let baseline = compute_transfer_from_pipeline(&input).unwrap();
             assert!(perch_handoff_gap_km(&baseline) < PERCH_HANDOFF_TOL_KM);
 
-            let suggestion = suggest_enrichment(&baseline, &input.base).unwrap().unwrap();
+            let suggestion = suggest_enrichment(&baseline, &input.base, &PropagationModel::J2Stm).unwrap().unwrap();
             let mut enriched = baseline.clone();
             apply_perch_enrichment(&mut enriched, &suggestion).unwrap();
 
@@ -1213,7 +1201,7 @@ mod tests {
         let transfer = compute_transfer_from_pipeline(&input).unwrap();
         let propagator = to_propagation_model(&input.base.propagator);
         let mut transfer2 = transfer;
-        let suggestion = suggest_enrichment(&transfer2, &input.base).unwrap();
+        let suggestion = suggest_enrichment(&transfer2, &input.base, &propagator).unwrap();
         if let Some(ref s) = suggestion {
             apply_perch_enrichment(&mut transfer2, s).unwrap();
         }
@@ -1251,6 +1239,7 @@ mod tests {
             None,
             &leg.arrival_chief_mean,
             &reqs,
+            &PropagationModel::J2Stm,
         )
         .unwrap();
 
@@ -1287,6 +1276,7 @@ mod tests {
             None,
             &leg.arrival_chief_mean,
             &reqs,
+            &PropagationModel::J2Stm,
         )
         .unwrap();
 
@@ -1308,45 +1298,30 @@ mod tests {
         ));
     }
 
+    /// The report says why a waypoint on the flight path has no safe arrival.
     #[test]
-    fn formation_report_enrichment_uses_drift_compensation() {
-        let input = proximity_input_with_enrichment();
-        let output = execute_mission(&input).unwrap();
-        let report = output.formation_design.unwrap();
-
-        if let Some(ref drift) = report.drift_prediction {
-            assert!(drift.predicted_min_ei_km > 0.0);
-        }
-        for enriched in report.waypoints.iter().flatten() {
-            assert_eq!(enriched.mode, EnrichmentMode::PositionOnly);
+    fn formation_report_explains_an_unavailable_waypoint() {
+        let mut input = proximity_input_with_enrichment();
+        input.base.waypoints[0].position_ric_km = [0.0, 3.0, 0.0];
+        let report = execute_mission(&input).unwrap().formation_design.unwrap();
+        match &report.waypoints[0] {
+            WaypointEnrichment::Unavailable { reason } => {
+                assert!(reason.contains("closer than the required separation"), "{reason}");
+            }
+            WaypointEnrichment::Available(found) => panic!("{found:?}"),
         }
     }
 
+    /// The perch is designed with the dynamics of the mission.
     #[test]
-    fn waypoint_enrichment_aligns_at_next_leg_midpoint() {
+    fn perch_design_follows_the_propagator() {
         let mut input = proximity_input_with_enrichment();
-        input.base.waypoints.push(WaypointInput {
-            position_ric_km: TEST_WP_EXTRA_POSITION_RIC_KM,
-            velocity_ric_km_s: None,
-            tof_s: Some(TEST_WAYPOINT_TOF_S),
-            label: Some("WP2".into()),
-        });
-
-        let output = execute_mission(&input).unwrap();
-        let report = output.formation_design.unwrap();
-        let enriched_wp0 = report.waypoints[0].as_ref().unwrap();
-
-        let next_leg = &output.mission.legs[1];
-        let (mid_roe, mid_chief) = propagate_roe_j2(
-            &enriched_wp0.roe,
-            &output.mission.legs[0].arrival_chief_mean,
-            next_leg.tof_s / 2.0,
-        )
-        .unwrap();
-        let ei_mid = compute_ei_separation(&mid_roe, &mid_chief);
-
-        assert!(ei_mid.phase_angle_rad.abs() < PIPELINE_ENRICHMENT_PHASE_TOL_RAD);
-        assert!(ei_mid.min_separation_km >= enriched_wp0.baseline_ei.min_separation_km);
+        let without_drag = execute_mission(&input).unwrap().perch_roe;
+        input.base.propagator = PropagatorChoice::J2Drag { drag: test_drag_config() };
+        let with_drag = execute_mission(&input).unwrap().perch_roe;
+        // The deputy decays by 60 m in a day and starts half of that higher.
+        let raised_km = (with_drag.da - without_drag.da) * iss_like_elements().a_km;
+        assert!((0.028..0.031).contains(&raised_km), "{raised_km}");
     }
 
     #[test]
@@ -1361,7 +1336,7 @@ mod tests {
 
         let baseline = execute_mission(&input).unwrap();
         let report = baseline.formation_design.as_ref().unwrap();
-        let suggestion_0 = report.waypoints[0].as_ref().unwrap();
+        let suggestion_0 = report.waypoints[0].available().unwrap();
         assert!(
             suggestion_0.enriched_ei.min_separation_km
                 > suggestion_0.baseline_ei.min_separation_km
