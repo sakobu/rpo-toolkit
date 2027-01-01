@@ -4,6 +4,8 @@
 //! not read at trajectory samples, so they do not depend on any sampling. Safety
 //! metrics, closest approaches and collision avoidance all use this path.
 
+use num_traits::ToPrimitive;
+
 use crate::mission::distance_search::{find_distance_minima, DistanceMinimum, MAX_SCAN_ARC_RAD};
 use crate::propagation::propagator::{PropagatedState, PropagationError, PropagationModel};
 use crate::types::{DepartureState, MeanElements};
@@ -67,9 +69,33 @@ fn scan_steps(chief: &MeanElements, duration_s: f64) -> Result<usize, Propagatio
     chief.validate()?;
     let perigee_rate_rad_s =
         chief.mean_motion()? * (1.0 + chief.e).powi(2) / (1.0 - chief.e * chief.e).powf(1.5);
-    let steps = (perigee_rate_rad_s * duration_s / MAX_SCAN_ARC_RAD).ceil().max(1.0);
-    // f64 -> usize: positive whole number; the cast saturates, and propagation
-    // rejects step counts above u32::MAX.
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    Ok(steps as usize)
+    let steps = (perigee_rate_rad_s * duration_s / MAX_SCAN_ARC_RAD)
+        .ceil()
+        .max(1.0)
+        .to_u32()
+        .ok_or(PropagationError::CoastTooLong { duration_s })?;
+    Ok(steps as usize) // u32 -> usize: always safe (usize >= 32 bits)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_helpers::iss_like_elements;
+
+    #[test]
+    fn scan_steps_round_up_to_the_allowed_arc() {
+        let chief = iss_like_elements();
+        let orbit_s = chief.period().unwrap();
+        let steps = scan_steps(&chief, orbit_s).unwrap();
+        // One circular orbit is 2 pi / MAX_SCAN_ARC_RAD = 628.3 steps, and the
+        // perigee rate at e = 1e-4 adds 0.02 percent.
+        assert_eq!(steps, 629);
+        assert_eq!(scan_steps(&chief, 0.0).unwrap(), 1);
+    }
+
+    #[test]
+    fn a_coast_too_long_to_scan_is_an_error() {
+        let result = scan_steps(&iss_like_elements(), 1e20);
+        assert!(matches!(result, Err(PropagationError::CoastTooLong { .. })), "{result:?}");
+    }
 }

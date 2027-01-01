@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import { devtools, subscribeWithSelector } from 'zustand/middleware';
 import { shallow } from 'zustand/shallow';
 
-import { err, map, match, type Result } from '@railway-ts/pipelines/result';
+import { flatMap, map, match, type Result, unwrapOr } from '@railway-ts/pipelines/result';
 
 import type {
   ColaAssessment,
@@ -16,10 +16,12 @@ import type {
 } from 'rpo-wasm';
 
 import {
+  type CheckFailure,
   type LegApproach,
   legApproaches,
   type MissedBurn,
   missedBurns,
+  plannedApproaches,
   type ShadowBands,
   shadowBands,
   summarizeUncertainty,
@@ -51,8 +53,8 @@ export type MissionAnalysis = {
   /// planner store, so a path is never drawn with another plan's results.
   mission: WaypointMission;
   keepOutKm: number;
-  approaches: (LegApproach | null)[];
-  missedBurns: MissedBurn[];
+  approaches: Computed<(LegApproach | null)[]>;
+  missedBurns: Computed<MissedBurn[]>;
   avoidance: Computed<{
     assessment: ColaAssessment;
     config: ColaConfig;
@@ -88,16 +90,11 @@ export const useAnalysis = create<AnalysisState>()(
 
 // ─── Derivation ────────────────────────────────────────────────────────────
 
-const toComputed = <T>(result: Result<T, WasmError>): Computed<T> =>
+const toComputed = <T>(result: Result<T, WasmError | CheckFailure>): Computed<T> =>
   match(result, {
     ok: (value): Computed<T> => ({ status: 'ok', value }),
     err: (e): Computed<T> => ({ status: 'err', message: e.message }),
   });
-
-const POCA_UNAVAILABLE: WasmError = {
-  code: 'avoidance',
-  message: 'Closest approach could not be computed for this plan',
-};
 
 function deriveAnalysis(
   plan: MissionPlan,
@@ -107,24 +104,24 @@ function deriveAnalysis(
   if (plan.status !== 'ok') return null;
   const { slot, safety } = plan;
   const { mission, propagator, chief } = slot;
-  const { poca } = safety;
   const settings = resolveSettings(overrides, getEngineConstants());
   const keepOutKm = slot.config.safety?.min_distance_3d_km ?? 0;
   const config = toColaConfig(settings, keepOutKm);
-  const approaches = legApproaches(mission, safety);
+  const poca = plannedApproaches(safety);
+  const approaches = map(poca, (planned) => legApproaches(mission, planned));
 
   return {
     mission,
     keepOutKm,
-    approaches,
-    missedBurns: missedBurns(mission, safety),
+    approaches: toComputed(approaches),
+    missedBurns: toComputed(missedBurns(mission, safety)),
     avoidance: toComputed(
-      poca
-        ? map(assessAvoidance({ mission, poca, propagator, config }), (assessment) => ({
-            assessment,
-            config,
-          }))
-        : err(POCA_UNAVAILABLE),
+      flatMap(poca, (planned) =>
+        map(assessAvoidance({ mission, poca: planned, propagator, config }), (assessment) => ({
+          assessment,
+          config,
+        })),
+      ),
     ),
     uncertainty: toComputed(
       map(
@@ -137,7 +134,7 @@ function deriveAnalysis(
         }),
         (report) => ({
           report,
-          summary: summarizeUncertainty(mission, report, approaches, keepOutKm),
+          summary: summarizeUncertainty(mission, report, unwrapOr(approaches, []), keepOutKm),
         }),
       ),
     ),

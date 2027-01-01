@@ -5,7 +5,7 @@ import { KV } from '@/ui/KV';
 import { OverlayToggle } from '@/ui/OverlayToggle';
 import { formatDurationShort, formatPercent } from '@/utils/format';
 
-import { AnalysisSection, Note } from './AnalysisSection';
+import { AnalysisSection, Note, UnavailableSection } from './AnalysisSection';
 
 type Props = Pick<MissionAnalysis, 'eclipse'>;
 
@@ -15,11 +15,7 @@ export function EclipseSection({ eclipse }: Props) {
   const openTimeline = useUI((s) => s.openTimeline);
 
   if (eclipse.status === 'err') {
-    return (
-      <AnalysisSection title="Time in shadow" headline="Unavailable" level="warn">
-        <Note>{eclipse.message}</Note>
-      </AnalysisSection>
-    );
+    return <UnavailableSection title="Time in shadow" reason={eclipse.message} />;
   }
   const { summary } = eclipse.value;
   return (

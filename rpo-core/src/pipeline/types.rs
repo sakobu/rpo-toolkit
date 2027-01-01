@@ -7,6 +7,7 @@
 use nalgebra::Vector3;
 use serde::{Deserialize, Serialize};
 
+use super::errors::SafetyAnalysisError;
 use crate::mission::cola_assessment::{SecondaryViolation, SkippedLeg};
 use crate::mission::avoidance::{AvoidanceManeuver, ColaConfig};
 use crate::mission::closest_approach::ClosestApproach;
@@ -411,4 +412,56 @@ pub struct SafetyAnalysis {
     /// Legs where COLA was attempted but failed (budget exceeded, degenerate geometry, etc.).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cola_skipped: Option<Vec<SkippedLeg>>,
+    /// Checks that were requested but could not be completed, so their results
+    /// are absent above. Without `poca`, `cola` is absent too. Empty when every
+    /// requested check ran.
+    pub failures: Vec<SafetyCheckFailure>,
+}
+
+/// A safety check that runs on every leg of a planned mission.
+#[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
+#[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SafetyCheck {
+    /// Safety if a departure burn is skipped, [`SafetyAnalysis::free_drift`].
+    FreeDrift,
+    /// Closest approaches of the planned path, [`SafetyAnalysis::poca`].
+    ClosestApproach,
+    /// Closest approaches if a departure burn is skipped,
+    /// [`SafetyAnalysis::free_drift_poca`].
+    FreeDriftClosestApproach,
+}
+
+/// Why a safety check has no result.
+///
+/// The serializable form of [`SafetyAnalysisError`], whose sources do not derive
+/// `Serialize`.
+#[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
+#[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SafetyCheckFailure {
+    /// The check that failed.
+    pub check: SafetyCheck,
+    /// Leg on which it failed, counted from zero.
+    pub leg_index: usize,
+    /// Human-readable cause, without the check and the leg.
+    pub error_message: String,
+}
+
+impl From<SafetyAnalysisError> for SafetyCheckFailure {
+    fn from(error: SafetyAnalysisError) -> Self {
+        let (check, leg_index, error_message) = match error {
+            SafetyAnalysisError::FreeDrift { leg_index, source } => {
+                (SafetyCheck::FreeDrift, leg_index, source.to_string())
+            }
+            SafetyAnalysisError::ClosestApproach { leg_index, source } => {
+                (SafetyCheck::ClosestApproach, leg_index, source.to_string())
+            }
+            SafetyAnalysisError::FreeDriftClosestApproach { leg_index, source } => {
+                (SafetyCheck::FreeDriftClosestApproach, leg_index, source.to_string())
+            }
+        };
+        Self { check, leg_index, error_message }
+    }
 }

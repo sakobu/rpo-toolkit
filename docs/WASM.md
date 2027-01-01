@@ -99,7 +99,7 @@ try {
 }
 ```
 
-**Infallible functions.** `compute_safety_analysis`, `compute_transit_safety`, `engine_constants`, `eci_to_ecef_state` and `ecef_to_eci_state` never throw a `WasmError`. Two functions (`compute_free_drift_analysis`, `compute_poca_analysis`) return `undefined` on failure instead of throwing, providing graceful degradation.
+**Infallible functions.** `compute_safety_analysis`, `compute_transit_safety`, `engine_constants`, `eci_to_ecef_state` and `ecef_to_eci_state` never throw a `WasmError`. `compute_safety_analysis` lists the checks it could not complete in `failures` instead, so that the rest of the analysis stays available.
 
 ## Module Reference
 
@@ -227,26 +227,26 @@ Covariance propagation, free-drift analysis, POCA (Point of Closest Approach) re
 | Function                      | Return                    | Fallible |
 | ----------------------------- | ------------------------- | -------- |
 | `compute_mission_covariance`  | `MissionCovarianceReport` | yes      |
-| `compute_free_drift_analysis` | `FreeDriftResult?`        | no       |
-| `compute_poca_analysis`       | `PocaResult?`             | no       |
+| `compute_free_drift_analysis` | `FreeDriftResult`         | yes      |
+| `compute_poca_analysis`       | `PocaResult`              | yes      |
 | `compute_transit_safety`      | `TransitSafetyResult`     | no       |
 | `resample_leg_trajectory`     | `ResampledTrajectory`     | yes      |
 
 ```typescript
 compute_mission_covariance(mission: WaypointMission, chief_at_arrival: MeanElements, navigation_accuracy: NavigationAccuracy, maneuver_uncertainty: ManeuverUncertainty | null | undefined, propagator: PropagatorChoice): MissionCovarianceReport
-compute_free_drift_analysis(mission: WaypointMission, propagator: PropagatorChoice): FreeDriftResult | undefined
-compute_poca_analysis(mission: WaypointMission, propagator: PropagatorChoice): PocaResult | undefined
+compute_free_drift_analysis(mission: WaypointMission, propagator: PropagatorChoice): FreeDriftResult
+compute_poca_analysis(mission: WaypointMission, propagator: PropagatorChoice): PocaResult
 compute_transit_safety(mission: WaypointMission, requirements: SafetyRequirements, propagator: PropagatorChoice): TransitSafetyResult
 resample_leg_trajectory(leg: ManeuverLeg, n_steps: number, propagator: PropagatorChoice): ResampledTrajectory
 ```
 
 `compute_mission_covariance` propagates position/velocity uncertainty through the mission. When `maneuver_uncertainty` is `null`/`undefined`, perfect maneuver execution is assumed (no covariance injection at burn epochs).
 
-`compute_free_drift_analysis` evaluates abort-case safety for all legs (what happens if maneuvers are not executed). Returns `undefined` if any leg computation fails.
+`compute_free_drift_analysis` evaluates abort-case safety for all legs (what happens if maneuvers are not executed). Throws if a leg fails. The message names the leg, counted from one, and the cause.
 
 `compute_transit_safety` returns the e/i separation profile along every coast arc, resampling legs that span too many orbits for their step count. A leg that cannot be assessed is `undefined`.
 
-`compute_poca_analysis` finds every closest approach of each leg on the continuous path, nearest first. The start and end of a leg count where the distance grows away from them, so each leg has at least one. Returns `undefined` if any leg computation fails.
+`compute_poca_analysis` finds every closest approach of each leg on the continuous path, nearest first. The start and end of a leg count where the distance grows away from them, so each leg has at least one. Throws if a leg fails, like `compute_free_drift_analysis`.
 
 `resample_leg_trajectory` re-propagates a single leg at a different step count, useful for visualization at higher or lower resolution.
 
@@ -260,16 +260,14 @@ const covReport = compute_mission_covariance(
   propagator,
 );
 
-// Free-drift (returns undefined on failure)
-const freeDrift = compute_free_drift_analysis(mission, propagator);
-if (freeDrift !== undefined) {
+// Free-drift and POCA
+try {
+  const freeDrift = compute_free_drift_analysis(mission, propagator);
   console.log("Free-drift analyses:", freeDrift.analyses);
-}
-
-// POCA (returns undefined on failure)
-const poca = compute_poca_analysis(mission, propagator);
-if (poca !== undefined) {
+  const poca = compute_poca_analysis(mission, propagator);
   console.log("POCA per leg:", poca.legs);
+} catch (e) {
+  console.error("Safety check failed:", e.message);
 }
 
 // Resample for visualization
@@ -297,7 +295,9 @@ assess_cola(mission: WaypointMission, poca: ClosestApproach[][], propagator: Pro
 compute_avoidance(poca: ClosestApproach, roe: QuasiNonsingularROE, chief_mean: MeanElements, departure_epoch: string, tof_s: number, propagator: PropagatorChoice, config: ColaConfig): AvoidanceManeuver
 ```
 
-`compute_safety_analysis` is the all-in-one safety function: it computes free-drift analysis, POCA refinement, and optional COLA assessment in a single call. When `safety` is `null`/`undefined`, free-drift analysis, POCA refinement, and COLA assessment are all skipped (the returned `SafetyAnalysis` will have `undefined` for all fields). Pass a `SafetyConfig` to enable safety computation. When `cola` is `null`/`undefined` but `safety` is given, avoidance is still computed for every closest approach below `min_distance_3d_km`, with that distance as the target and a 10 m/s budget.
+`compute_safety_analysis` is the all-in-one safety function: it computes free-drift analysis, POCA refinement, and optional COLA assessment in a single call. When `safety` is `null`/`undefined`, free-drift analysis, POCA refinement, and COLA assessment are all skipped (the returned `SafetyAnalysis` has an empty `failures` and `undefined` for all other fields). Pass a `SafetyConfig` to enable safety computation. When `cola` is `null`/`undefined` but `safety` is given, avoidance is still computed for every closest approach below `min_distance_3d_km`, with that distance as the target and a 10 m/s budget.
+
+The checks run independently. One that cannot be completed leaves its field `undefined` and adds an entry to `failures`, with the `check` (`"free_drift"`, `"closest_approach"` or `"free_drift_closest_approach"`), the zero-based `leg_index` and the `error_message`. Treat an `undefined` field with a matching failure as unknown, never as safe. COLA needs the closest approaches, so it is `undefined` whenever that check fails.
 
 `assess_cola` evaluates COLA threat level from pre-computed POCA data. The `poca` parameter accepts a plain `ClosestApproach[][]` array, deserialized internally via `serde_wasm_bindgen` -- see [JsValue Parameters](#jsvalue-parameters).
 

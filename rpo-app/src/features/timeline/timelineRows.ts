@@ -157,7 +157,7 @@ const separationRow = (
     leg.trajectory.map((s) => [starts[i] + s.elapsed_s, vectorMag(s.ric.position_ric_km)] as const),
   ),
   threshold: { value: keepOutKm, label: 'Keep-out' },
-  markers: approaches.flatMap((a, i) => {
+  markers: (approaches.status === 'ok' ? approaches.value : []).flatMap((a, i) => {
     if (a === null) return [];
     const atS = starts[i] + a.elapsedS;
     return [

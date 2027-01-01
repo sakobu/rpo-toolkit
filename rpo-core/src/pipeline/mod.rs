@@ -24,7 +24,7 @@ pub mod transfer;
 pub mod types;
 
 pub use convert::{resolve_propagator, to_propagation_model, to_waypoints};
-pub use errors::PipelineError;
+pub use errors::{PipelineError, SafetyAnalysisError};
 pub use execute::{
     accept_waypoint_enrichment, apply_perch_enrichment, build_lean_plan_result, build_output,
     BuildOutputCtx, compute_formation_report,
@@ -44,7 +44,7 @@ pub use transfer::{
 pub use crate::mission::formation::EnrichmentSuggestion;
 pub use types::{
     default_perch, MissionInput, PipelineInput, PipelineOutput,
-    PlanVariant, PropagatorChoice, SafetyAnalysis, SpacecraftChoice,
+    PlanVariant, PropagatorChoice, SafetyAnalysis, SafetyCheck, SafetyCheckFailure, SpacecraftChoice,
     TransferComputationInput, TransferResult, WaypointInput, DEFAULT_LAMBERT_TOF_S,
     DEFAULT_PERCH_ALONG_TRACK_KM,
 };

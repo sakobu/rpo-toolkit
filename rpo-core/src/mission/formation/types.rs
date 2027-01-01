@@ -48,6 +48,28 @@ pub enum EiAlignment {
     Auto,
 }
 
+/// The e/i vector alignment that was applied, after [`EiAlignment::Auto`] has
+/// been decided.
+#[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
+#[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AppliedEiAlignment {
+    /// Parallel e/i vectors.
+    Parallel,
+    /// Anti-parallel e/i vectors.
+    AntiParallel,
+}
+
+impl From<AppliedEiAlignment> for EiAlignment {
+    fn from(alignment: AppliedEiAlignment) -> Self {
+        match alignment {
+            AppliedEiAlignment::Parallel => Self::Parallel,
+            AppliedEiAlignment::AntiParallel => Self::AntiParallel,
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Enrichment results
 // ---------------------------------------------------------------------------
@@ -89,7 +111,7 @@ pub struct EnrichedWaypoint {
     /// When `SafetyRequirements::alignment` is `Auto`, this reports which
     /// concrete alignment (`Parallel` or `AntiParallel`) was selected.
     /// Resolved once at perch, propagated to all downstream waypoints.
-    pub resolved_alignment: EiAlignment,
+    pub resolved_alignment: AppliedEiAlignment,
 }
 
 /// Drift-aware e/i prediction for the first coast arc, evaluated at the
@@ -128,7 +150,7 @@ pub struct SafePerch {
     /// Resulting minimum R/C separation (D'Amico Eq. 2.23, km).
     pub min_rc_separation_km: f64,
     /// Which alignment was applied.
-    pub alignment: EiAlignment,
+    pub alignment: AppliedEiAlignment,
 }
 
 /// Outcome of perch enrichment — what the engine suggests to the caller.

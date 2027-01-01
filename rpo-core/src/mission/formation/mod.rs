@@ -28,7 +28,7 @@ pub mod types;
 
 pub use errors::FormationDesignError;
 pub use types::{
-    DriftPrediction, EiAlignment, EiSample,
+    AppliedEiAlignment, DriftPrediction, EiAlignment, EiSample,
     EnrichedWaypoint, EnrichmentMode, EnrichmentSuggestion, FormationDesignReport, SafePerch,
     SafetyRequirements, TransitSafetyReport,
 };

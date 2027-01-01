@@ -53,6 +53,7 @@ pub fn validation_to_markdown(
         ));
     }
     let bottom_items = emit_alert_box(&mut out, insight_lines.clone());
+    safety::write_failed_checks_section(&mut out, &output.safety.failures);
 
     let prop_label = configuration::propagator_label(input, output, ctx.auto_drag);
     configuration::write_configuration_section(&mut out, input, output, prop_label);
@@ -518,6 +519,21 @@ mod tests {
         });
         let output = execute_mission(&input).unwrap();
         (input, output)
+    }
+
+    #[test]
+    fn validate_report_says_why_a_safety_check_failed() {
+        let (input, mut output) = load_example_mission_with_enrichment();
+        output.safety.failures = vec![rpo_core::pipeline::SafetyCheckFailure {
+            check: rpo_core::pipeline::SafetyCheck::FreeDrift,
+            leg_index: 0,
+            error_message: "no closed orbit".into(),
+        }];
+        let report = synthetic_validation_report(/* tight */ true, /* cola_miss */ true);
+        let ctx = ValidationContext { auto_drag: true, samples_per_leg: 50 };
+        let md = validation_to_markdown(&output, &input, &report, &ctx);
+        assert!(md.contains("**Verdict: CAUTION**"), "{md}");
+        assert!(md.contains("| free-drift analysis | 1 | no closed orbit |"), "{md}");
     }
 
     #[test]

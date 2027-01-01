@@ -13,7 +13,7 @@ use crate::output::thresholds::{insight as insight_thresh, mc as mc_thresh, rate
 use super::helpers::{
     emit_alert_box, status_emoji, write_insights,
 };
-use super::sections::{configuration, covariance, recommendations};
+use super::sections::{configuration, covariance, recommendations, safety};
 
 
 /// Generate a complete markdown report for the `mc` command.
@@ -36,6 +36,7 @@ pub fn mc_to_markdown(
     // the bottom. No duplication across the report.
     let insight_lines = insights::mc_insights(report, &sc);
     let bottom_items = emit_alert_box(&mut out, insight_lines.clone());
+    safety::write_failed_checks_section(&mut out, &output.safety.failures);
 
     let auto_drag = derived_drag.is_some();
     let prop_label = configuration::propagator_label(input, output, auto_drag);
@@ -936,6 +937,19 @@ mod tests {
             !md.contains("position error growth"),
             "legacy 'position error growth' phrasing must not return; got:\n{md}"
         );
+    }
+
+    #[test]
+    fn mc_report_says_why_a_safety_check_failed() {
+        let (input, mut output) = mission_with_cola_injected();
+        output.safety.failures = vec![rpo_core::pipeline::SafetyCheckFailure {
+            check: rpo_core::pipeline::SafetyCheck::FreeDrift,
+            leg_index: 0,
+            error_message: "no closed orbit".into(),
+        }];
+        let report = mc_report_with_nominal_failure();
+        let md = mc_to_markdown(&output, &input, &report, &mc_baseline_realistic(), None);
+        assert!(md.contains("| free-drift analysis | 1 | no closed orbit |"), "{md}");
     }
 
     #[test]

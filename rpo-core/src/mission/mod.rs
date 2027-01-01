@@ -28,7 +28,7 @@ pub use config::{MissionConfig, ProximityConfig, SafetyConfig, TargetingConfig, 
 pub use covariance::propagate_mission_covariance;
 pub use errors::MissionError;
 pub use formation::{
-    DriftPrediction, EiAlignment, EiSample, EnrichedWaypoint,
+    AppliedEiAlignment, DriftPrediction, EiAlignment, EiSample, EnrichedWaypoint,
     EnrichmentMode, EnrichmentSuggestion, FormationDesignError, FormationDesignReport,
     SafePerch, SafetyRequirements, TransitSafetyReport,
 };

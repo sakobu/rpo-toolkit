@@ -148,16 +148,18 @@ pub fn compute_mission_covariance(
 /// * `mission` — Planned waypoint mission with per-leg maneuver data.
 /// * `propagator` — Propagation model choice (J2 or J2+drag).
 ///
-/// Returns `None` if any leg's free-drift computation fails (graceful degradation).
-#[must_use]
+/// # Errors
+///
+/// Returns [`WasmError`] naming the first leg that fails and why.
 #[wasm_bindgen]
 pub fn compute_free_drift_analysis(
     mission: WaypointMission,
     propagator: PropagatorChoice,
-) -> Option<FreeDriftResult> {
+) -> Result<FreeDriftResult, WasmError> {
     let model = to_propagation_model(&propagator);
     rpo_core::pipeline::compute_free_drift_analysis(&mission, &model)
         .map(|analyses| FreeDriftResult { analyses })
+        .map_err(WasmError::from)
 }
 
 /// Compute refined closest-approach (POCA) analysis for all mission legs.
@@ -167,16 +169,18 @@ pub fn compute_free_drift_analysis(
 /// * `mission` — Planned waypoint mission with per-leg maneuver data.
 /// * `propagator` — Propagation model choice (J2 or J2+drag).
 ///
-/// Returns `None` if any leg's POCA computation fails (graceful degradation).
-#[must_use]
+/// # Errors
+///
+/// Returns [`WasmError`] naming the first leg that fails and why.
 #[wasm_bindgen]
 pub fn compute_poca_analysis(
     mission: WaypointMission,
     propagator: PropagatorChoice,
-) -> Option<PocaResult> {
+) -> Result<PocaResult, WasmError> {
     let model = to_propagation_model(&propagator);
     rpo_core::pipeline::compute_poca_analysis(&mission, &model)
         .map(|legs| PocaResult { legs })
+        .map_err(WasmError::from)
 }
 
 /// Resample a single leg trajectory with a different step count.

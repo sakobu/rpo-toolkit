@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use rpo_core::mission::{
     assess_safety, EnsembleStatistics, FreeDriftAnalysis, MonteCarloReport, SafetyConfig,
 };
-use rpo_core::pipeline::PipelineOutput;
+use rpo_core::pipeline::{PipelineOutput, SafetyCheck, SafetyCheckFailure};
 
 use super::fmt::{oxford_join, KM_TO_M};
 use super::thresholds::{insight as insight_thresh, mc as mc_thresh, rate as rate_thresh};
@@ -132,6 +132,9 @@ impl McBaseline {
 /// shows the Nyx 3D margin below [`insight_thresh::TIGHT_MARGIN_FACTOR`] × the
 /// keep-out threshold, or when any COLA burn missed its full-physics target.
 ///
+/// A safety check that could not be completed turns the verdict into
+/// [`Verdict::Caution`], because the margins it would have found are unknown.
+///
 /// After the primary verdict is constructed, the free-drift analysis is
 /// walked to classify abort-case passive safety per leg:
 /// - legs with e/i separation below `ABORT_EI_COLLAPSE_RATIO` × threshold are
@@ -147,8 +150,8 @@ impl McBaseline {
 ///   classification branch (`EiClassification::classify`) routes away
 ///   from the `NominalFailure` tier — a zero threshold disables the
 ///   e/i gate entirely.
-/// - An empty `output.safety.free_drift` list yields no free-drift
-///   degradation; the verdict is driven by operational safety alone.
+/// - An empty or absent `output.safety.free_drift` yields no free-drift
+///   degradation. Why it is absent is in `output.safety.failures`.
 #[must_use]
 pub fn determine_verdict(
     output: &PipelineOutput,
@@ -204,6 +207,13 @@ pub fn determine_verdict(
         )
     };
 
+    if let Some(text) = describe_failed_checks(&output.safety.failures) {
+        verdict = VerdictResult::new(
+            Verdict::Caution,
+            Cow::Owned(format!("{}; {text}", verdict.reason)),
+        );
+    }
+
     // Validate-tier qualifier: downgrade to "(AT MARGIN)" when the Nyx
     // margin is tight or COLA burns missed their full-physics target.
     if let Some(report) = validation
@@ -232,6 +242,26 @@ pub fn determine_verdict(
     }
 
     verdict
+}
+
+/// Name of a safety check in running text.
+pub(crate) fn safety_check_label(check: SafetyCheck) -> &'static str {
+    match check {
+        SafetyCheck::FreeDrift => "free-drift analysis",
+        SafetyCheck::ClosestApproach => "closest approach search",
+        SafetyCheck::FreeDriftClosestApproach => "free-drift closest approach search",
+    }
+}
+
+/// Verdict text for the checks that have no result, or `None` if all ran.
+fn describe_failed_checks(failures: &[SafetyCheckFailure]) -> Option<String> {
+    let texts: Vec<String> = failures
+        .iter()
+        .map(|f| {
+            format!("{} could not be completed (leg {})", safety_check_label(f.check), f.leg_index + 1)
+        })
+        .collect();
+    (!texts.is_empty()).then(|| oxford_join(&texts))
 }
 
 /// Classify each free-drift leg as "marginal" (just below threshold) or
@@ -992,6 +1022,7 @@ mod tests {
                 cola: None,
                 secondary_conjunctions: None,
                 cola_skipped: None,
+                failures: Vec::new(),
             },
             formation_design: Some(formation_design),
         }
@@ -1008,6 +1039,30 @@ mod tests {
         assert_eq!(
             render_leg_sep_list(&[(1, 0.0), (2, 0.1), (3, 0.2)]),
             "leg 1 (0.0 m), leg 2 (0.1 m), and leg 3 (0.2 m)",
+        );
+    }
+
+    #[test]
+    fn determine_verdict_is_caution_when_a_safety_check_failed() {
+        let mut output = pipeline_output_passing_3d_with_enrichment();
+        let config = SafetyConfig {
+            min_distance_3d_km: 0.050,
+            min_ei_separation_km: 0.100,
+        };
+        assert!(determine_verdict(&output, &config, None).verdict.is_feasible());
+
+        output.safety.failures = vec![SafetyCheckFailure {
+            check: SafetyCheck::FreeDrift,
+            leg_index: 1,
+            error_message: "no closed orbit".into(),
+        }];
+        let verdict = determine_verdict(&output, &config, None);
+
+        assert_eq!(verdict.verdict, Verdict::Caution);
+        assert!(
+            verdict.reason.contains("free-drift analysis could not be completed (leg 2)"),
+            "{}",
+            verdict.reason,
         );
     }
 

@@ -16,13 +16,14 @@ use crate::error::{parse_epoch, WasmError};
 /// Compute the full safety analysis for a planned mission.
 ///
 /// Returns free-drift analysis, POCA refinement, and optional COLA
-/// assessment — the same computation done inside `build_output`.
+/// assessment — the same computation done inside `build_output`. A check that
+/// cannot be completed leaves its field absent and is listed in `failures`.
 ///
 /// # Arguments
 ///
 /// * `mission` — Planned waypoint mission with per-leg maneuver data.
 /// * `safety` — Safety thresholds for POCA alert detection. `None` skips
-///   the whole analysis, and every field of the result is absent.
+///   the whole analysis, and every field of the result is absent or empty.
 /// * `cola` — COLA avoidance configuration. `None` derives it from `safety`:
 ///   `min_distance_3d_km` as the target and the default delta-v budget.
 /// * `propagator` — Propagation model choice (J2 or J2+drag).

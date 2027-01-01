@@ -1,3 +1,5 @@
+import { err, flatMap, map, ok, type Result } from '@railway-ts/pipelines/result';
+
 import type {
   AvoidanceManeuver,
   ClosestApproach,
@@ -10,6 +12,7 @@ import type {
   MissionEclipseData,
   PropagatedState,
   SafetyAnalysis,
+  SafetyCheck,
   WaypointMission,
 } from 'rpo-wasm';
 
@@ -17,6 +20,7 @@ import { secondsBetween } from '@/utils/epoch';
 import { probabilityWithin } from '@/utils/gaussian';
 import { vectorMag } from '@/utils/math';
 
+import { missingCheckMessage } from './safetyChecks';
 import { passBands, type ShadowBand } from './shadowPass';
 
 type RicKm = [number, number, number];
@@ -44,6 +48,24 @@ export function positionAt(trajectory: readonly PropagatedState[], elapsedS: num
     a.ric.position_ric_km[axis] + t * (b.ric.position_ric_km[axis] - a.ric.position_ric_km[axis]);
   return [lerp(0), lerp(1), lerp(2)];
 }
+
+// ─── Safety checks ─────────────────────────────────────────────────────────
+
+/// Why the engine has no result for a check.
+export type CheckFailure = { message: string };
+
+/// A missing result is never an empty one: that would read as a clean check.
+const checked = <T>(
+  result: T | undefined,
+  safety: SafetyAnalysis,
+  check: SafetyCheck,
+): Result<T, CheckFailure> =>
+  result === undefined ? err({ message: missingCheckMessage(safety, check) }) : ok(result);
+
+/// Every closest approach of each planned leg.
+export const plannedApproaches = (
+  safety: SafetyAnalysis,
+): Result<ClosestApproach[][], CheckFailure> => checked(safety.poca, safety, 'closest_approach');
 
 // ─── Closest approach ──────────────────────────────────────────────────────
 
@@ -92,9 +114,9 @@ function flagMinimum(approaches: readonly (Candidate | null)[]): (LegApproach | 
 /// Nearest point of each planned leg, indexed like `mission.legs`.
 export const legApproaches = (
   mission: WaypointMission,
-  safety: SafetyAnalysis,
+  planned: readonly ClosestApproach[][],
 ): (LegApproach | null)[] =>
-  flagMinimum(mission.legs.map((leg, i) => toCandidate(safety.poca?.[i], leg.tof_s)));
+  flagMinimum(mission.legs.map((leg, i) => toCandidate(planned[i], leg.tof_s)));
 
 // ─── Missed burns ──────────────────────────────────────────────────────────
 
@@ -113,17 +135,23 @@ const driftPerOrbitKm = (drift: FreeDriftAnalysis, leg: ManeuverLeg): number =>
   DRIFT_PER_ORBIT_FACTOR * leg.departure_chief_mean.a_km * Math.abs(drift.bounded_motion_residual);
 
 /// What happens over each leg's flight time if its departure burn never fires.
-export function missedBurns(mission: WaypointMission, safety: SafetyAnalysis): MissedBurn[] {
-  const drifts = safety.free_drift ?? [];
-  const approaches = flagMinimum(
-    drifts.map((_, i) => toCandidate(safety.free_drift_poca?.[i], mission.legs[i].tof_s)),
+export const missedBurns = (
+  mission: WaypointMission,
+  safety: SafetyAnalysis,
+): Result<MissedBurn[], CheckFailure> =>
+  flatMap(checked(safety.free_drift, safety, 'free_drift'), (drifts) =>
+    map(
+      checked(safety.free_drift_poca, safety, 'free_drift_closest_approach'),
+      (driftApproaches) => {
+        const approaches = legApproaches(mission, driftApproaches);
+        return drifts.map((drift, i) => ({
+          approach: approaches[i],
+          minEiKm: drift.safety.passive.min_ei_separation_km,
+          driftPerOrbitKm: driftPerOrbitKm(drift, mission.legs[i]),
+        }));
+      },
+    ),
   );
-  return drifts.map((drift, i) => ({
-    approach: approaches[i],
-    minEiKm: drift.safety.passive.min_ei_separation_km,
-    driftPerOrbitKm: driftPerOrbitKm(drift, mission.legs[i]),
-  }));
-}
 
 // ─── Uncertainty ───────────────────────────────────────────────────────────
 

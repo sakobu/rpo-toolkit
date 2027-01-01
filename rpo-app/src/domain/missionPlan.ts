@@ -117,6 +117,8 @@ export type SafetyVerdict = {
   minEiKm: number | null;
   passiveBelowThreshold: boolean;
   abortDistanceKm: number | null;
+  /// Checks without a result. What they would have found is unknown.
+  failedChecks: number;
 };
 
 /// Compare a plan with its thresholds. The keep-out distance is a hard limit;
@@ -134,6 +136,7 @@ export function assessPlan(
     minEiKm,
     passiveBelowThreshold: minEiKm !== null && minEiKm < config.min_ei_separation_km,
     abortDistanceKm: minAbortDistanceKm(safety),
+    failedChecks: safety.failures.length,
   };
 }
 

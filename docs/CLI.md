@@ -38,7 +38,7 @@ End-to-end analytical mission: classification, Lambert transfer corrected for J2
 | `--auto-enrich`           | bool | false    | Enable formation design enrichment with 0.1 km separation threshold      |
 | `--auto-enrich-threshold` | f64  | none     | Custom min separation (km) for formation design. Implies `--auto-enrich` |
 
-Free-drift (abort-case) analysis and the closest approaches of every leg, its start and end included, are included automatically when `config.safety` is present in the input.
+Free-drift (abort-case) analysis and the closest approaches of every leg, its start and end included, are included automatically when `config.safety` is present in the input. If one of these checks cannot be completed, the plan is still reported, the verdict is `CAUTION`, and a "Safety Checks Not Completed" section gives the leg and the reason. The JSON output lists them under `safety.failures`.
 
 **COLA auto-compute:** When `config.safety` is present and any POCA violates `min_distance_3d_km`, collision avoidance maneuvers are automatically computed using the safety threshold as the target distance and a default budget of 10 m/s. The `--cola-threshold` and `--cola-budget` flags override this auto-derived config. Post-avoidance multi-leg verification detects secondary conjunctions (where an avoidance maneuver on one leg creates a new violation on a downstream leg). Legs where COLA fails (budget exceeded, degenerate geometry) are reported as skipped.
 

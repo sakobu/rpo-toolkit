@@ -12,6 +12,7 @@ repository = "https://github.com/sakobu/rpo-toolkit"
 anise = "0.10"
 hifitime = "4"
 nalgebra = "0.35"
+num-traits = "0.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 thiserror = "2"

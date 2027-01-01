@@ -37,10 +37,12 @@ use crate::types::DepartureState;
 use crate::mission::config::SafetyConfig;
 
 use super::convert::{to_propagation_model, to_waypoints};
-use super::errors::PipelineError;
+use super::errors::{PipelineError, SafetyAnalysisError};
 use super::projections::{LeanPlanResult, TransferSummary};
 use super::transfer::retarget_transfer;
-use super::types::{MissionInput, PipelineOutput, SafetyAnalysis, TransferResult, WaypointInput};
+use super::types::{
+    MissionInput, PipelineOutput, SafetyAnalysis, SafetyCheckFailure, TransferResult, WaypointInput,
+};
 
 /// Number of eclipse evaluation points along the Lambert transfer arc.
 const DEFAULT_TRANSFER_ECLIPSE_SAMPLES: u32 = 200;
@@ -50,68 +52,77 @@ const DEFAULT_TRANSFER_ECLIPSE_SAMPLES: u32 = 200;
 /// For each leg, propagates from the pre-departure ROE (burn skipped) for
 /// the same TOF and runs safety analysis on the resulting trajectory.
 ///
-/// Returns `None` if any leg fails (non-fatal).
-#[must_use]
+/// # Errors
+/// Returns [`SafetyAnalysisError::FreeDrift`] for the first leg that fails.
 pub fn compute_free_drift_analysis(
     mission: &crate::mission::types::WaypointMission,
     propagator: &PropagationModel,
-) -> Option<Vec<FreeDriftAnalysis>> {
-    let mut results = Vec::with_capacity(mission.legs.len());
-    for leg in &mission.legs {
-        match compute_free_drift(
-            &leg.pre_departure_roe,
-            &leg.departure_chief_mean,
-            leg.departure_maneuver.epoch,
-            leg.tof_s,
-            propagator,
-            leg.trajectory.len().saturating_sub(1).max(2),
-        ) {
-            Ok(fd) => results.push(fd),
-            Err(_) => return None,
-        }
-    }
-    Some(results)
+) -> Result<Vec<FreeDriftAnalysis>, SafetyAnalysisError> {
+    mission
+        .legs
+        .iter()
+        .enumerate()
+        .map(|(leg_index, leg)| {
+            compute_free_drift(
+                &leg.pre_departure_roe,
+                &leg.departure_chief_mean,
+                leg.departure_maneuver.epoch,
+                leg.tof_s,
+                propagator,
+                leg.trajectory.len().saturating_sub(1).max(2),
+            )
+            .map_err(|source| SafetyAnalysisError::FreeDrift { leg_index, source })
+        })
+        .collect()
 }
 
 /// Compute refined closest-approach (POCA) for each leg of a waypoint mission.
 ///
 /// Each leg has at least one: the start and end of a leg count where the
-/// distance grows away from them. Returns `None` if any leg fails (non-fatal).
-#[must_use]
+/// distance grows away from them.
+///
+/// # Errors
+/// Returns [`SafetyAnalysisError::ClosestApproach`] for the first leg that fails.
 pub fn compute_poca_analysis(
     mission: &crate::mission::types::WaypointMission,
     propagator: &PropagationModel,
-) -> Option<Vec<Vec<ClosestApproach>>> {
-    let mut results = Vec::with_capacity(mission.legs.len());
-    for (i, leg) in mission.legs.iter().enumerate() {
-        match find_closest_approaches(&leg.coast_departure(), leg.tof_s, propagator, i) {
-            Ok(pocas) => results.push(pocas),
-            Err(_) => return None,
-        }
-    }
+) -> Result<Vec<Vec<ClosestApproach>>, SafetyAnalysisError> {
+    let mut results = mission
+        .legs
+        .iter()
+        .enumerate()
+        .map(|(leg_index, leg)| {
+            find_closest_approaches(&leg.coast_departure(), leg.tof_s, propagator, leg_index)
+                .map_err(|source| SafetyAnalysisError::ClosestApproach { leg_index, source })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     flag_global_minimum(&mut results);
-    Some(results)
+    Ok(results)
 }
 
 /// Compute refined closest-approach (POCA) on free-drift trajectories.
 ///
 /// Starts from the pre-departure ROE of each leg, because its burn is missed.
-/// Returns `None` if any leg fails (non-fatal).
-#[must_use]
+///
+/// # Errors
+/// Returns [`SafetyAnalysisError::FreeDriftClosestApproach`] for the first leg
+/// that fails.
 pub fn compute_free_drift_poca(
     legs: &[crate::mission::types::ManeuverLeg],
     propagator: &PropagationModel,
-) -> Option<Vec<Vec<ClosestApproach>>> {
-    let mut results = Vec::with_capacity(legs.len());
-    for (i, leg) in legs.iter().enumerate() {
-        let departure = DepartureState { roe: leg.pre_departure_roe, ..leg.coast_departure() };
-        match find_closest_approaches(&departure, leg.tof_s, propagator, i) {
-            Ok(pocas) => results.push(pocas),
-            Err(_) => return None,
-        }
-    }
+) -> Result<Vec<Vec<ClosestApproach>>, SafetyAnalysisError> {
+    let mut results = legs
+        .iter()
+        .enumerate()
+        .map(|(leg_index, leg)| {
+            let departure = DepartureState { roe: leg.pre_departure_roe, ..leg.coast_departure() };
+            find_closest_approaches(&departure, leg.tof_s, propagator, leg_index).map_err(
+                |source| SafetyAnalysisError::FreeDriftClosestApproach { leg_index, source },
+            )
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     flag_global_minimum(&mut results);
-    Some(results)
+    Ok(results)
 }
 
 /// Set `is_global_minimum` on the single closest approach across all legs.
@@ -220,6 +231,9 @@ pub fn build_output(
 ///
 /// COLA config resolution happens here: explicit `cola` takes priority,
 /// then auto-derives from `safety.min_distance_3d_km`, then `None`.
+///
+/// A check that fails does not stop the others: the plan is still usable, so the
+/// reason goes into [`SafetyAnalysis::failures`].
 #[must_use]
 pub fn compute_safety_analysis(
     wp_mission: &crate::mission::types::WaypointMission,
@@ -227,16 +241,15 @@ pub fn compute_safety_analysis(
     cola: Option<&ColaConfig>,
     propagator: &PropagationModel,
 ) -> SafetyAnalysis {
+    let mut failures = Vec::new();
     let free_drift = safety.and_then(|_| {
-        compute_free_drift_analysis(wp_mission, propagator)
+        result_or_record(compute_free_drift_analysis(wp_mission, propagator), &mut failures)
     });
-
     let poca = safety.and_then(|_| {
-        compute_poca_analysis(wp_mission, propagator)
+        result_or_record(compute_poca_analysis(wp_mission, propagator), &mut failures)
     });
-
-    let free_drift_poca = free_drift.as_ref().and_then(|_| {
-        compute_free_drift_poca(&wp_mission.legs, propagator)
+    let free_drift_poca = safety.and_then(|_| {
+        result_or_record(compute_free_drift_poca(&wp_mission.legs, propagator), &mut failures)
     });
 
     // COLA: explicit config takes priority; auto-derive from safety thresholds
@@ -280,7 +293,16 @@ pub fn compute_safety_analysis(
         cola: cola_maneuvers,
         secondary_conjunctions,
         cola_skipped,
+        failures,
     }
+}
+
+/// The result of a check, or `None` with the reason added to `failures`.
+fn result_or_record<T>(
+    result: Result<T, SafetyAnalysisError>,
+    failures: &mut Vec<SafetyCheckFailure>,
+) -> Option<T> {
+    result.map_err(|error| failures.push(error.into())).ok()
 }
 
 /// Compute mission covariance from navigation accuracy and a planned mission.
@@ -381,7 +403,7 @@ pub fn suggest_enrichment_from_parts(
         // SafePerch.alignment carries the resolved choice for `Auto`.
         requirements: SafetyRequirements {
             min_separation_km: requirements.min_separation_km,
-            alignment: safe_perch.alignment,
+            alignment: safe_perch.alignment.into(),
         },
         safe_perch,
     })
@@ -790,3 +812,130 @@ pub fn replan_from_transfer(
     ))
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mission::config::MissionConfig;
+    use crate::mission::free_drift::FreeDriftError;
+    use crate::mission::types::{Waypoint, WaypointMission};
+    use crate::pipeline::types::SafetyCheck;
+    use crate::propagation::PropagationError;
+    use crate::test_helpers::{damico_table21_case1_roe, damico_table21_chief, test_epoch};
+    use nalgebra::Vector3;
+
+    /// Leg that the failure tests break. Not the first, so that a default index
+    /// of zero cannot pass.
+    const BROKEN_LEG: usize = 1;
+
+    const PROPAGATOR: PropagationModel = PropagationModel::J2Stm;
+
+    fn two_leg_mission() -> WaypointMission {
+        let waypoints = [4.0, 2.0].map(|in_track_km| Waypoint {
+            position_ric_km: Vector3::new(0.0, in_track_km, 0.0),
+            velocity_ric_km_s: None,
+            tof_s: None,
+        });
+        let departure = DepartureState {
+            roe: damico_table21_case1_roe(),
+            chief: damico_table21_chief(),
+            epoch: test_epoch(),
+        };
+        plan_waypoint_mission(&departure, &waypoints, &MissionConfig::default(), &PROPAGATOR)
+            .unwrap()
+    }
+
+    /// The planned path of the leg cannot be propagated.
+    fn with_hyperbolic_chief() -> WaypointMission {
+        let mut mission = two_leg_mission();
+        mission.legs[BROKEN_LEG].departure_chief_mean.e = 1.2;
+        mission
+    }
+
+    /// Only the path without the burn fails: its deputy has no closed orbit.
+    fn with_broken_free_drift() -> WaypointMission {
+        let mut mission = two_leg_mission();
+        mission.legs[BROKEN_LEG].pre_departure_roe.da = -1.5;
+        mission
+    }
+
+    #[test]
+    fn free_drift_failure_names_leg_and_cause() {
+        let result = compute_free_drift_analysis(&with_broken_free_drift(), &PROPAGATOR);
+        assert!(
+            matches!(
+                result,
+                Err(SafetyAnalysisError::FreeDrift {
+                    leg_index: BROKEN_LEG,
+                    source: FreeDriftError::Propagation(PropagationError::KeplerFailure(_)),
+                })
+            ),
+            "{result:?}"
+        );
+    }
+
+    #[test]
+    fn closest_approach_failure_names_leg_and_cause() {
+        let result = compute_poca_analysis(&with_hyperbolic_chief(), &PROPAGATOR);
+        assert!(
+            matches!(
+                result,
+                Err(SafetyAnalysisError::ClosestApproach {
+                    leg_index: BROKEN_LEG,
+                    source: PropagationError::KeplerFailure(_),
+                })
+            ),
+            "{result:?}"
+        );
+    }
+
+    #[test]
+    fn free_drift_closest_approach_failure_names_leg_and_cause() {
+        let result = compute_free_drift_poca(&with_broken_free_drift().legs, &PROPAGATOR);
+        assert!(
+            matches!(
+                result,
+                Err(SafetyAnalysisError::FreeDriftClosestApproach {
+                    leg_index: BROKEN_LEG,
+                    source: PropagationError::KeplerFailure(_),
+                })
+            ),
+            "{result:?}"
+        );
+    }
+
+    #[test]
+    fn safety_analysis_reports_failed_checks_and_keeps_the_others() {
+        let safety = compute_safety_analysis(
+            &with_broken_free_drift(),
+            Some(&SafetyConfig::default()),
+            None,
+            &PROPAGATOR,
+        );
+        assert!(safety.poca.is_some(), "the planned path is fine");
+        assert!(safety.free_drift.is_none());
+        assert!(safety.free_drift_poca.is_none());
+        let failed: Vec<_> = safety.failures.iter().map(|f| (f.check, f.leg_index)).collect();
+        assert_eq!(
+            failed,
+            [
+                (SafetyCheck::FreeDrift, BROKEN_LEG),
+                (SafetyCheck::FreeDriftClosestApproach, BROKEN_LEG),
+            ]
+        );
+        assert!(safety.failures.iter().all(|f| !f.error_message.is_empty()));
+    }
+
+    #[test]
+    fn safety_analysis_reports_no_failures_when_all_checks_run_or_none_was_asked_for() {
+        let mission = two_leg_mission();
+        let run = |config| compute_safety_analysis(&mission, config, None, &PROPAGATOR);
+        let config = SafetyConfig::default();
+        let complete = run(Some(&config));
+        assert!(complete.free_drift.is_some() && complete.free_drift_poca.is_some());
+        assert!(complete.failures.is_empty());
+        let not_requested = run(None);
+        assert!(not_requested.poca.is_none());
+        assert!(not_requested.failures.is_empty());
+    }
+}

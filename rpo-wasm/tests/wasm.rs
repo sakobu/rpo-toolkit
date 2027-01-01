@@ -434,7 +434,7 @@ fn compute_free_drift_analysis_nominal() {
         mission,
         PropagatorChoice::J2,
     );
-    assert!(result.is_some(), "free-drift analysis should succeed");
+    assert!(result.is_ok(), "free-drift analysis should succeed: {result:?}");
     let fd = result.unwrap();
     assert!(
         !fd.analyses.is_empty(),
@@ -444,14 +444,13 @@ fn compute_free_drift_analysis_nominal() {
 
 #[test]
 fn compute_free_drift_analysis_empty_legs() {
-    // A mission with no legs returns Some(empty), not None.
     let mut mission = test_mission();
     mission.legs.clear();
     let result = rpo_wasm::analysis::compute_free_drift_analysis(
         mission,
         PropagatorChoice::J2,
     );
-    assert!(result.is_some(), "empty legs should return Some, not None");
+    assert!(result.is_ok(), "no legs is not a failure: {result:?}");
     assert!(result.unwrap().analyses.is_empty(), "analyses should be empty");
 }
 
@@ -462,9 +461,37 @@ fn compute_poca_analysis_nominal() {
         mission,
         PropagatorChoice::J2,
     );
-    assert!(result.is_some(), "POCA analysis should succeed");
+    assert!(result.is_ok(), "POCA analysis should succeed: {result:?}");
     let poca = result.unwrap();
     assert!(!poca.legs.is_empty(), "should have at least one leg of POCAs");
+}
+
+/// A chief on a hyperbolic orbit, which cannot be propagated.
+fn mission_that_cannot_be_checked() -> WaypointMission {
+    let mut mission = test_mission();
+    mission.legs[0].departure_chief_mean.e = 1.2;
+    mission
+}
+
+#[test]
+fn failed_leg_analysis_throws_with_leg_and_cause() {
+    let errors = [
+        rpo_wasm::analysis::compute_free_drift_analysis(
+            mission_that_cannot_be_checked(),
+            PropagatorChoice::J2,
+        )
+        .unwrap_err(),
+        rpo_wasm::analysis::compute_poca_analysis(
+            mission_that_cannot_be_checked(),
+            PropagatorChoice::J2,
+        )
+        .unwrap_err(),
+    ];
+    for err in errors {
+        assert!(matches!(err.code, rpo_wasm::error::WasmErrorCode::Propagation), "{err:?}");
+        assert!(err.message.contains("leg 1"), "{}", err.message);
+        assert!(err.details.is_some_and(|cause| cause.contains("1.2")));
+    }
 }
 
 #[test]
@@ -499,7 +526,7 @@ fn compute_poca_analysis_empty_legs() {
         mission,
         PropagatorChoice::J2,
     );
-    assert!(result.is_some(), "empty legs should return Some, not None");
+    assert!(result.is_ok(), "no legs is not a failure: {result:?}");
     assert!(result.unwrap().legs.is_empty(), "legs should be empty");
 }
 
@@ -630,12 +657,22 @@ fn compute_safety_analysis_with_config() {
         None,
         PropagatorChoice::J2,
     );
-    // SafetyAnalysis is always returned (no Result), just verify no panic.
-    // With safety config, free-drift and POCA should be populated.
-    assert!(
-        result.free_drift.is_some() || result.poca.is_some(),
-        "safety analysis with config should produce free-drift or POCA data"
+    assert!(result.free_drift.is_some() && result.poca.is_some());
+    assert!(result.failures.is_empty(), "{:?}", result.failures);
+}
+
+#[test]
+fn compute_safety_analysis_says_which_checks_failed() {
+    let result = rpo_wasm::safety::compute_safety_analysis(
+        mission_that_cannot_be_checked(),
+        Some(rpo_core::mission::config::SafetyConfig::default()),
+        None,
+        PropagatorChoice::J2,
     );
+    let failures = serde_json::to_value(&result).unwrap()["failures"].clone();
+    let checks: Vec<_> = failures.as_array().unwrap().iter().map(|f| &f["check"]).collect();
+    assert_eq!(checks, ["free_drift", "closest_approach", "free_drift_closest_approach"]);
+    assert_eq!(failures[0]["leg_index"], 0);
 }
 
 #[test]
@@ -664,7 +701,7 @@ fn assess_cola_nominal() {
         mission.clone(),
         PropagatorChoice::J2,
     );
-    assert!(poca_result.is_some(), "POCA analysis should succeed");
+    assert!(poca_result.is_ok(), "POCA analysis should succeed: {poca_result:?}");
     let poca_data = poca_result.unwrap();
 
     let model = PropagationModel::J2Stm;
@@ -687,7 +724,7 @@ fn compute_avoidance_nominal() {
         mission.clone(),
         PropagatorChoice::J2,
     );
-    assert!(poca_result.is_some(), "need POCA data for avoidance test");
+    assert!(poca_result.is_ok(), "need POCA data for avoidance test: {poca_result:?}");
     let poca_data = poca_result.unwrap();
 
     // Find the first POCA across all legs.
