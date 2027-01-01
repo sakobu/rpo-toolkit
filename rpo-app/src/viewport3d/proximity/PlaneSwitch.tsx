@@ -2,7 +2,7 @@ import { PROXIMITY_PLANES, selectDockOffsetPx, useUI } from '@/stores/ui';
 import { SegControl } from '@/ui/SegControl';
 
 // Clears the axis gizmo below it at every camera angle.
-const GIZMO_CLEARANCE_PX = 144;
+const GIZMO_CLEARANCE_PX = 176;
 
 /** Picks the plane that faces the camera. Picking it again squares the view. */
 export default function PlaneSwitch() {

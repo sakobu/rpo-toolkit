@@ -93,7 +93,11 @@ export default function ProximityViewport() {
           intensity={1.0}
         />
 
-        <Grid sizeM={scale.extentM} sectionSizeM={scale.sectionM} />
+        <Grid
+          sizeM={scale.extentM}
+          sectionSizeM={scale.sectionM}
+          verticalSign={PLANE_VIEWS[plane].verticalSign}
+        />
         <RICAxes />
 
         {canEdit && (

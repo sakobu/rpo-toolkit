@@ -25,7 +25,8 @@ export const AXES_GIZMO = {
   labelFontSize: 0.15,
   labelColor: '#000000',
   scale: 55,
-  margin: [80, 80],
+  // Room below for a head that points down, above the hotkey legend.
+  margin: [80, 112],
 } as const;
 
 export const ORBIT_CONTROLS = {

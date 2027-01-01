@@ -25,13 +25,15 @@ type Marker = { position: Vec3; label: string };
 type Props = {
   sizeM: number;
   sectionSizeM: number;
+  /// 1 when the vertical axis is positive up, -1 when it is positive down.
+  verticalSign: 1 | -1;
 };
 
 // DreiGrid draws 5 cells per section; keep the ratio internal so callers
 // can't pass an inconsistent cellSize.
 const CELLS_PER_SECTION = 5;
 
-export default function Grid({ sizeM, sectionSizeM }: Props) {
+export default function Grid({ sizeM, sectionSizeM, verticalSign }: Props) {
   const cellSizeM = sectionSizeM / CELLS_PER_SECTION;
   const labelFontSizeM = sectionSizeM * GRID_LABEL_FONT_RATIO;
 
@@ -43,12 +45,12 @@ export default function Grid({ sizeM, sectionSizeM }: Props) {
       // Horizontal axis labels, positive to the left, just below the axis.
       result.push({ position: [-d, -offset, 0], label: formatDistance(d) });
       result.push({ position: [d, -offset, 0], label: formatDistance(-d) });
-      // Vertical axis labels, positive up, just beside the axis.
-      result.push({ position: [-offset, d, 0], label: formatDistance(d) });
-      result.push({ position: [-offset, -d, 0], label: formatDistance(-d) });
+      // Vertical axis labels, just beside the axis.
+      result.push({ position: [-offset, d, 0], label: formatDistance(verticalSign * d) });
+      result.push({ position: [-offset, -d, 0], label: formatDistance(-verticalSign * d) });
     }
     return result;
-  }, [sizeM, sectionSizeM]);
+  }, [sizeM, sectionSizeM, verticalSign]);
 
   return (
     <group>
