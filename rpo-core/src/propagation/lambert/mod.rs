@@ -398,6 +398,9 @@ pub struct LambertTransfer {
     pub specific_energy_km2_s2: f64,
     /// Transfer direction used.
     pub direction: TransferDirection,
+    /// Number of complete revolutions flown. With `direction`, this is what
+    /// [`LambertConfig`] needs to re-solve the transfer for a new target.
+    pub revolutions: u8,
     /// Physical feasibility of the transfer conic.
     pub feasibility: TransferFeasibility,
 }

@@ -33,7 +33,6 @@ export function DeltaVReadout({ slot }: { slot: TransferSlot | null }) {
   const depDv = lambert ? vectorMag(lambert.departure_dv_eci_km_s) * 1000 : null;
   const arrDv = lambert ? vectorMag(lambert.arrival_dv_eci_km_s) * 1000 : null;
   const enriched = enrichment.status === 'enriched';
-  const perchRoe = enriched ? enrichment.safe_perch.roe : transfer.plan.perch_roe;
 
   return (
     <div className="flex flex-col gap-1.5">
@@ -49,7 +48,7 @@ export function DeltaVReadout({ slot }: { slot: TransferSlot | null }) {
           <EnrichmentBadge enrichment={enrichment} />
         </div>
       </div>
-      <PerchRoeDetails roe={perchRoe} enriched={enriched} />
+      <PerchRoeDetails roe={transfer.plan.perch_roe} enriched={enriched} />
       {subSurface ? (
         <Callout tone="abort">
           <div className="flex flex-col gap-1">

@@ -546,6 +546,7 @@ fn compute_transfer_eclipse_nominal() {
         tof_s: TEST_LAMBERT_TOF_S,
         specific_energy_km2_s2: -30.0,
         direction: TransferDirection::Auto,
+        revolutions: 0,
         feasibility: rpo_core::propagation::lambert::TransferFeasibility::from_state(
             chief_state.position_eci_km,
             chief_state.velocity_eci_km_s,
@@ -754,8 +755,9 @@ fn apply_perch_enrichment_nominal() {
     );
     let suggestion = suggestion.unwrap();
 
-    // Apply it — returns modified transfer (no error path).
-    let enriched = rpo_wasm::enrichment::apply_perch_enrichment(transfer, suggestion);
+    // Apply it — returns modified transfer.
+    let enriched = rpo_wasm::enrichment::apply_perch_enrichment(transfer, suggestion)
+        .expect("applying enrichment should succeed");
     // The enriched transfer may or may not differ from original depending
     // on whether the suggestion found a better perch. Just verify no panic.
     let _ = format!("{:?}", enriched.plan.perch_roe);

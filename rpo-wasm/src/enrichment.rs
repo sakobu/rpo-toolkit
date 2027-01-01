@@ -50,21 +50,25 @@ pub fn suggest_enrichment(
 
 /// Apply a perch enrichment suggestion to the transfer result.
 ///
-/// Mutates the transfer's perch ROE to the enriched safe-perch values.
+/// Re-solves the Lambert transfer so it arrives at the enriched safe perch.
 /// Returns the updated transfer.
 ///
 /// # Arguments
 ///
-/// * `transfer` — Transfer result to enrich (consumed and returned with updated perch ROE).
+/// * `transfer` — Transfer result to enrich (consumed and returned aimed at the enriched perch).
 /// * `suggestion` — Enrichment suggestion from [`suggest_enrichment`].
-#[must_use]
+///
+/// # Errors
+///
+/// Returns [`WasmError`] if no transfer reaches the enriched perch.
 #[wasm_bindgen]
 pub fn apply_perch_enrichment(
     mut transfer: TransferResult,
     suggestion: EnrichmentSuggestion,
-) -> TransferResult {
-    rpo_core::pipeline::apply_perch_enrichment(&mut transfer, &suggestion);
-    transfer
+) -> Result<TransferResult, WasmError> {
+    rpo_core::pipeline::apply_perch_enrichment(&mut transfer, &suggestion)
+        .map_err(WasmError::from)?;
+    Ok(transfer)
 }
 
 /// Accept enrichment for a specific waypoint and re-execute the mission.
