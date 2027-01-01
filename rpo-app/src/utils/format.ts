@@ -1,10 +1,12 @@
 // Seconds is the SI/protocol unit, but UI readouts are friendlier as
 // `Xh Ym Zs` — drops the seconds term on minute boundaries and the minutes
 // term when the value is whole hours.
-export function formatDurationShort(totalSeconds: number): string {
+export function formatDurationShort(seconds: number): string {
+  // Round before splitting, or 59.7 s would print as 60s instead of 1m.
+  const totalSeconds = Math.round(seconds);
   const h = Math.floor(totalSeconds / 3600);
   const m = Math.floor((totalSeconds % 3600) / 60);
-  const s = Math.round(totalSeconds % 60);
+  const s = totalSeconds % 60;
   const parts: string[] = [];
   if (h > 0) parts.push(`${h}h`);
   if (m > 0 || (h > 0 && s > 0)) parts.push(`${m}m`);

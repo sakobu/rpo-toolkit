@@ -59,7 +59,7 @@ export type PlanGeometry = {
 
 const EMPTY_PLAN_GEOMETRY: PlanGeometry = { legPathsRicM: [], abortPathsRicM: [], burns: [] };
 
-function toBurnArrow(positionRicKm: Vec3, dvRicKmS: Vec3): BurnArrow[] {
+export function toBurnArrow(positionRicKm: Vec3, dvRicKmS: Vec3): BurnArrow[] {
   const magnitude = vectorMag(dvRicKmS);
   if (magnitude === 0) return [];
   const [r, i, c] = dvRicKmS;

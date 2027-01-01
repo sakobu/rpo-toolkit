@@ -91,11 +91,13 @@ pub struct CovarianceState {
     pub epoch: Epoch,
     /// Elapsed time since leg start (seconds)
     pub elapsed_s: f64,
-    /// 6×6 ROE-space covariance [δa, δλ, δeₓ, δeᵧ, δiₓ, δiᵧ] (must be symmetric PSD)
-    #[cfg_attr(feature = "wasm", tsify(type = "number[][]"))]
+    /// 6×6 ROE-space covariance [δa, δλ, δeₓ, δeᵧ, δiₓ, δiᵧ] (must be symmetric PSD).
+    /// Serializes as a flat array of 36 numbers.
+    #[cfg_attr(feature = "wasm", tsify(type = "number[]"))]
     pub covariance_roe: Matrix6,
-    /// 3×3 RIC position covariance (km²), projected from ROE via `T_pos`
-    #[cfg_attr(feature = "wasm", tsify(type = "number[][]"))]
+    /// 3×3 RIC position covariance (km²), projected from ROE via `T_pos`.
+    /// Serializes as a flat array of 9 numbers.
+    #[cfg_attr(feature = "wasm", tsify(type = "number[]"))]
     pub covariance_ric_position_km2: SMatrix<f64, 3, 3>,
     /// 3-sigma position bounds per RIC axis (km): sqrt(diag) × 3
     #[cfg_attr(feature = "wasm", tsify(type = "[number, number, number]"))]

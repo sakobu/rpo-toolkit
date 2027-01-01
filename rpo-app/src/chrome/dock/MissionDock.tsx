@@ -2,6 +2,7 @@ import { DOCK_MAX_HEIGHT_PX, DOCK_MIN_HEIGHT_PX } from '@/chrome/constants';
 import { DockCollapsed } from '@/chrome/dock/DockCollapsed';
 import { ResizeHandle } from '@/chrome/dock/ResizeHandle';
 import { PanelHeader } from '@/chrome/PanelHeader';
+import { MissionTimeline } from '@/features/timeline/MissionTimeline';
 import { useHotkey } from '@/hooks/useHotkey';
 import { useUI } from '@/stores/ui';
 import { Caps } from '@/ui/Caps';
@@ -43,7 +44,7 @@ export function MissionDock() {
         hideLabel="hide mission dock"
       />
       <div className="flex-1 overflow-y-auto px-4 py-3 font-mono text-xs text-text-dim">
-        timeline · Gantt · FTRT playback — stubbed
+        <MissionTimeline />
       </div>
     </aside>
   );

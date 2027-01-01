@@ -73,6 +73,12 @@ pub const KEPLER_TOL: f64 = 1e-14;
 /// Maximum iterations for Kepler's equation
 pub const KEPLER_MAX_ITER: usize = 50;
 
+// --- Collision avoidance constants ---
+
+/// Default delta-v budget for collision avoidance (km/s).
+/// 10 m/s = 0.01 km/s, sufficient for typical proximity-phase maneuvers.
+pub const DEFAULT_COLA_BUDGET_KM_S: f64 = 0.01;
+
 // --- Covariance propagation constants ---
 
 /// Tolerance for covariance matrix symmetry checks.

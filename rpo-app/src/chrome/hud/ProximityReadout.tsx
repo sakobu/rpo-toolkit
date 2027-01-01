@@ -4,6 +4,7 @@ import type { WaypointMission } from 'rpo-wasm';
 
 import { QNS_COMPONENTS, QNS_LABELS } from '@/features/transfer/lambertRequest';
 import { RIC_AXIS_LABELS } from '@/features/waypoints/waypoint';
+import { useAnalysis } from '@/stores/analysis';
 import { planVerdict, selectTransfer, usePlanner } from '@/stores/planner';
 import type { HudReadoutFrame } from '@/stores/ui';
 import { useMissionStart } from '@/stores/useMissionStart';
@@ -15,6 +16,8 @@ import {
   formatDistanceKm,
   formatDurationShort,
   formatDvKmS,
+  formatNumber,
+  formatPercent,
   formatRoeComponent,
 } from '@/utils/format';
 import { vectorMag } from '@/utils/math';
@@ -31,6 +34,8 @@ const orDash = (value: number | null | undefined, format: (n: number) => string)
 export function ProximityReadout({ frame, onFrameChange }: ProximityReadoutProps) {
   const plan = usePlanner((s) => s.missionPlan);
   const transfer = usePlanner(selectTransfer);
+  const uncertainty = useAnalysis((s) => s.analysis?.uncertainty);
+  const eclipse = useAnalysis((s) => s.analysis?.eclipse);
   const start = useMissionStart();
 
   const startRangeKm = useMemo(() => {
@@ -75,6 +80,20 @@ export function ProximityReadout({ frame, onFrameChange }: ProximityReadoutProps
         color={verdict?.passiveBelowThreshold ? 'text-signal-hold' : 'text-text'}
       />
       <KV k="min if burn missed" v={orDash(verdict?.abortDistanceKm, formatDistanceKm)} />
+      <KV
+        k="min sigma distance"
+        v={orDash(
+          uncertainty?.status === 'ok' ? uncertainty.value.summary.minSigmaDistance : null,
+          (d) => `${formatNumber(d, 1)} σ`,
+        )}
+      />
+      <KV
+        k="in shadow"
+        v={orDash(
+          eclipse?.status === 'ok' ? eclipse.value.summary.time_in_shadow_fraction : null,
+          formatPercent,
+        )}
+      />
 
       <div className="flex items-center justify-between border-t border-border pt-2">
         <Caps>end state</Caps>

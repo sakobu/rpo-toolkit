@@ -2,9 +2,8 @@ import { useMemo } from 'react';
 import { ArrowRight, Plus } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 
-import type { SafetyAnalysis } from 'rpo-wasm';
-
 import type { MissionPlan, SafetyVerdict } from '@/domain/missionPlan';
+import { AnalysisPanel } from '@/features/analysis/AnalysisPanel';
 import { PlanViewSwitch } from '@/features/safety/PlanViewSwitch';
 import {
   planVerdict,
@@ -13,13 +12,11 @@ import {
   selectWaypointRequirements,
   usePlanner,
 } from '@/stores/planner';
-import { useUI } from '@/stores/ui';
 import { useMissionStart } from '@/stores/useMissionStart';
 import { Callout } from '@/ui/Callout';
 import { Caps } from '@/ui/Caps';
 import { InlineActionButton } from '@/ui/InlineActionButton';
 import { KV } from '@/ui/KV';
-import { SegControl } from '@/ui/SegControl';
 import { withBlur } from '@/utils/blur';
 import { formatDistanceKm, formatDurationShort, formatDvKmS } from '@/utils/format';
 import { vectorMag } from '@/utils/math';
@@ -108,6 +105,7 @@ export function WaypointsPanel() {
       <SafetyThresholds />
       <PlanReadout plan={plan} verdict={verdict} />
       <RangeAdvisory waypoints={waypoints} chiefSmaKm={start?.departure.chief.a_km ?? null} />
+      <AnalysisPanel />
       <AcceptPlanButton
         ready={plan.status === 'ok'}
         keepOutViolated={verdict?.keepOutViolated ?? false}
@@ -117,9 +115,6 @@ export function WaypointsPanel() {
 }
 
 function PlanReadout({ plan, verdict }: { plan: MissionPlan; verdict: SafetyVerdict | null }) {
-  const showAbortPaths = useUI((s) => s.showAbortPaths);
-  const toggleAbortPaths = useUI((s) => s.toggleAbortPaths);
-
   switch (plan.status) {
     case 'idle':
       return null;
@@ -138,14 +133,6 @@ function PlanReadout({ plan, verdict }: { plan: MissionPlan; verdict: SafetyVerd
           <div className="flex flex-col gap-1 rounded-xs border border-border bg-surface-2 px-2 py-1.5">
             <KV k="Δv waypoints" v={formatDvKmS(plan.slot.mission.total_dv_km_s)} />
             <KV k="duration" v={formatDurationShort(plan.slot.mission.total_duration_s)} />
-            <div className="flex items-center justify-between">
-              <Caps>missed-burn paths</Caps>
-              <div className="text-[9px]">
-                <SegControl active={showAbortPaths} onClick={toggleAbortPaths}>
-                  {showAbortPaths ? 'shown' : 'hidden'}
-                </SegControl>
-              </div>
-            </div>
           </div>
           {verdict?.keepOutViolated && verdict.closest ? (
             <Callout tone="abort">
@@ -154,24 +141,12 @@ function PlanReadout({ plan, verdict }: { plan: MissionPlan; verdict: SafetyVerd
                 <span className="text-[10px] lowercase">
                   {`leg ${verdict.closest.legIndex + 1} passes ${formatDistanceKm(verdict.closest.distance_km)} from the chief. move a waypoint, change its flight time, or lower the threshold.`}
                 </span>
-                <AvoidanceNote safety={plan.safety} />
               </div>
             </Callout>
           ) : null}
         </>
       );
   }
-}
-
-function AvoidanceNote({ safety }: { safety: SafetyAnalysis }) {
-  const maneuvers = safety.cola ?? [];
-  if (maneuvers.length === 0) return null;
-  const totalDv = maneuvers.reduce((sum, m) => sum + m.fuel_cost_km_s, 0);
-  return (
-    <span className="text-[10px] lowercase">
-      {`avoidance would cost ${formatDvKmS(totalDv)} over ${maneuvers.length} ${maneuvers.length === 1 ? 'burn' : 'burns'} (not applied).`}
-    </span>
-  );
 }
 
 // The engine will still solve outside the linear regime, just less accurately,

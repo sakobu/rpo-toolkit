@@ -12,9 +12,10 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::constants::R_EARTH;
+use crate::constants::{DEFAULT_COLA_BUDGET_KM_S, R_EARTH};
 use crate::mission::config::ROE_THRESHOLD_DEFAULT;
 use crate::mission::formation::{LINEARIZATION_PERTURBATION_BOUND, VBAR_RBAR_PERTURBATION_RATIO};
+use crate::propagation::covariance::types::{ManeuverUncertainty, NavigationAccuracy};
 
 /// Policy and physics constants the frontend reads via WASM rather than
 /// mirroring in TypeScript.
@@ -37,6 +38,13 @@ pub struct EngineConstants {
     /// Recommended default δr/r threshold for proximity classification
     /// (dimensionless). Source: [`ROE_THRESHOLD_DEFAULT`].
     pub roe_threshold_default: f64,
+    /// Default collision avoidance delta-v budget (km/s). Source:
+    /// [`DEFAULT_COLA_BUDGET_KM_S`].
+    pub cola_budget_default_km_s: f64,
+    /// Default 1-sigma navigation accuracy for covariance propagation.
+    pub navigation_accuracy_default: NavigationAccuracy,
+    /// Default 1-sigma maneuver execution error for covariance propagation.
+    pub maneuver_uncertainty_default: ManeuverUncertainty,
 }
 
 /// Snapshot the engine policy/physics constants exposed to the frontend.
@@ -47,6 +55,9 @@ pub fn engine_constants() -> EngineConstants {
         vbar_rbar_perturbation_ratio: VBAR_RBAR_PERTURBATION_RATIO,
         earth_radius_km: R_EARTH,
         roe_threshold_default: ROE_THRESHOLD_DEFAULT,
+        cola_budget_default_km_s: DEFAULT_COLA_BUDGET_KM_S,
+        navigation_accuracy_default: NavigationAccuracy::default(),
+        maneuver_uncertainty_default: ManeuverUncertainty::default(),
     }
 }
 
@@ -67,5 +78,6 @@ mod tests {
         );
         assert!((c.earth_radius_km - R_EARTH).abs() < f64::EPSILON);
         assert!((c.roe_threshold_default - ROE_THRESHOLD_DEFAULT).abs() < f64::EPSILON);
+        assert!((c.cola_budget_default_km_s - DEFAULT_COLA_BUDGET_KM_S).abs() < f64::EPSILON);
     }
 }
