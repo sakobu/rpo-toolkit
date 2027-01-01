@@ -133,7 +133,6 @@ pub fn run_monte_carlo(
     let statistics = collect_ensemble_statistics(
         &samples,
         &summaries,
-        config,
         config.num_samples,
         input.mission_config.safety.as_ref(),
     )?;
