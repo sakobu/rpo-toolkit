@@ -1091,6 +1091,33 @@ mod wasm_boundary {
     }
 
     #[wasm_bindgen_test]
+    fn roe_to_ric_keeps_enriched_waypoint_position() {
+        /// Null-space projection and its first-order inverse, in double precision.
+        const POSITION_TOL_KM: f64 = 1e-6;
+        let position_km = [0.0_f64, 0.5, 0.0];
+        let enriched = rpo_wasm::enrichment::enrich_waypoint(
+            serde_wasm_bindgen::to_value(&position_km).expect("pos ser"),
+            serde_wasm_bindgen::to_value(&Option::<[f64; 3]>::None).expect("vel ser"),
+            iss_like_elements(),
+            SafetyRequirements {
+                min_separation_km: TEST_MIN_SEPARATION_KM,
+                alignment: Default::default(),
+            },
+        )
+        .expect("enrich_waypoint should succeed");
+
+        let ric = rpo_wasm::enrichment::roe_to_ric(enriched.roe, iss_like_elements())
+            .expect("roe_to_ric should succeed");
+        for (axis, expected_km) in position_km.iter().enumerate() {
+            assert!(
+                (ric.position_ric_km[axis] - expected_km).abs() < POSITION_TOL_KM,
+                "enrichment must not move the waypoint: {:?}",
+                ric.position_ric_km
+            );
+        }
+    }
+
+    #[wasm_bindgen_test]
     fn enrich_waypoint_bad_position_returns_deserialization_error() {
         let chief_mean = iss_like_elements();
         let bad_pos = serde_wasm_bindgen::to_value("not an array").expect("ser");

@@ -5,10 +5,12 @@ import { useShallow } from 'zustand/react/shallow';
 import type { SafetyAnalysis } from 'rpo-wasm';
 
 import type { MissionPlan, SafetyVerdict } from '@/domain/missionPlan';
+import { PlanViewSwitch } from '@/features/safety/PlanViewSwitch';
 import {
   planVerdict,
   selectMissionSlot,
   selectProximityConfig,
+  selectWaypointRequirements,
   usePlanner,
 } from '@/stores/planner';
 import { useUI } from '@/stores/ui';
@@ -51,6 +53,7 @@ export function WaypointsPanel() {
     );
   const slot = usePlanner(selectMissionSlot);
   const start = useMissionStart();
+  const requirements = usePlanner(selectWaypointRequirements);
   const verdict = useMemo(() => planVerdict(plan), [plan]);
 
   const handleAdd = () => {
@@ -61,6 +64,7 @@ export function WaypointsPanel() {
 
   return (
     <div className="flex flex-col gap-2.5">
+      <PlanViewSwitch />
       <div className="flex items-center justify-between">
         <Caps>waypoints</Caps>
         <div className="flex gap-1">
@@ -93,6 +97,7 @@ export function WaypointsPanel() {
               waypoint={waypoint}
               number={index + 1}
               leg={slot?.mission.legs[index] ?? null}
+              requirements={requirements}
               onChange={(patch) => updateWaypoint(waypoint.id, patch)}
               onRemove={() => removeWaypoint(waypoint.id)}
             />

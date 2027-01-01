@@ -1,26 +1,21 @@
-import type { EnrichmentSuggestion } from 'rpo-wasm';
-
-import { selectTransferSubSurface, type TransferSlot, usePlanner } from '@/stores/planner';
+import {
+  selectIsEnriched,
+  selectTransfer,
+  selectTransferSubSurface,
+  usePlanner,
+} from '@/stores/planner';
 import { Callout } from '@/ui/Callout';
-import { Chip } from '@/ui/Chip';
 import { KV } from '@/ui/KV';
 import { vectorMag } from '@/utils/math';
 
 import { PerchRoeDetails } from './PerchRoeDetails';
 
-function EnrichmentBadge({ enrichment }: { enrichment: EnrichmentSuggestion }) {
-  switch (enrichment.status) {
-    case 'enriched':
-      return <Chip tone="go">enriched</Chip>;
-    case 'baseline':
-      return <Chip tone="muted">baseline</Chip>;
-  }
-}
-
-export function DeltaVReadout({ slot }: { slot: TransferSlot | null }) {
+export function DeltaVReadout() {
+  const transfer = usePlanner(selectTransfer);
+  const enriched = usePlanner(selectIsEnriched);
   const subSurface = usePlanner(selectTransferSubSurface);
 
-  if (slot === null) {
+  if (transfer === null) {
     return (
       <div className="flex flex-col gap-1 rounded-xs border border-border bg-surface-2 px-2 py-1.5">
         <KV k="Δv lambert" v="—" />
@@ -28,11 +23,9 @@ export function DeltaVReadout({ slot }: { slot: TransferSlot | null }) {
     );
   }
 
-  const { transfer, enrichment } = slot;
   const lambert = transfer.plan.transfer ?? null;
   const depDv = lambert ? vectorMag(lambert.departure_dv_eci_km_s) * 1000 : null;
   const arrDv = lambert ? vectorMag(lambert.arrival_dv_eci_km_s) * 1000 : null;
-  const enriched = enrichment.status === 'enriched';
 
   return (
     <div className="flex flex-col gap-1.5">
@@ -44,9 +37,6 @@ export function DeltaVReadout({ slot }: { slot: TransferSlot | null }) {
             <KV k="Δv arrival" v={`${arrDv.toFixed(2)} m/s`} />
           </>
         ) : null}
-        <div className="flex justify-end">
-          <EnrichmentBadge enrichment={enrichment} />
-        </div>
       </div>
       <PerchRoeDetails roe={transfer.plan.perch_roe} enriched={enriched} />
       {subSurface ? (

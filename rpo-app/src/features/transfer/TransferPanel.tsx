@@ -6,8 +6,9 @@ import { useShallow } from 'zustand/react/shallow';
 import { match } from '@railway-ts/pipelines/result';
 import { useForm } from '@railway-ts/use-form';
 
-import type { EnrichmentSuggestion, LambertConfig, PerchGeometry, TransferResult } from 'rpo-wasm';
+import type { LambertConfig, PerchGeometry, TransferResult } from 'rpo-wasm';
 
+import { PlanViewSwitch } from '@/features/safety/PlanViewSwitch';
 import {
   DIRECTION_LABELS,
   DIRECTION_VALUES,
@@ -63,14 +64,13 @@ function buildPerch(values: LambertFormValues): PerchGeometry {
 type ComputedTransfer =
   | { kind: 'idle' }
   | { kind: 'error'; message: string }
-  | { kind: 'ok'; transfer: TransferResult; enrichment: EnrichmentSuggestion };
+  | { kind: 'ok'; transfer: TransferResult; perch: PerchGeometry };
 
 export function TransferPanel() {
   const navigate = useNavigate();
-  const { transferSlot, safetyRequirements, proximityConfigRaw } = usePlanner(
+  const { transferSlot, proximityConfigRaw } = usePlanner(
     useShallow((s) => ({
       transferSlot: s.transferSlot,
-      safetyRequirements: s.safetyRequirements,
       proximityConfigRaw: s.proximityConfig,
     })),
   );
@@ -98,31 +98,27 @@ export function TransferPanel() {
       revolutions: form.values.revolutions,
     };
 
+    const perch = buildPerch(form.values);
     const result = computeTransfer({
       chief_eci: chiefState.vector,
       deputy_eci: deputyState.vector,
-      perch: buildPerch(form.values),
+      perch,
       proximity: selectProximityConfig(proximityConfigRaw),
       lambert_tof_s: form.values.lambert_tof_s,
       lambert_config: lambertConfig,
-      ...(safetyRequirements ? { safety_requirements: safetyRequirements } : {}),
     });
 
     return match(result, {
-      ok: ({ transfer: tr, enrichment: enr }): ComputedTransfer => ({
-        kind: 'ok',
-        transfer: tr,
-        enrichment: enr,
-      }),
+      ok: (transfer): ComputedTransfer => ({ kind: 'ok', transfer, perch }),
       err: (e): ComputedTransfer => ({ kind: 'error', message: e.message }),
     });
-  }, [formIsValid, chiefState, deputyState, safetyRequirements, proximityConfigRaw, form.values]);
+  }, [formIsValid, chiefState, deputyState, proximityConfigRaw, form.values]);
 
   const lambertError = computed.kind === 'error' ? computed.message : null;
 
   useEffect(() => {
     if (computed.kind === 'ok') {
-      usePlanner.getState().setTransfer(computed.transfer, computed.enrichment);
+      usePlanner.getState().setTransfer(computed.transfer, computed.perch);
     } else {
       usePlanner.getState().clearTransfer();
     }
@@ -238,7 +234,8 @@ export function TransferPanel() {
         />
       </FieldErrorContext>
 
-      <DeltaVReadout slot={transferSlot} />
+      <PlanViewSwitch />
+      <DeltaVReadout />
 
       <button
         type="button"

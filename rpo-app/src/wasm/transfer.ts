@@ -1,24 +1,18 @@
 import { pipe } from '@railway-ts/pipelines/composition';
-import { flatMapWith, mapWith, type Result } from '@railway-ts/pipelines/result';
+import { mapWith, type Result } from '@railway-ts/pipelines/result';
 
 import type {
   ComputeTransferOutput,
-  EnrichmentSuggestion,
   LambertConfig,
   LambertTransfer,
   PerchGeometry,
   ProximityConfig,
-  SafetyRequirements,
   StateVector,
   TransferComputationInput,
   TransferResult,
   WasmError,
 } from 'rpo-wasm';
-import {
-  apply_perch_enrichment,
-  compute_transfer_with_enrichment,
-  solve_lambert_branches,
-} from 'rpo-wasm';
+import { compute_transfer_with_enrichment, solve_lambert_branches } from 'rpo-wasm';
 
 import { callWasm } from './error';
 
@@ -29,29 +23,14 @@ export type ComputeTransferInput = {
   proximity: ProximityConfig;
   lambert_tof_s: number;
   lambert_config: LambertConfig;
-  safety_requirements?: SafetyRequirements;
-};
-
-export type ComputeTransferResult = {
-  transfer: TransferResult;
-  enrichment: EnrichmentSuggestion;
 };
 
 /**
- * Compute a Lambert transfer in-browser via WASM.
- *
- * The in-tree Izzo solver runs in microseconds. The accompanying
- * `enrichment` is always present: `{ status: 'baseline', perch_roe }` when
- * no `safety_requirements` is supplied, otherwise `{ status: 'enriched',
- * safe_perch, requirements }` on success or a `WasmError` with
- * `code: 'formation'` on failure.
- *
- * An enriched transfer is aimed at the enriched perch, so its Δv, arc and
- * arrival state are the ones waypoint planning starts from.
+ * Compute a Lambert transfer to the requested perch, in-browser via WASM. The
+ * in-tree Izzo solver runs in microseconds. Safety enrichment of the perch is a
+ * separate step, see `enrichPerch`.
  */
-export function computeTransfer(
-  input: ComputeTransferInput,
-): Result<ComputeTransferResult, WasmError> {
+export function computeTransfer(input: ComputeTransferInput): Result<TransferResult, WasmError> {
   const transferInput: TransferComputationInput = {
     chief: input.chief_eci,
     deputy: input.deputy_eci,
@@ -62,15 +41,8 @@ export function computeTransfer(
   };
 
   return pipe(
-    callWasm<ComputeTransferOutput>(() =>
-      compute_transfer_with_enrichment(transferInput, input.safety_requirements),
-    ),
-    flatMapWith(({ transfer, enrichment }: ComputeTransferOutput) =>
-      pipe(
-        callWasm(() => apply_perch_enrichment(transfer, enrichment)),
-        mapWith((aimed: TransferResult) => ({ transfer: aimed, enrichment })),
-      ),
-    ),
+    callWasm(() => compute_transfer_with_enrichment(transferInput)),
+    mapWith((out: ComputeTransferOutput) => out.transfer),
   );
 }
 

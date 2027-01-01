@@ -1,9 +1,10 @@
 import { Trash2 } from 'lucide-react';
 
-import type { ManeuverLeg } from 'rpo-wasm';
+import type { ManeuverLeg, SafetyRequirements } from 'rpo-wasm';
 
 import { legBurnsKmS } from '@/domain/missionPlan';
 import { Caps } from '@/ui/Caps';
+import { Chip } from '@/ui/Chip';
 import { IconButton } from '@/ui/IconButton';
 import { KV } from '@/ui/KV';
 import { NumberField } from '@/ui/NumberField';
@@ -11,10 +12,12 @@ import { SegControl } from '@/ui/SegControl';
 import { withBlur } from '@/utils/blur';
 import { formatDurationShort, formatDvKmS } from '@/utils/format';
 
+import { SafeAlternativeCard } from './SafeAlternativeCard';
 import {
   ARRIVAL_HINTS,
   ARRIVAL_LABELS,
   ARRIVAL_VALUES,
+  isSafeArrival,
   RIC_AXIS_LABELS,
   WAYPOINT_TOF_DEFAULT_S,
   type WaypointDraft,
@@ -29,6 +32,8 @@ type WaypointCardProps = {
   waypoint: WaypointDraft;
   number: number;
   leg: ManeuverLeg | null;
+  // `null` when formation safety is not set.
+  requirements: SafetyRequirements | null;
   onChange: (patch: WaypointPatch) => void;
   onRemove: () => void;
 };
@@ -47,7 +52,14 @@ function toWholeMinutes(seconds: number): number {
   return Math.max(1, Math.round(seconds / SECONDS_PER_MINUTE)) * SECONDS_PER_MINUTE;
 }
 
-export function WaypointCard({ waypoint, number, leg, onChange, onRemove }: WaypointCardProps) {
+export function WaypointCard({
+  waypoint,
+  number,
+  leg,
+  requirements,
+  onChange,
+  onRemove,
+}: WaypointCardProps) {
   const { id, position_ric_km: position, arrival, tof_s: tof } = waypoint;
   const name = `waypoint ${number}`;
 
@@ -86,6 +98,7 @@ export function WaypointCard({ waypoint, number, leg, onChange, onRemove }: Wayp
               <span title={ARRIVAL_HINTS[mode]}>{ARRIVAL_LABELS[mode]}</span>
             </SegControl>
           ))}
+          {isSafeArrival(arrival) ? <Chip tone="go">safe</Chip> : null}
         </div>
       </div>
 
@@ -119,6 +132,15 @@ export function WaypointCard({ waypoint, number, leg, onChange, onRemove }: Wayp
       ) : null}
 
       {leg ? <LegReadout leg={leg} /> : null}
+      {leg && requirements ? (
+        <SafeAlternativeCard
+          waypoint={waypoint}
+          name={name}
+          leg={leg}
+          requirements={requirements}
+          onChange={onChange}
+        />
+      ) : null}
     </li>
   );
 }
