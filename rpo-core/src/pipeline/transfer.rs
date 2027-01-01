@@ -320,7 +320,7 @@ fn densify_visualization_arc(
     Ok(traj.into_iter().map(|s| s.position_eci_km).collect())
 }
 
-/// Errors from [`densify_visualization_arc`].
+/// Errors from `densify_visualization_arc`.
 ///
 /// Each variant preserves the underlying typed error so the WASM /
 /// frontend layer can dispatch on the actual failure mode (hyperbolic

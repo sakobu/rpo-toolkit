@@ -169,7 +169,7 @@ fn householder(x: f64, big_t: f64, lambda: f64, m: u32) -> Result<f64, LambertEr
 
 /// Householder iteration that also returns the iteration count to
 /// convergence. Used by paper §5 / Fig. 6 telemetry benchmarks; production
-/// callers go through [`householder`] which discards the count. Izzo §5
+/// callers go through `householder` which discards the count. Izzo §5
 /// claims mean 2.1 (single-rev) / 3.3 (multi-rev) and max ~7 across `1e6`
 /// random geometries — the benchmarks verify our implementation tracks
 /// those numbers.
@@ -216,7 +216,7 @@ pub fn householder_counted(
 }
 
 /// Solve `T(x, λ, 0) = big_t` for the single-rev `x` directly, without
-/// constructing a full [`Geometry`]. Returns `(x, iter_count)` so paper-
+/// constructing a full `Geometry`. Returns `(x, iter_count)` so paper-
 /// fidelity benchmarks can track Izzo §5 / Fig. 6 metrics directly.
 ///
 /// # Errors

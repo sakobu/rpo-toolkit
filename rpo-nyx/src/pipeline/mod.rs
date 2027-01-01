@@ -27,10 +27,10 @@ use crate::validation::convert_cola_to_burns;
 
 /// Compute safety analysis and derive COLA burns for validation injection.
 ///
-/// Combines [`compute_safety_analysis`] and [`convert_cola_to_burns`] into a
+/// Combines [`compute_safety_analysis`] and `convert_cola_to_burns` into a
 /// single call, ensuring COLA burns are always derived consistently from the
 /// safety analysis. Used by both CLI and API validate handlers. Stays in
-/// `rpo-nyx` because [`convert_cola_to_burns`] depends on the nyx full-physics
+/// `rpo-nyx` because `convert_cola_to_burns` depends on the nyx full-physics
 /// validation surface.
 ///
 /// # Errors
