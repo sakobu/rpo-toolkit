@@ -86,7 +86,7 @@ pub fn validation_to_markdown(
     }
 
     if let Some(ref poca) = output.safety.poca {
-        free_drift::write_poca_section(&mut out, "Closest Approach (Brent-refined)", poca);
+        free_drift::write_poca_section(&mut out, "Closest Approach", poca);
     }
 
     if let Some(ref fd) = output.safety.free_drift {
@@ -96,7 +96,7 @@ pub fn validation_to_markdown(
     if let Some(ref fd_poca) = output.safety.free_drift_poca {
         free_drift::write_poca_section(
             &mut out,
-            "Free-Drift Closest Approach (Brent-refined)",
+            "Free-Drift Closest Approach",
             fd_poca,
         );
     }

@@ -1,4 +1,4 @@
-//! Smallest distance along a continuous path.
+//! Smallest distances along a continuous path.
 //!
 //! Samples of a trajectory only bound the closest distance from above: a pass
 //! between two of them is missed. This module searches the path itself. It is
@@ -40,16 +40,25 @@ const MAX_GOLDEN_STEPS: u32 = 30;
 /// Inverse golden ratio, `(sqrt(5) - 1) / 2`.
 const INV_GOLDEN_RATIO: f64 = 0.618_033_988_749_894_9;
 
-/// Smallest value of a distance along a path and the state where it happens.
+/// Local minimum of a distance along a path and the state where it happens.
 #[derive(Debug, Clone)]
 pub struct DistanceMinimum<S> {
-    /// Smallest distance found (km).
+    /// Distance at the minimum (km).
     pub distance_km: f64,
     /// State at that point of the path.
     pub at: S,
 }
 
-/// Find the smallest distance along a path, ends included.
+/// Smallest rise of the distance between two minima that keeps them apart (km).
+/// Along a path of constant distance, rounding makes a minimum of every other
+/// point. 1 mm is far above that noise, about 1e-9 km, and far below any
+/// distance that matters for safety.
+const MIN_RISE_BETWEEN_MINIMA_KM: f64 = 1.0e-6;
+
+/// Find every local minimum of a distance along a path, in path order.
+///
+/// An end of the path counts if the distance grows away from it. Minima with
+/// a rise of less than 1 mm between them are one, at the lowest of them. At least one minimum is found unless `scan` is empty.
 ///
 /// # Arguments
 /// * `scan`: states along the path with the parameter each belongs to, usually
@@ -57,11 +66,63 @@ pub struct DistanceMinimum<S> {
 /// * `state_at`: state at any parameter between two scan points
 /// * `distance_km`: distance to minimize (km)
 ///
-/// Returns `None` if `scan` is empty.
-///
 /// # Invariants
 /// - parameters in `scan` increase strictly
 /// - `state_at` agrees with `scan` at the scan points
+///
+/// # Errors
+/// Passes on the first error of `state_at` or `distance_km`.
+pub fn find_distance_minima<S: Clone, E>(
+    scan: &[(f64, S)],
+    state_at: impl Fn(f64) -> Result<S, E>,
+    distance_km: impl Fn(&S) -> Result<f64, E>,
+) -> Result<Vec<DistanceMinimum<S>>, E> {
+    let mut values = Vec::with_capacity(scan.len());
+    for (_, state) in scan {
+        values.push(distance_km(state)?);
+    }
+
+    let mut minima: Vec<DistanceMinimum<S>> = Vec::new();
+    // Largest scan value since the last minimum.
+    let mut crest_km = f64::NEG_INFINITY;
+    for (i, &value) in values.iter().enumerate() {
+        crest_km = crest_km.max(value);
+        let before = i.saturating_sub(1);
+        let after = (i + 1).min(scan.len() - 1);
+        if value > values[before] || value > values[after] {
+            continue;
+        }
+        let mut found = DistanceMinimum { distance_km: value, at: scan[i].1.clone() };
+        // A flat stretch has nothing to refine.
+        if value < values[before] || value < values[after] {
+            let refined = golden_section(&state_at, &distance_km, scan[before].0, scan[after].0)?;
+            if refined.distance_km < found.distance_km {
+                found = refined;
+            }
+        }
+        match minima.last_mut() {
+            Some(last)
+                if crest_km - last.distance_km.max(found.distance_km)
+                    < MIN_RISE_BETWEEN_MINIMA_KM =>
+            {
+                if found.distance_km < last.distance_km {
+                    *last = found;
+                    crest_km = value;
+                }
+            }
+            _ => {
+                minima.push(found);
+                crest_km = value;
+            }
+        }
+    }
+    Ok(minima)
+}
+
+/// Find the smallest distance along a path, ends included.
+///
+/// The first one if several are equal. Returns `None` if `scan` is empty. See
+/// [`find_distance_minima`] for the arguments and invariants.
 ///
 /// # Errors
 /// Passes on the first error of `state_at` or `distance_km`.
@@ -70,31 +131,9 @@ pub fn find_minimum_distance<S: Clone, E>(
     state_at: impl Fn(f64) -> Result<S, E>,
     distance_km: impl Fn(&S) -> Result<f64, E>,
 ) -> Result<Option<DistanceMinimum<S>>, E> {
-    let mut values = Vec::with_capacity(scan.len());
-    for (_, state) in scan {
-        values.push(distance_km(state)?);
-    }
-
-    let mut best: Option<DistanceMinimum<S>> = None;
-    let mut keep = |candidate: DistanceMinimum<S>| {
-        if best.as_ref().is_none_or(|b| candidate.distance_km < b.distance_km) {
-            best = Some(candidate);
-        }
-    };
-
-    for (i, &value) in values.iter().enumerate() {
-        let before = i.saturating_sub(1);
-        let after = (i + 1).min(scan.len() - 1);
-        if value > values[before] || value > values[after] {
-            continue;
-        }
-        keep(DistanceMinimum { distance_km: value, at: scan[i].1.clone() });
-        // A flat stretch has nothing to refine.
-        if value < values[before] || value < values[after] {
-            keep(golden_section(&state_at, &distance_km, scan[before].0, scan[after].0)?);
-        }
-    }
-    Ok(best)
+    Ok(find_distance_minima(scan, state_at, distance_km)?
+        .into_iter()
+        .min_by(|a, b| a.distance_km.total_cmp(&b.distance_km)))
 }
 
 /// Golden-section search for a minimum inside `[lo, hi]` (Brent 1973, Ch. 5).
@@ -184,6 +223,43 @@ mod tests {
     fn constant_distance() {
         let found = minimum(&[0.0, 1.0, 2.0, 3.0], |_| 0.3).unwrap();
         assert!((found.distance_km - 0.3).abs() < f64::EPSILON);
+    }
+
+    fn minima(points: &[f64], f: impl Fn(f64) -> f64) -> Vec<f64> {
+        let scan: Vec<(f64, f64)> = points.iter().map(|&x| (x, x)).collect();
+        find_distance_minima(&scan, Ok::<_, Infallible>, |&x| Ok(f(x)))
+            .unwrap()
+            .iter()
+            .map(|m| m.at)
+            .collect()
+    }
+
+    /// Both ends and the middle of `cos(x)` shifted to be lowest there.
+    #[test]
+    fn finds_every_minimum_and_both_ends() {
+        let points: Vec<f64> = (0..=40).map(|i| f64::from(i) * 0.1 * std::f64::consts::PI).collect();
+        let found = minima(&points, |x| 2.0 - x.cos());
+        let expected = [0.0, std::f64::consts::TAU, 2.0 * std::f64::consts::TAU];
+        assert_eq!(found.len(), expected.len(), "{found:?}");
+        for (at, want) in found.iter().zip(expected) {
+            assert!((at - want).abs() < LOCATION_TOL, "{at}, expected {want}");
+        }
+    }
+
+    /// An end where the distance still grows is not a minimum.
+    #[test]
+    fn end_that_recedes_is_not_a_minimum() {
+        assert_eq!(minima(&[0.0, 1.0, 2.0], |x| x).len(), 1);
+        assert_eq!(minima(&[0.0, 1.0, 2.0], |x| 2.0 - x).len(), 1);
+    }
+
+    /// Ripples below the minimum rise are noise, above it they are passes.
+    #[test]
+    fn ripples_of_rounding_size_are_one_minimum() {
+        let points: Vec<f64> = (0..100).map(f64::from).collect();
+        let ripple = |size_km: f64| move |x: f64| 0.5 + size_km * (x * 2.0).sin();
+        assert_eq!(minima(&points, ripple(1.0e-9)).len(), 1);
+        assert!(minima(&points, ripple(1.0e-3)).len() > 10);
     }
 
     #[test]

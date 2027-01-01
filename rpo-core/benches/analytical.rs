@@ -184,15 +184,7 @@ fn bench_assess_cola(c: &mut Criterion) {
         .iter()
         .enumerate()
         .map(|(i, leg)| {
-            find_closest_approaches(
-                &leg.trajectory,
-                &leg.departure_chief_mean,
-                leg.departure_maneuver.epoch,
-                &propagator,
-                &leg.post_departure_roe,
-                i,
-            )
-            .unwrap_or_default()
+            find_closest_approaches(&leg.coast_departure(), leg.tof_s, &propagator, i).unwrap()
         })
         .collect();
 
@@ -242,16 +234,7 @@ fn bench_find_closest_approaches(c: &mut Criterion) {
     let leg = &mission.legs[0];
 
     c.bench_function("find_closest_approaches", |b| {
-        b.iter(|| {
-            find_closest_approaches(
-                &leg.trajectory,
-                &leg.departure_chief_mean,
-                leg.departure_maneuver.epoch,
-                &propagator,
-                &leg.post_departure_roe,
-                0,
-            )
-        });
+        b.iter(|| find_closest_approaches(&leg.coast_departure(), leg.tof_s, &propagator, 0));
     });
 }
 

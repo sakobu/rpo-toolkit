@@ -852,20 +852,17 @@ mod tests {
             .iter()
             .enumerate()
             .map(|(i, leg)| {
-                find_closest_approaches(
-                    &leg.trajectory,
-                    &leg.departure_chief_mean,
-                    leg.departure_maneuver.epoch,
-                    &propagator,
-                    &leg.post_departure_roe,
-                    i,
-                )
+                find_closest_approaches(&leg.coast_departure(), leg.tof_s, &propagator, i)
                 .expect("POCA computation should succeed for test formation")
             })
             .collect();
         let assessment = assess_cola(&mission, &poca, &propagator, &cola_config);
         let maneuvers = match &assessment {
-            ColaAssessment::Avoidance { maneuvers, skipped } if skipped.is_empty() => {
+            ColaAssessment::Avoidance { maneuvers, skipped } => {
+                // The formation starts inside the target distance. That is
+                // reported, and the later pass still gets its burn.
+                assert_eq!(skipped.len(), 1, "only the start: {skipped:?}");
+                assert!(skipped[0].error_message.contains("starts"), "{skipped:?}");
                 maneuvers.clone()
             }
             other => panic!("expected an avoidance burn on the leg, got {other:?}"),
@@ -877,7 +874,9 @@ mod tests {
         let burn_s = (maneuvers[0].epoch - leg_start).to_seconds();
         let first_pass_s = poca[0]
             .iter()
-            .filter(|p| p.distance_km < cola_config.target_distance_km)
+            .filter(|p| {
+                !p.is_at_leg_start() && p.distance_km < cola_config.target_distance_km
+            })
             .map(|p| p.elapsed_s)
             .fold(f64::INFINITY, f64::min);
         assert!(

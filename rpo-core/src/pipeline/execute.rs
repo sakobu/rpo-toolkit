@@ -75,9 +75,8 @@ pub fn compute_free_drift_analysis(
 
 /// Compute refined closest-approach (POCA) for each leg of a waypoint mission.
 ///
-/// For each leg, runs Brent-method refinement on the grid-sampled trajectory
-/// to find exact conjunction time/position/distance. Returns `None` if any
-/// leg fails (non-fatal).
+/// Each leg has at least one: the start and end of a leg count where the
+/// distance grows away from them. Returns `None` if any leg fails (non-fatal).
 #[must_use]
 pub fn compute_poca_analysis(
     mission: &crate::mission::types::WaypointMission,
@@ -85,14 +84,7 @@ pub fn compute_poca_analysis(
 ) -> Option<Vec<Vec<ClosestApproach>>> {
     let mut results = Vec::with_capacity(mission.legs.len());
     for (i, leg) in mission.legs.iter().enumerate() {
-        match find_closest_approaches(
-            &leg.trajectory,
-            &leg.departure_chief_mean,
-            leg.departure_maneuver.epoch,
-            propagator,
-            &leg.post_departure_roe,
-            i,
-        ) {
+        match find_closest_approaches(&leg.coast_departure(), leg.tof_s, propagator, i) {
             Ok(pocas) => results.push(pocas),
             Err(_) => return None,
         }
@@ -103,25 +95,17 @@ pub fn compute_poca_analysis(
 
 /// Compute refined closest-approach (POCA) on free-drift trajectories.
 ///
-/// For each free-drift trajectory, runs bracket detection + Brent refinement
-/// using the pre-departure ROE (the free-drift departure state). Returns
-/// `None` if any leg fails (non-fatal).
+/// Starts from the pre-departure ROE of each leg, because its burn is missed.
+/// Returns `None` if any leg fails (non-fatal).
 #[must_use]
 pub fn compute_free_drift_poca(
-    free_drift: &[FreeDriftAnalysis],
     legs: &[crate::mission::types::ManeuverLeg],
     propagator: &PropagationModel,
 ) -> Option<Vec<Vec<ClosestApproach>>> {
-    let mut results = Vec::with_capacity(free_drift.len());
-    for (i, (fd, leg)) in free_drift.iter().zip(legs.iter()).enumerate() {
-        match find_closest_approaches(
-            &fd.trajectory,
-            &leg.departure_chief_mean,
-            leg.departure_maneuver.epoch,
-            propagator,
-            &leg.pre_departure_roe,
-            i,
-        ) {
+    let mut results = Vec::with_capacity(legs.len());
+    for (i, leg) in legs.iter().enumerate() {
+        let departure = DepartureState { roe: leg.pre_departure_roe, ..leg.coast_departure() };
+        match find_closest_approaches(&departure, leg.tof_s, propagator, i) {
             Ok(pocas) => results.push(pocas),
             Err(_) => return None,
         }
@@ -251,8 +235,8 @@ pub fn compute_safety_analysis(
         compute_poca_analysis(wp_mission, propagator)
     });
 
-    let free_drift_poca = free_drift.as_ref().and_then(|fd| {
-        compute_free_drift_poca(fd, &wp_mission.legs, propagator)
+    let free_drift_poca = free_drift.as_ref().and_then(|_| {
+        compute_free_drift_poca(&wp_mission.legs, propagator)
     });
 
     // COLA: explicit config takes priority; auto-derive from safety thresholds

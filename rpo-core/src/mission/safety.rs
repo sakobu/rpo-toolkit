@@ -27,10 +27,11 @@ use nalgebra::Vector3;
 use serde::{Deserialize, Serialize};
 
 use crate::propagation::propagator::{PropagatedState, PropagationError, PropagationModel};
-use crate::types::{DepartureState, KeplerError, MeanElements, QuasiNonsingularROE};
+use crate::types::{DepartureState, MeanElements, QuasiNonsingularROE};
 
+use super::coast::{distance_3d_km, distance_rc_km, Coast};
 use super::config::SafetyConfig;
-use super::distance_search::{find_minimum_distance, MAX_SCAN_ARC_RAD};
+use super::distance_search::find_minimum_distance;
 use super::types::{ManeuverLeg, OperationalSafety, PassiveSafety, SafetyMetrics};
 
 /// Degenerate e/i vector guard for D'Amico Eq. 2.22 — below this magnitude,
@@ -63,9 +64,6 @@ pub enum SafetyError {
     /// Trajectory slice is empty; cannot analyze safety.
     #[error("trajectory is empty; cannot analyze safety")]
     EmptyTrajectory,
-    /// Chief elements do not describe a closed orbit.
-    #[error(transparent)]
-    Kepler(#[from] KeplerError),
     /// Propagation along the coast failed.
     #[error(transparent)]
     Propagation(#[from] PropagationError),
@@ -301,6 +299,13 @@ pub fn analyze_safety(
 /// # Errors
 /// Returns [`SafetyError::EmptyTrajectory`] if `states` is empty.
 pub fn analyze_passive_safety(states: &[PropagatedState]) -> Result<PassiveSafety, SafetyError> {
+    worst_passive_safety(states)
+}
+
+/// See [`analyze_passive_safety`].
+fn worst_passive_safety<'a>(
+    states: impl IntoIterator<Item = &'a PropagatedState>,
+) -> Result<PassiveSafety, SafetyError> {
     let mut worst: Option<PassiveSafety> = None;
     for state in states {
         let ei = compute_ei_separation(&state.roe, &state.chief_mean);
@@ -338,35 +343,22 @@ pub fn analyze_passive_safety(states: &[PropagatedState]) -> Result<PassiveSafet
 /// no approximation of the motion.
 ///
 /// # Errors
-/// - [`SafetyError::Kepler`] if the chief elements are invalid.
-/// - [`SafetyError::Propagation`] if propagation fails.
+/// Returns [`SafetyError::Propagation`] if the chief elements are invalid or
+/// propagation fails.
 pub fn analyze_coast_safety(
     departure: &DepartureState,
     duration_s: f64,
     propagator: &PropagationModel,
 ) -> Result<SafetyMetrics, SafetyError> {
-    let states = propagator.propagate_with_steps(
-        &departure.roe,
-        &departure.chief,
-        departure.epoch,
-        duration_s,
-        scan_steps(&departure.chief, duration_s)?,
-    )?;
-    let passive = analyze_passive_safety(&states)?;
-
-    let scan: Vec<(f64, PropagatedState)> =
-        states.into_iter().map(|state| (state.elapsed_s, state)).collect();
-    let state_at = |elapsed_s: f64| {
-        propagator
-            .propagate(&departure.roe, &departure.chief, departure.epoch, elapsed_s)
-            .map_err(SafetyError::from)
-    };
-    let in_3d = find_minimum_distance(&scan, state_at, |s| Ok(s.ric.position_ric_km.norm()))?
-        .ok_or(SafetyError::EmptyTrajectory)?;
-    let in_rc = find_minimum_distance(&scan, state_at, |s| {
-        Ok(s.ric.position_ric_km.x.hypot(s.ric.position_ric_km.z))
-    })?
-    .ok_or(SafetyError::EmptyTrajectory)?;
+    let coast = Coast { departure: *departure, duration_s, propagator };
+    let scan = coast.scan()?;
+    let passive = worst_passive_safety(scan.iter().map(|(_, state)| state))?;
+    let in_3d =
+        find_minimum_distance(&scan, |t| coast.state_at(t), |s| Ok(distance_3d_km(s)))?
+            .ok_or(SafetyError::EmptyTrajectory)?;
+    let in_rc =
+        find_minimum_distance(&scan, |t| coast.state_at(t), |s| Ok(distance_rc_km(s)))?
+            .ok_or(SafetyError::EmptyTrajectory)?;
 
     Ok(SafetyMetrics {
         operational: OperationalSafety {
@@ -381,19 +373,6 @@ pub fn analyze_coast_safety(
         },
         passive,
     })
-}
-
-/// Number of scan steps that keeps the chief within [`MAX_SCAN_ARC_RAD`] per
-/// step, at the angular rate of its perigee `n (1 + e)^2 / (1 - e^2)^(3/2)`.
-fn scan_steps(chief: &MeanElements, duration_s: f64) -> Result<usize, SafetyError> {
-    chief.validate()?;
-    let perigee_rate_rad_s =
-        chief.mean_motion()? * (1.0 + chief.e).powi(2) / (1.0 - chief.e * chief.e).powf(1.5);
-    let steps = (perigee_rate_rad_s * duration_s / MAX_SCAN_ARC_RAD).ceil().max(1.0);
-    // f64 -> usize: positive whole number; the cast saturates, and propagation
-    // rejects step counts above u32::MAX.
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    Ok(steps as usize)
 }
 
 /// Worst-case safety metrics over all legs of a mission.
@@ -414,12 +393,7 @@ pub fn analyze_mission_safety(
     let mut worst: Option<SafetyMetrics> = None;
     let mut leg_start_s = 0.0;
     for (leg_index, leg) in legs.iter().enumerate() {
-        let departure = DepartureState {
-            roe: leg.post_departure_roe,
-            chief: leg.departure_chief_mean,
-            epoch: leg.departure_maneuver.epoch,
-        };
-        let mut on_leg = analyze_coast_safety(&departure, leg.tof_s, propagator)?;
+        let mut on_leg = analyze_coast_safety(&leg.coast_departure(), leg.tof_s, propagator)?;
         on_leg.operational.min_rc_leg_index = leg_index;
         on_leg.operational.min_3d_leg_index = leg_index;
         on_leg.operational.min_rc_elapsed_s += leg_start_s;

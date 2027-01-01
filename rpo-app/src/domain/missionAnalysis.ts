@@ -48,8 +48,7 @@ export type LegApproach = {
   distanceKm: number;
   positionRicKm: RicKm;
   elapsedS: number;
-  /// A leg that only closes or only opens is nearest at one of its ends, where
-  /// the engine reports no refined approach.
+  /// The leg is nearest at its start or end, not at a pass in between.
   atLegEnd: boolean;
   isMissionMinimum: boolean;
 };
@@ -62,33 +61,22 @@ const nearest = (approaches: readonly ClosestApproach[]): ClosestApproach | null
 
 type Candidate = Omit<LegApproach, 'isMissionMinimum'>;
 
-function nearestOnArc(
-  trajectory: readonly PropagatedState[],
-  refined: readonly ClosestApproach[],
+// Leg times are sums of floats, so the end is not hit exactly.
+const LEG_END_TOLERANCE_S = 1e-3;
+
+function toCandidate(
+  approaches: readonly ClosestApproach[] | undefined,
+  tofS: number,
 ): Candidate | null {
-  const sampled: Candidate[] = trajectory.map((s, i) => ({
-    distanceKm: vectorMag(s.ric.position_ric_km),
-    positionRicKm: s.ric.position_ric_km,
-    elapsedS: s.elapsed_s,
-    atLegEnd: i === 0 || i === trajectory.length - 1,
-  }));
-  const interior = nearest(refined);
-  const candidates: Candidate[] = [
-    ...(interior
-      ? [
-          {
-            distanceKm: interior.distance_km,
-            positionRicKm: interior.position_ric_km,
-            elapsedS: interior.elapsed_s,
-            atLegEnd: false,
-          },
-        ]
-      : []),
-    ...sampled,
-  ];
-  return candidates.reduce<Candidate | null>(
-    (best, c) => (best === null || c.distanceKm < best.distanceKm ? c : best),
-    null,
+  const closest = nearest(approaches ?? []);
+  return (
+    closest && {
+      distanceKm: closest.distance_km,
+      positionRicKm: closest.position_ric_km,
+      elapsedS: closest.elapsed_s,
+      atLegEnd:
+        closest.elapsed_s < LEG_END_TOLERANCE_S || closest.elapsed_s > tofS - LEG_END_TOLERANCE_S,
+    }
   );
 }
 
@@ -103,7 +91,7 @@ export const legApproaches = (
   mission: WaypointMission,
   safety: SafetyAnalysis,
 ): (LegApproach | null)[] =>
-  flagMinimum(mission.legs.map((leg, i) => nearestOnArc(leg.trajectory, safety.poca?.[i] ?? [])));
+  flagMinimum(mission.legs.map((leg, i) => toCandidate(safety.poca?.[i], leg.tof_s)));
 
 // ─── Missed burns ──────────────────────────────────────────────────────────
 
@@ -125,7 +113,7 @@ const driftPerOrbitKm = (drift: FreeDriftAnalysis, leg: ManeuverLeg): number =>
 export function missedBurns(mission: WaypointMission, safety: SafetyAnalysis): MissedBurn[] {
   const drifts = safety.free_drift ?? [];
   const approaches = flagMinimum(
-    drifts.map((d, i) => nearestOnArc(d.trajectory, safety.free_drift_poca?.[i] ?? [])),
+    drifts.map((_, i) => toCandidate(safety.free_drift_poca?.[i], mission.legs[i].tof_s)),
   );
   return drifts.map((drift, i) => ({
     approach: approaches[i],

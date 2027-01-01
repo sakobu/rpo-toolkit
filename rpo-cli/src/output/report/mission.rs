@@ -72,7 +72,7 @@ pub fn mission_to_markdown(
     }
 
     if let Some(ref poca) = output.safety.poca {
-        free_drift::write_poca_section(&mut out, "Closest Approach (Brent-refined)", poca);
+        free_drift::write_poca_section(&mut out, "Closest Approach", poca);
     }
 
     if let Some(ref fd) = output.safety.free_drift {
@@ -82,7 +82,7 @@ pub fn mission_to_markdown(
     if let Some(ref fd_poca) = output.safety.free_drift_poca {
         free_drift::write_poca_section(
             &mut out,
-            "Free-Drift Closest Approach (Brent-refined)",
+            "Free-Drift Closest Approach",
             fd_poca,
         );
     }
@@ -245,7 +245,7 @@ mod tests {
         let (input, output) = load_example_mission();
         let md = mission_to_markdown(&output, &input, false);
         assert!(md.contains("No avoidance burn was found"), "got:\n{md}");
-        assert!(md.contains("| 3 | no burn location comes up before the pass"), "got:\n{md}");
+        assert!(md.contains("| 3 | no burn location comes up in time for the pass"), "got:\n{md}");
         assert!(!md.contains("No POCA violations requiring avoidance"), "got:\n{md}");
         assert!(!md.contains("(0 burns)"), "got:\n{md}");
     }

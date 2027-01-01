@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::propagation::lambert::LambertTransfer;
 use crate::propagation::propagator::PropagatedState;
 use crate::propagation::covariance::types::MissionCovarianceReport;
-use crate::types::{MeanElements, MissionEclipseData, QuasiNonsingularROE, RICState, SpacecraftConfig};
+use crate::types::{DepartureState, MeanElements, MissionEclipseData, QuasiNonsingularROE, RICState, SpacecraftConfig};
 
 /// Serde helper: skip serialization when a `bool` is `false`.
 ///
@@ -177,6 +177,18 @@ pub struct ManeuverLeg {
     pub iterations: u32,
     /// Final position error after convergence (km)
     pub position_error_km: f64,
+}
+
+impl ManeuverLeg {
+    /// State at the start of the leg's coast, after the departure burn.
+    #[must_use]
+    pub fn coast_departure(&self) -> DepartureState {
+        DepartureState {
+            roe: self.post_departure_roe,
+            chief: self.departure_chief_mean,
+            epoch: self.departure_maneuver.epoch,
+        }
+    }
 }
 
 /// A complete waypoint-based mission plan.

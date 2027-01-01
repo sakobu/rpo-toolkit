@@ -246,7 +246,7 @@ resample_leg_trajectory(leg: ManeuverLeg, n_steps: number, propagator: Propagato
 
 `compute_transit_safety` returns the e/i separation profile along every coast arc, resampling legs that span too many orbits for their step count. A leg that cannot be assessed is `undefined`.
 
-`compute_poca_analysis` refines closest-approach distances for all legs using Brent's method. Returns `undefined` if any leg computation fails.
+`compute_poca_analysis` finds every closest approach of each leg on the continuous path, nearest first. The start and end of a leg count where the distance grows away from them, so each leg has at least one. Returns `undefined` if any leg computation fails.
 
 `resample_leg_trajectory` re-propagates a single leg at a different step count, useful for visualization at higher or lower resolution.
 

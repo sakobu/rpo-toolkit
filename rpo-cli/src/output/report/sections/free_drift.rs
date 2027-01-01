@@ -96,15 +96,9 @@ pub(crate) fn write_poca_section(
 ) {
     let _ = writeln!(out, "## {title}\n");
     for (leg_idx, pocas) in poca_per_leg.iter().enumerate() {
-        if pocas.is_empty() {
-            let _ = writeln!(
-                out,
-                "**Leg {}**: no close approach (diverging)\n",
-                leg_idx + 1,
-            );
+        let Some(closest) = pocas.first() else {
             continue;
-        }
-        let closest = &pocas[0];
+        };
         let marker = if closest.is_global_minimum {
             " (global min)"
         } else {
