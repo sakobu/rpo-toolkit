@@ -87,7 +87,7 @@ const SETTLE_MS = 300;
 // the same inputs, so keep what the server already answered.
 const answered = new Map<string, DragConfig>();
 
-/// The server runs one job per connection and drops the previous one when a
+/// The server runs one job per connection and cancels the previous one when a
 /// new one arrives. Validate and Monte Carlo take priority over the estimate.
 const canSend = (): boolean =>
   useConnection.getState().connection.status === 'IDLE' && !selectIsAnyRunning(useRuns.getState());

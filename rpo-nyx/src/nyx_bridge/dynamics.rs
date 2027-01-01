@@ -1,7 +1,7 @@
 //! Force model construction and density-model-free (DMF) drag rate extraction.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 
 use anise::constants::celestial_objects::{MOON, SUN};
 use anise::constants::frames::IAU_EARTH_FRAME;
@@ -16,14 +16,13 @@ use rpo_core::propagation::propagator::DragConfig;
 use rpo_core::types::{SpacecraftConfig, StateVector};
 
 use super::errors::NyxBridgeError;
-use super::propagate::nyx_propagate_segment;
+use super::propagate::{nyx_propagate_segment, propagate_final_state};
+use crate::run_control::check_cancel;
 
 /// Threshold below which extracted DMF rates are treated as numerical noise
 /// and replaced with zero. For ISS-like orbits with identical ballistic
 /// coefficients, residual rates from numerical integration are O(1e-16).
 const DMF_NOISE_THRESHOLD: f64 = 1.0e-15;
-/// Fixed propagation chunk for cooperative cancellation checks.
-const DMF_CANCEL_CHECK_STEP_S: f64 = 120.0;
 
 /// Extract density-model-free (DMF) drag rates by running a short nyx simulation.
 ///
@@ -99,9 +98,9 @@ pub fn extract_dmf_rates(
 /// Extract DMF drag rates with cooperative cancellation support.
 ///
 /// Identical algorithm to [`extract_dmf_rates`], but chief and deputy are
-/// propagated sequentially in `DMF_CANCEL_CHECK_STEP_S` chunks instead of
-/// in parallel via `rayon::join`. This trades ~2× wall-clock time for
-/// responsive cancellation — the flag is checked between every chunk.
+/// propagated sequentially in short steps (`propagate_final_state`) instead
+/// of in parallel via `rayon::join`. This trades ~2× wall-clock time for
+/// responsive cancellation — the flag is checked after every step.
 ///
 /// # Errors
 /// Returns [`NyxBridgeError::Cancelled`] if `cancel` is set during execution,
@@ -115,9 +114,7 @@ pub fn extract_dmf_rates_with_cancel(
     almanac: &Arc<Almanac>,
     cancel: &AtomicBool,
 ) -> Result<DragConfig, NyxBridgeError> {
-    if cancel.load(Ordering::Relaxed) {
-        return Err(NyxBridgeError::Cancelled);
-    }
+    check_cancel(cancel)?;
 
     // Compute initial ROE
     let chief_mean_0 = state_to_mean(chief_initial)?;
@@ -131,56 +128,26 @@ pub fn extract_dmf_rates_with_cancel(
     // Build dynamics once; clone is cheap (Arc ref-count bumps).
     let dynamics = build_full_physics_dynamics(almanac)?;
 
-    // Sequential chunked propagation for responsive cancellation.
-    let chief_final = propagate_final_state_with_cancel(
+    // Sequential stepwise propagation for responsive cancellation.
+    let on_step = |_| check_cancel(cancel);
+    let chief_final = propagate_final_state(
         chief_initial,
         duration,
         chief_config,
         &dynamics,
         almanac,
-        cancel,
+        &on_step,
     )?;
-    let deputy_final = propagate_final_state_with_cancel(
+    let deputy_final = propagate_final_state(
         deputy_initial,
         duration,
         deputy_config,
         &dynamics,
         almanac,
-        cancel,
+        &on_step,
     )?;
 
-    if cancel.load(Ordering::Relaxed) {
-        return Err(NyxBridgeError::Cancelled);
-    }
-
     compute_drag_rates(&roe_0, &chief_final, &deputy_final, duration)
-}
-
-fn propagate_final_state_with_cancel(
-    initial: &StateVector,
-    duration_s: f64,
-    config: &SpacecraftConfig,
-    dynamics: &SpacecraftDynamics,
-    almanac: &Arc<Almanac>,
-    cancel: &AtomicBool,
-) -> Result<StateVector, NyxBridgeError> {
-    let mut current = *initial;
-    let mut elapsed_s = 0.0_f64;
-
-    while elapsed_s < duration_s {
-        if cancel.load(Ordering::Relaxed) {
-            return Err(NyxBridgeError::Cancelled);
-        }
-
-        let remaining_s = duration_s - elapsed_s;
-        let step_s = remaining_s.min(DMF_CANCEL_CHECK_STEP_S);
-        let result = nyx_propagate_segment(&current, step_s, 0, config, dynamics.clone(), almanac)?;
-        let final_state = result.last().ok_or(NyxBridgeError::EmptyResult)?;
-        current = final_state.state;
-        elapsed_s += step_s;
-    }
-
-    Ok(current)
 }
 
 /// Compute drag rates from initial ROE and propagated final states.

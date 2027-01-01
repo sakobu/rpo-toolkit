@@ -21,6 +21,9 @@
 // Primitives -- direct nyx-space wrappers, no internal dependencies.
 pub mod nyx_bridge;
 
+// Progress and cancellation of long runs, used by the orchestration layers.
+pub mod run_control;
+
 // Utilities -- internal support, used by orchestration layers.
 pub(crate) mod statistics;
 

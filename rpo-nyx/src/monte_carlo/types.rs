@@ -1,7 +1,6 @@
-//! Server-only Monte Carlo input types: control hooks and bundled inputs.
+//! Server-only Monte Carlo input types.
 
 use std::fmt;
-use std::sync::atomic::{AtomicBool, AtomicU32};
 use std::sync::Arc;
 
 use anise::prelude::Almanac;
@@ -14,18 +13,7 @@ use nalgebra::Vector3;
 use rpo_core::propagation::propagator::{PropagatedState, PropagationModel};
 use rpo_core::types::{SpacecraftConfig, StateVector};
 
-/// Optional progress/cancel hooks for external callers (e.g., API server).
-///
-/// - `progress`: incremented per completed sample (poll for progress fraction)
-/// - `cancel`: set to `true` to request cooperative cancellation
-///
-/// Not `Serialize`/`Deserialize` — runtime-only coordination.
-pub struct MonteCarloControl {
-    /// Incremented per completed sample. Poll to compute fraction: `progress.load() / num_samples`.
-    pub progress: Arc<AtomicU32>,
-    /// Set to `true` to request cancellation. Checked before each sample's nyx propagation.
-    pub cancel: Arc<AtomicBool>,
-}
+use crate::run_control::RunControl;
 
 /// Bundled inputs for Monte Carlo ensemble analysis.
 ///
@@ -55,8 +43,8 @@ pub struct MonteCarloInput<'a> {
     pub almanac: &'a Arc<Almanac>,
     /// Optional covariance predictions for validation comparison.
     pub covariance_report: Option<&'a MissionCovarianceReport>,
-    /// Optional progress/cancel hooks (API server use). `None` for CLI/test callers.
-    pub control: Option<&'a MonteCarloControl>,
+    /// Progress reports and cancellation, for callers that follow the run.
+    pub control: Option<&'a RunControl<'a>>,
 }
 
 /// Lightweight trajectory summary projected from a full MC sample trajectory.

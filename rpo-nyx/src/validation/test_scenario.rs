@@ -242,6 +242,7 @@ pub(super) fn validate_planned(
         cola: input.cola_input,
         almanac: &ctx.almanac,
         dynamics: &dynamics,
+        control: None,
     };
     super::validate_mission_nyx(&pipeline)
         .expect("validation should succeed")
@@ -516,5 +517,6 @@ pub(super) fn leg_propagation_ctx_from_scenario<'a>(
         deputy_config,
         almanac: &ctx.almanac,
         dynamics,
+        meter: &crate::run_control::UNTRACKED,
     }
 }

@@ -24,8 +24,10 @@ use rpo_core::types::{DepartureState, SpacecraftConfig, StateVector};
 use nyx_space::md::prelude::SpacecraftDynamics;
 
 use crate::nyx_bridge::{
-    apply_impulse, nyx_propagate_segment, pair_samples, sample_plan, FlownSafetySamples, SamplePlan,
+    apply_impulse, pair_samples, propagate_segment_stepwise, sample_plan, FlownSafetySamples,
+    SamplePlan,
 };
+use crate::run_control::FlightMeter;
 
 use super::sampling::{disperse_maneuver, sample_distribution};
 use super::statistics::{compute_dispersion_envelope, require_percentile_stats};
@@ -171,6 +173,7 @@ fn propagate_dispersed_legs<R: Rng>(
     sample_deputy_config: &SpacecraftConfig,
     rng: &mut R,
     dynamics: &SpacecraftDynamics,
+    meter: &FlightMeter<'_>,
 ) -> Result<LegPropagationResult, MonteCarloError> {
     let maneuver_disp = input.config.dispersions.maneuver.as_ref();
     let traj_steps = input.config.trajectory_steps;
@@ -181,6 +184,7 @@ fn propagate_dispersed_legs<R: Rng>(
     let mut waypoint_miss_km = Vec::with_capacity(active_mission.legs.len());
     let mut elapsed_total_s = 0.0_f64;
     let mut safety_samples = FlownSafetySamples::default();
+    let on_step = |step_s| meter.advance(step_s);
 
     for leg in &active_mission.legs {
         // Apply dispersed departure Δv
@@ -194,21 +198,23 @@ fn propagate_dispersed_legs<R: Rng>(
 
         // Propagate chief + deputy through this leg
         let SamplePlan { n_flown, reported } = sample_plan(&chief_state, leg.tof_s, traj_steps);
-        let chief_traj = nyx_propagate_segment(
+        let chief_traj = propagate_segment_stepwise(
             &chief_state,
             leg.tof_s,
             n_flown,
             input.chief_config,
             dynamics.clone(),
             input.almanac,
+            &on_step,
         )?;
-        let deputy_traj = nyx_propagate_segment(
+        let deputy_traj = propagate_segment_stepwise(
             &deputy_state,
             leg.tof_s,
             n_flown,
             sample_deputy_config,
             dynamics.clone(),
             input.almanac,
+            &on_step,
         )?;
 
         safety_samples.push_leg(pair_samples(&chief_traj, &deputy_traj, elapsed_total_s), &reported);
@@ -271,6 +277,7 @@ pub(crate) fn run_single_sample(
     index: u32,
     master_seed: u64,
     dynamics: &SpacecraftDynamics,
+    meter: &FlightMeter<'_>,
 ) -> Result<SampleOutput, MonteCarloError> {
     let config = input.config;
     let mut rng = ChaCha20Rng::seed_from_u64(master_seed.wrapping_add(u64::from(index)));
@@ -317,6 +324,7 @@ pub(crate) fn run_single_sample(
         &sample_deputy_config,
         &mut rng,
         dynamics,
+        meter,
     )?;
 
     // Phase 5: Safety analysis + result packaging

@@ -83,6 +83,7 @@ pub fn run(
         cola: &cola_input,
         almanac: &plan.almanac,
         dynamics: &dynamics,
+        control: None,
     };
     let report = validate_mission_nyx(&pipeline)?;
 

@@ -135,14 +135,12 @@ Response: `progress` (0 or more), then `monte_carlo_result`
 
 ### cancel
 
-Cancel the active background job, whichever request started it. If no job is active, the server still acknowledges with `cancelled`.
+Cancel a background job. If that job is not running, for example because it has just finished, the server still replies with `cancelled`, and a job started by another request keeps running.
 
 | Field        | Type       | Required | Description                    |
 | ------------ | ---------- | -------- | ------------------------------ |
 | `type`       | `"cancel"` | yes      | Message discriminator          |
-| `request_id` | `u64`      | yes      | Echoed in `cancelled`          |
-
-`request_id` does not select a job. Send the ID of the job being cancelled, so that the reply can be matched to it.
+| `request_id` | `u64`      | yes      | ID of the request to cancel    |
 
 Response: `cancelled`
 
@@ -182,15 +180,17 @@ Monte Carlo ensemble report. Response to `run_mc`.
 
 ### progress
 
-Streamed during long-running operations (`validate`, `run_mc`). Fire-and-forget -- progress updates may be dropped if the internal buffer is full.
+Streamed during long-running operations (`validate`, `run_mc`), at most ten times per second. Each message is the latest state, so a slow connection skips intermediate ones.
+
+`fraction` is the simulated flight time of both spacecraft divided by the total for the run. It never decreases. Evaluating the flown path comes after the last step, and a run can end below 1.0 when a part is not flown, so wait for the result message to know that the job has ended.
 
 | Field        | Type                | Description                                                 |
 | ------------ | ------------------- | ----------------------------------------------------------- |
 | `type`       | `"progress"`        | Message discriminator                                       |
 | `request_id` | `u64`               | Correlation ID of the operation in progress                 |
 | `phase`      | `string`            | `"validate"` or `"mc"`                                      |
-| `detail`     | `string` or omitted | Human-readable detail (e.g., `"Running nyx validation..."`) |
-| `fraction`   | `number` or omitted | Completion fraction, 0.0 to 1.0                             |
+| `detail`     | `string`            | Human-readable status (e.g., `"Flying leg 2 of 3"`)         |
+| `fraction`   | `number`            | Completion fraction, 0.0 to 1.0                             |
 
 ### error
 
@@ -206,12 +206,12 @@ Error response for any operation.
 
 ### cancelled
 
-Confirmation that a background job was cancelled. Response to `cancel`.
+Final response to a request whose job was cancelled, or replaced by a new one. The computation has stopped when this is sent.
 
 | Field        | Type          | Description                               |
 | ------------ | ------------- | ----------------------------------------- |
 | `type`       | `"cancelled"` | Message discriminator                     |
-| `request_id` | `u64`         | The `request_id` of the `cancel` message  |
+| `request_id` | `u64`         | The request that was cancelled            |
 
 ### heartbeat
 
@@ -233,6 +233,7 @@ All error codes are lowercase `snake_case` strings.
 | `monte_carlo_error` | Monte Carlo execution error                       |
 | `invalid_input`     | Malformed JSON, missing fields, bad values        |
 | `cancelled`         | Reserved. Cancellation is reported by a `cancelled` message, not an `error` |
+| `internal_error`    | The computation crashed (a bug in the server)     |
 
 `invalid_input` covers every message the server cannot read, including a missing field or an unknown `type`. These errors have no `request_id`, even if the message contained one, and always carry this `detail`:
 
@@ -249,8 +250,9 @@ The other errors carry the `request_id` of the job that failed and no `detail`.
 
 - Every request except `cancel` is a background job (`extract_drag`, `validate`, `run_mc`).
 - Only one background job runs at a time per connection.
-- Sending a new background request automatically cancels the active job. The server sends nothing for the replaced job, so the client must stop waiting for it.
-- `cancel` is acknowledged at once, and the result of the cancelled job is never sent. The computation itself stops cooperatively: `extract_drag` checks between propagation chunks and `run_mc` before each sample, while a `validate` that has started runs to the end in the background.
+- Every background request gets exactly one final response: its result, `error` or `cancelled`. Nothing is sent for it afterwards.
+- Sending a new background request cancels the active job. The server answers the replaced request with `cancelled` and then starts the new job.
+- Cancellation is cooperative. The computation checks for it after every propagation step, so it stops within a fraction of a second while it is flying, and `cancelled` is sent once it has stopped.
 - `heartbeat` messages are sent every 30 seconds during background jobs to keep the connection alive through proxies.
 - When the connection closes, any active background job is cancelled.
 
@@ -364,10 +366,10 @@ Request:
 Response stream:
 
 ```json
-{"type": "progress", "request_id": 3, "phase": "validate", "detail": "Starting validation...", "fraction": 0.0}
-{"type": "progress", "request_id": 3, "phase": "validate", "detail": "Running nyx validation...", "fraction": 0.1}
+{"type": "progress", "request_id": 3, "phase": "validate", "detail": "Flying leg 1 of 3", "fraction": 0.04}
+{"type": "progress", "request_id": 3, "phase": "validate", "detail": "Flying leg 2 of 3", "fraction": 0.51}
 {"type": "heartbeat", "seq": 1}
-{"type": "progress", "request_id": 3, "phase": "validate", "detail": "Validation complete", "fraction": 1.0}
+{"type": "progress", "request_id": 3, "phase": "validate", "detail": "Flying leg 3 of 3", "fraction": 0.98}
 {"type": "validation_result", "request_id": 3, "report": { "...": "ValidationReport" }}
 ```
 
@@ -412,10 +414,10 @@ Malformed JSON (no `request_id` available):
 During a long validation or MC run, the client may see interleaved progress and heartbeat messages:
 
 ```json
-{"type": "progress", "request_id": 3, "phase": "validate", "detail": "Starting validation...", "fraction": 0.0}
-{"type": "progress", "request_id": 3, "phase": "validate", "detail": "Running nyx validation...", "fraction": 0.1}
+{"type": "progress", "request_id": 3, "phase": "validate", "detail": "Flying leg 1 of 3", "fraction": 0.04}
+{"type": "progress", "request_id": 3, "phase": "validate", "detail": "Flying leg 2 of 3", "fraction": 0.51}
 {"type": "heartbeat", "seq": 1}
 {"type": "heartbeat", "seq": 2}
-{"type": "progress", "request_id": 3, "phase": "validate", "detail": "Validation complete", "fraction": 1.0}
+{"type": "progress", "request_id": 3, "phase": "validate", "detail": "Flying leg 3 of 3", "fraction": 0.98}
 {"type": "validation_result", "request_id": 3, "report": { "...": "..." }}
 ```

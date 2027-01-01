@@ -42,6 +42,7 @@ export const SERVER_ERROR_CODES = [
   'monte_carlo_error',
   'invalid_input',
   'cancelled',
+  'internal_error',
 ] as const;
 
 export type ServerErrorCode = (typeof SERVER_ERROR_CODES)[number] | 'connection_lost';
@@ -131,8 +132,8 @@ export type ProgressMsg = {
   type: 'progress';
   request_id: number;
   phase: ProgressPhase;
-  detail?: string;
-  fraction?: number;
+  detail: string;
+  fraction: number;
 };
 
 export type ErrorMsg = {
@@ -197,8 +198,8 @@ const progressSchema = S.object({
   type: S.required(S.literal('progress')),
   request_id: S.required(S.number()),
   phase: S.required(S.stringEnum<ProgressPhase>([...PROGRESS_PHASES], 'unknown progress phase')),
-  detail: S.optional(S.string()),
-  fraction: S.optional(S.number()),
+  detail: S.required(S.string()),
+  fraction: S.required(S.number()),
 });
 
 const errorSchema = S.object({
