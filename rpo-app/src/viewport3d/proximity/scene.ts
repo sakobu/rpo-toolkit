@@ -2,7 +2,7 @@ import { match, type Result } from '@railway-ts/pipelines/result';
 
 import type { WasmError } from 'rpo-wasm';
 
-import type { StateVectorInput } from '@/schemas/stateVector';
+import type { StateVectorInput } from '@/domain/stateVector';
 import type { Vec3 } from '@/viewport3d/types';
 import { moonPositionEciKm, sunPositionEciKm } from '@/wasm/ephemeris';
 import { eciToRicDcm, eciToRicRelativeState } from '@/wasm/ric';

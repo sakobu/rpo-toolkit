@@ -1,7 +1,7 @@
 import { curry, pipe } from '@railway-ts/pipelines/composition';
 
+import type { SpacecraftConfig } from '@/domain/spacecraft';
 import type { Vehicle } from '@/domain/vehicle';
-import type { SpacecraftConfig } from '@/schemas/spacecraft';
 
 import type { SpacecraftProps } from '../types';
 

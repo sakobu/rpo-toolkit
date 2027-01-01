@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { devtools } from 'zustand/middleware';
 
-import type { ServerError } from '@/schemas/wsProtocol';
+import type { ServerError } from '@/ws/wsProtocol';
 
 export type ConnectionStatus =
   | { status: 'DISCONNECTED' }

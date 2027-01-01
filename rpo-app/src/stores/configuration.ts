@@ -1,8 +1,8 @@
 import { create } from 'zustand';
 import { devtools, subscribeWithSelector } from 'zustand/middleware';
 
-import type { SpacecraftConfig } from '@/schemas/spacecraft';
-import type { StateVectorInput } from '@/schemas/stateVector';
+import type { SpacecraftConfig } from '@/domain/spacecraft';
+import type { StateVectorInput } from '@/domain/stateVector';
 
 export type VehicleState = {
   values: SpacecraftConfig;

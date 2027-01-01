@@ -1,6 +1,6 @@
 import { match } from '@railway-ts/pipelines/result';
 
-import type { StateVectorInput } from '@/schemas/stateVector';
+import type { StateVectorInput } from '@/domain/stateVector';
 import type { Vec3 } from '@/viewport3d/types';
 import { earthRotationAngleRad } from '@/wasm/earth';
 import { sunPositionEciKm } from '@/wasm/ephemeris';

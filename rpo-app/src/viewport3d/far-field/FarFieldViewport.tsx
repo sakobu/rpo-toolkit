@@ -3,7 +3,7 @@ import { OrbitControls } from '@react-three/drei';
 import { Canvas } from '@react-three/fiber';
 import { useShallow } from 'zustand/react/shallow';
 
-import { PRESETS, type SpacecraftConfig } from '@/schemas/spacecraft';
+import { PRESETS, type SpacecraftConfig } from '@/domain/spacecraft';
 import { loadedVector, useConfig } from '@/stores/configuration';
 
 import { CHIEF_ORBIT_COLOR, DEPUTY_ORBIT_COLOR } from './constants';

@@ -8,7 +8,7 @@ import {
 } from '@railway-ts/pipelines/result';
 import { validate, type ValidationError } from '@railway-ts/pipelines/schema';
 
-import { type StateVectorInput, stateVectorSchema } from '@/schemas/stateVector';
+import { type StateVectorInput, stateVectorSchema } from '@/domain/stateVector';
 
 export function loadStateVectorFromFile(file: File): Promise<Result<StateVectorInput, string>> {
   return pipeAsync(

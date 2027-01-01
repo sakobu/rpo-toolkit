@@ -1,6 +1,7 @@
 import { err, match, ok, type Result } from '@railway-ts/pipelines/result';
 import { validate } from '@railway-ts/pipelines/schema';
 
+import { useConnection } from '@/ws/connection';
 import {
   type CancelMsg,
   type ClientMessage,
@@ -8,8 +9,7 @@ import {
   type ServerError,
   type ServerMessage,
   serverMessageSchema,
-} from '@/schemas/wsProtocol';
-import { useConnection } from '@/stores/connection';
+} from '@/ws/wsProtocol';
 
 // ─── Tunable values ────────────────────────────────────────────────────────
 

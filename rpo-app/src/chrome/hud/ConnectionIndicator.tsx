@@ -1,5 +1,5 @@
-import { type ConnectionStatus, useConnection } from '@/stores/connection';
 import { Chip, type Tone } from '@/ui/Chip';
+import { type ConnectionStatus, useConnection } from '@/ws/connection';
 
 function toneFor(status: ConnectionStatus, heartbeatWarning: boolean): Tone {
   if (heartbeatWarning && status.status === 'BUSY') return 'hold';

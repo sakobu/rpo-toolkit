@@ -2,13 +2,13 @@ import { useState } from 'react';
 import { Plus } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 
-import { EditConfigButton } from '@/chrome/EditConfigButton';
-import { SafetyRequirementsForm } from '@/chrome/sidebar/SafetyRequirementsForm';
+import { EditConfigButton } from '@/chrome/sidebar/EditConfigButton';
 import {
   ALIGNMENT_LABELS,
   type AlignmentValue,
   DEFAULT_SAFETY_REQUIREMENTS,
-} from '@/schemas/safetyRequirements';
+} from '@/features/safety/safetyRequirements';
+import { SafetyRequirementsForm } from '@/features/safety/SafetyRequirementsForm';
 import { useConfig } from '@/stores/configuration';
 import { selectEnrichment, selectProximityConfig, usePlanner } from '@/stores/planner';
 import { Caps } from '@/ui/Caps';

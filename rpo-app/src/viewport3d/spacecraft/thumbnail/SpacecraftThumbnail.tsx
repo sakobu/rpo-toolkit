@@ -1,7 +1,7 @@
 import { Canvas } from '@react-three/fiber';
 
+import type { SpacecraftConfig } from '@/domain/spacecraft';
 import type { Vehicle } from '@/domain/vehicle';
-import type { SpacecraftConfig } from '@/schemas/spacecraft';
 
 import { configToSpacecraftProps } from '../config/configToProps';
 
