@@ -45,16 +45,9 @@ export const NO_MARKERS: MissionMarkers = { stops: [], pocas: [], burns: [], lon
 
 const at = (elapsedS: number): string => `T+ ${formatDurationShort(elapsedS)}`;
 
-/// The total delta-v counts the arrival and the departure burn on their own, so
-/// it is named here wherever it differs from the burn that is drawn.
-function burnLines(burn: StopBurn): string[] {
-  const { arrivalDvKmS, departureDvKmS, combinedDvKmS, countedDvKmS } = burn;
-  if (arrivalDvKmS === 0 || departureDvKmS === 0) return [`Δv ${formatDvKmS(combinedDvKmS)}`];
-  return [
-    `Combined Δv ${formatDvKmS(combinedDvKmS)}`,
-    `Arrival Δv ${formatDvKmS(arrivalDvKmS)}, departure Δv ${formatDvKmS(departureDvKmS)}`,
-    `Counts as ${formatDvKmS(countedDvKmS)} in total Δv`,
-  ];
+function burnLines({ arrivalDvKmS, departureDvKmS, dvKmS }: StopBurn): string[] {
+  const parts = `Arrival Δv ${formatDvKmS(arrivalDvKmS)}, departure Δv ${formatDvKmS(departureDvKmS)}`;
+  return [`Δv ${formatDvKmS(dvKmS)}`, ...(arrivalDvKmS > 0 && departureDvKmS > 0 ? [parts] : [])];
 }
 
 const toDirection = ([r, i, c]: Vec3, magnitude: number): Vec3 => [
@@ -79,8 +72,8 @@ const toPlannedArrow = (burn: StopBurn): BurnArrow => ({
   key: stopName(burn.stop),
   kind: 'planned',
   positionRicM: ricKmToM(burn.positionRicKm),
-  directionRic: toDirection(burn.combinedDvRicKmS, burn.combinedDvKmS),
-  dvKmS: burn.combinedDvKmS,
+  directionRic: toDirection(burn.dvRicKmS, burn.dvKmS),
+  dvKmS: burn.dvKmS,
   info: {
     title: `${stopName(burn.stop)} burn`,
     lines: [...burnLines(burn), at(burn.atS)],
@@ -143,7 +136,7 @@ function pocaMarkers({ approaches, mission }: MissionAnalysis): PocaMarker[] {
 
 export function missionMarkers(analysis: MissionAnalysis): MissionMarkers {
   const stops = stopBurns(analysis.mission);
-  const planned = stops.filter((b) => b.combinedDvKmS > 0).map(toPlannedArrow);
+  const planned = stops.filter((b) => b.dvKmS > 0).map(toPlannedArrow);
   const burns = [...planned, ...colaArrows(analysis)];
   const longestDvKmS = Math.max(0, ...burns.map((b) => b.dvKmS));
   return {

@@ -138,7 +138,7 @@ fn write_mc_summary_table(
     vr: &VerdictResult,
 ) {
     let stats = &report.statistics;
-    let total_dv_km_s = baseline.total_dv_km_s();
+    let total_dv_km_s = baseline.total_dv_km_s;
     let n = f64::from(report.config.num_samples);
 
     let _ = writeln!(out, "# Mission Summary\n");
@@ -698,6 +698,7 @@ mod tests {
         McBaseline {
             lambert_dv_km_s: 0.0,
             lambert_tof_s: 0.0,
+            total_dv_km_s: 0.008,
             waypoint_dv_km_s: 0.008,
             waypoint_duration_s: 12_600.0,
             num_legs: 3,
@@ -873,6 +874,7 @@ mod tests {
         McBaseline {
             lambert_dv_km_s: 0.5432,
             lambert_tof_s: 3600.0,
+            total_dv_km_s: 0.5514,
             waypoint_dv_km_s: 0.0082,
             waypoint_duration_s: 12_600.0,
             num_legs: 3,

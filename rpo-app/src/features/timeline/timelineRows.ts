@@ -60,26 +60,19 @@ const isHold = (leg: ManeuverLeg): boolean => vectorMag(leg.target_velocity_ric_
 
 type Burn = Omit<TimelineTick, 'height'> & { dvKmS: number };
 
-/// One tick per stop. Its height is what the stop adds to the total delta-v.
+/// One tick per stop. The ticks add up to the total delta-v.
 const plannedBurns = ({ mission }: MissionAnalysis): Burn[] =>
   stopBurns(mission)
-    .filter((burn) => burn.countedDvKmS > 0)
-    .map(({ stop, atS, arrivalDvKmS, departureDvKmS, countedDvKmS }) => {
-      const name = stopName(stop);
-      const parts = [
-        ...(arrivalDvKmS > 0 ? [`arrival Δv ${formatDvKmS(arrivalDvKmS)}`] : []),
-        ...(departureDvKmS > 0 ? [`departure Δv ${formatDvKmS(departureDvKmS)}`] : []),
-      ];
-      return {
-        key: name,
-        atS,
-        dvKmS: countedDvKmS,
-        text: name,
-        edge: 'bottom',
-        color: 'bg-viz-numerical',
-        title: `${name}, ${parts.join(', ')}, ${at(atS)}`,
-      };
-    });
+    .filter((burn) => burn.dvKmS > 0)
+    .map(({ stop, atS, dvKmS }) => ({
+      key: stopName(stop),
+      atS,
+      dvKmS,
+      text: stopName(stop),
+      edge: 'bottom',
+      color: 'bg-viz-numerical',
+      title: `${stopName(stop)}, Δv ${formatDvKmS(dvKmS)}, ${at(atS)}`,
+    }));
 
 function avoidanceBurns({ avoidance, mission }: MissionAnalysis): Burn[] {
   if (avoidance.status === 'err') return [];
@@ -121,7 +114,7 @@ const legRow = ({ mission }: MissionAnalysis, starts: readonly number[]): Timeli
     startS: starts[i],
     endS: starts[i] + leg.tof_s,
     color: 'bg-viz-analytical/25',
-    title: `Leg ${i + 1}, ${formatDurationShort(leg.tof_s)}, ${isHold(leg) ? 'hold' : 'transit'} at WP${i + 1}, Δv ${formatDvKmS(leg.total_dv_km_s)}`,
+    title: `Leg ${i + 1}, ${formatDurationShort(leg.tof_s)}, ${isHold(leg) ? 'hold' : 'transit'} at WP${i + 1}`,
     text: `${formatDurationShort(leg.tof_s)}, ${isHold(leg) ? 'hold' : 'transit'}`,
   })),
 });

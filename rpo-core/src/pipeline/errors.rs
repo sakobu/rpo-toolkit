@@ -3,6 +3,7 @@
 //! Wraps all rpo-core error types that can occur during pipeline execution
 //! into a single enum with `From` impls for ergonomic `?` propagation.
 
+use crate::elements::eci_ric_dcm::DcmError;
 use crate::elements::keplerian_conversions::ConversionError;
 use crate::mission::errors::MissionError;
 use crate::mission::formation::FormationDesignError;
@@ -64,6 +65,9 @@ pub enum PipelineError {
     /// Formation-design / perch-enrichment error.
     #[error(transparent)]
     FormationDesign(#[from] FormationDesignError),
+    /// The chief state at transfer arrival defines no RIC frame.
+    #[error(transparent)]
+    Frame(#[from] DcmError),
     /// A required field is missing for the requested operation.
     #[error("{field} required for {context}")]
     MissingField {

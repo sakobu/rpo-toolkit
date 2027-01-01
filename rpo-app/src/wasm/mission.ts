@@ -7,6 +7,7 @@ import type {
   PropagatedState,
   PropagatorChoice,
   SafetyAnalysis,
+  TransferResult,
   WasmError,
   WaypointInput,
   WaypointMission,
@@ -14,6 +15,7 @@ import type {
 import {
   compute_safety_analysis,
   get_mission_state_at_time,
+  plan_total_dv,
   plan_waypoint_mission,
 } from 'rpo-wasm';
 
@@ -51,6 +53,15 @@ export function planMission({
       ),
     ),
   );
+}
+
+/// Delta-v of a transfer and the mission that starts where it ends (km/s). Less
+/// than the two added up, because the transfer arrives with the first burn.
+export function planTotalDvKmS(
+  transfer: TransferResult,
+  mission: WaypointMission,
+): Result<number, WasmError> {
+  return callWasm(() => plan_total_dv(transfer, mission));
 }
 
 /// Exact state at a time into the mission. `undefined` outside the mission.

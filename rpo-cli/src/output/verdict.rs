@@ -103,6 +103,8 @@ pub struct McBaseline {
     pub lambert_dv_km_s: f64,
     /// Lambert transfer time of flight (s).
     pub lambert_tof_s: f64,
+    /// Dv of transfer and waypoints (km/s), burns at the same epoch combined.
+    pub total_dv_km_s: f64,
     /// Waypoint targeting Dv (km/s).
     pub waypoint_dv_km_s: f64,
     /// Waypoint phase duration (s).
@@ -111,14 +113,6 @@ pub struct McBaseline {
     pub num_legs: usize,
     /// Whether the mission is far-field (Lambert transfer required).
     pub is_far_field: bool,
-}
-
-impl McBaseline {
-    /// Total Dv: Lambert transfer + waypoint targeting.
-    #[must_use]
-    pub fn total_dv_km_s(&self) -> f64 {
-        self.lambert_dv_km_s + self.waypoint_dv_km_s
-    }
 }
 
 // ── Verdict determination ───────────────────────────────────────────────

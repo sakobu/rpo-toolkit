@@ -125,9 +125,11 @@ fn disperse_spacecraft<R: Rng>(
 
 /// Fly chief and deputy through all mission legs with burn errors.
 ///
-/// Each leg is a departure burn, a full-physics coast and an arrival burn. The
-/// [`Guidance`] chooses the burns, every burn is flown with its execution error,
-/// and the miss is the true distance to the waypoint at arrival.
+/// Each leg is a burn and a full-physics coast. At a waypoint the arrival of one
+/// leg and the departure of the next are commanded at the same instant, so they
+/// are fired as one burn with one execution error (see
+/// [`rpo_core::mission::burns`]). The [`Guidance`] chooses the burns, and the
+/// miss is the true distance to the waypoint at arrival.
 ///
 /// # Invariants
 /// - `input.nominal_mission.legs` must be non-empty (caller responsibility).
@@ -154,16 +156,18 @@ fn fly_legs<R: Rng>(
     let mut chief_state = *input.initial_chief;
     let mut deputy_state = dispersed_deputy;
     let mut total_dv = 0.0_f64;
+    // Commanded at arrival, fired together with the next departure
+    let mut arrival_dv = Vector3::zeros();
     let mut waypoint_miss_km = Vec::with_capacity(legs.len());
     let mut elapsed_total_s = 0.0_f64;
     let mut safety_samples = FlownSafetySamples::default();
     let on_step = |step_s| meter.advance(step_s);
 
     for leg in legs {
-        let commanded_dv = guidance.departure_dv(leg, &chief_state);
-        let departure_dv = execute_burn(&commanded_dv, maneuver_disp, rng)?;
-        deputy_state = apply_impulse(&deputy_state, &chief_state, &departure_dv)?;
-        total_dv += departure_dv.norm();
+        let commanded_dv = arrival_dv + guidance.departure_dv(leg, &chief_state);
+        let flown_dv = execute_burn(&commanded_dv, maneuver_disp, rng)?;
+        deputy_state = apply_impulse(&deputy_state, &chief_state, &flown_dv)?;
+        total_dv += flown_dv.norm();
 
         // Propagate chief + deputy through this leg
         let SamplePlan { n_flown, reported } = sample_plan(&chief_state, leg.tof_s, traj_steps);
@@ -200,13 +204,11 @@ fn fly_legs<R: Rng>(
         let arrival = eci_to_ric_relative(&chief_state, &deputy_state)?;
         waypoint_miss_km.push((arrival.position_ric_km - leg.to_position_ric_km).norm());
 
-        let commanded_dv = guidance.arrival_dv(leg, &chief_state, &deputy_state)?;
-        let arrival_dv = execute_burn(&commanded_dv, maneuver_disp, rng)?;
-        deputy_state = apply_impulse(&deputy_state, &chief_state, &arrival_dv)?;
-        total_dv += arrival_dv.norm();
+        arrival_dv = guidance.arrival_dv(leg, &chief_state, &deputy_state)?;
 
         elapsed_total_s += leg.tof_s;
     }
+    total_dv += execute_burn(&arrival_dv, maneuver_disp, rng)?.norm();
 
     Ok(LegPropagationResult {
         total_dv_km_s: total_dv,

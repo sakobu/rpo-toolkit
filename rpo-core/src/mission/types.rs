@@ -147,7 +147,9 @@ pub struct ManeuverLeg {
     pub arrival_maneuver: Maneuver,
     /// Time of flight for this leg (seconds)
     pub tof_s: f64,
-    /// Total Δv for this leg (km/s)
+    /// Cost of this leg flown alone, |departure| + |arrival| (km/s). Legs do not
+    /// add up to the mission total: at a waypoint the arrival burn and the next
+    /// departure burn are one firing, see [`crate::mission::burns`].
     pub total_dv_km_s: f64,
     /// ROE state before the departure burn (pre-maneuver).
     /// Used for free-drift / abort-case analysis.
@@ -198,7 +200,8 @@ impl ManeuverLeg {
 pub struct WaypointMission {
     /// Ordered sequence of maneuver legs
     pub legs: Vec<ManeuverLeg>,
-    /// Total Δv across all legs (km/s)
+    /// Total Δv of the mission (km/s), with the burns at each waypoint combined,
+    /// see [`crate::mission::burns`]
     pub total_dv_km_s: f64,
     /// Total mission duration (seconds)
     pub total_duration_s: f64,

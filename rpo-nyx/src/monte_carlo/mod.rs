@@ -177,6 +177,7 @@ mod tests {
 
     use crate::nyx_bridge::NyxBridgeError;
     use crate::run_control::{with_busy_global_pool, RunControl, RunProgress};
+    use rpo_core::mission::burns::mission_burns;
     use rpo_core::mission::config::MissionConfig;
     use rpo_core::mission::monte_carlo::{
         DispersionConfig, Distribution, MonteCarloConfig, MonteCarloMode, StateDispersion,
@@ -911,7 +912,7 @@ mod tests {
     #[test]
     #[ignore = "requires MetaAlmanac (network on first run)"]
     fn open_loop_spread_matches_the_covariance() {
-        let (_, report) = fly_compared(MonteCarloMode::OpenLoop, &[5.0]);
+        let (_, report) = fly_compared(MonteCarloMode::OpenLoop, &[5.0, 3.0]);
         let ratio = report.covariance_cross_check.expect("covariance was given").sigma_ratio_ric;
         for axis in 0..3 {
             assert!((ratio[axis] - 1.0).abs() < SPREAD_TOL, "{ratio:?}");
@@ -919,23 +920,20 @@ mod tests {
     }
 
     /// Closed loop, the miss at a waypoint comes only from the navigation fix and
-    /// the burns at the one before. Errors of earlier legs are gone.
+    /// the burn at the one before. Errors of earlier legs are gone.
     #[test]
     #[ignore = "requires MetaAlmanac (network on first run)"]
     fn closed_loop_miss_comes_from_the_last_leg_only() {
         let (mission, report) = fly_compared(MonteCarloMode::ClosedLoop, &[5.0, 3.0]);
         let (navigation, maneuver) = compared_errors();
+        let burns = mission_burns(&mission.legs);
         assert!(report.samples.iter().all(|sample| sample.converged));
         for (i, leg) in mission.legs.iter().enumerate() {
             let (roe, chief) = (&leg.pre_departure_roe, &leg.departure_chief_mean);
-            let mut departed = ric_accuracy_to_roe_covariance(&navigation, roe, chief).unwrap();
-            let arrival_before = i.checked_sub(1).map(|before| mission.legs[before].arrival_maneuver);
-            for burn in arrival_before.iter().chain([&leg.departure_maneuver]) {
-                departed = update_covariance_at_maneuver(
-                    &departed, &maneuver, &burn.dv_ric_km_s, roe, chief,
-                )
-                .unwrap();
-            }
+            let fixed = ric_accuracy_to_roe_covariance(&navigation, roe, chief).unwrap();
+            let burn = burns[i].dv_ric_km_s;
+            let departed =
+                update_covariance_at_maneuver(&fixed, &maneuver, &burn, roe, chief).unwrap();
             let arrived = propagate_covariance(&departed, chief, leg.tof_s).unwrap();
             let position = roe_covariance_to_ric_position(
                 &arrived,

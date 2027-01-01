@@ -11,7 +11,7 @@ use crate::propagation::covariance::types::{
 };
 use crate::propagation::covariance::CovarianceError;
 use crate::propagation::propagator::PropagationModel;
-use crate::types::{DepartureState, Matrix6};
+use crate::types::{DepartureState, Matrix6, QuasiNonsingularROE};
 
 use super::coast::Coast;
 use super::coast_covariance::{CoastCovariance, CovarianceExtremes};
@@ -20,13 +20,16 @@ use super::types::WaypointMission;
 /// Propagate covariance across a complete waypoint mission.
 ///
 /// For each leg in the mission:
-/// 1. Update covariance at departure maneuver (add execution error via B matrix)
+/// 1. Update covariance at the burn that starts the leg (add execution error via
+///    B matrix). At a waypoint this is one burn, the arrival of the leg before
+///    plus the departure, with one execution error (see [`crate::mission::burns`])
 /// 2. Propagate covariance through the coast arc at `n_steps` sample points
 /// 3. At each sample: project to RIC, compute 3σ bounds and Mahalanobis distance
 /// 4. Search the whole coast for the largest 3σ bound and the smallest
 ///    Mahalanobis distance, which do not depend on `n_steps`
-/// 5. Update covariance at arrival maneuver
-/// 6. Post-arrival covariance becomes next leg's initial covariance
+///
+/// The burn at the last waypoint moves no position inside the mission, so its
+/// error does not enter the report.
 ///
 /// The function takes a completed `WaypointMission` as input and produces
 /// covariance overlays — it does not modify the mission plan.
@@ -61,15 +64,22 @@ pub fn propagate_mission_covariance(
     let mut overall_min_mahal = f64::INFINITY;
     let mut terminal_ric_position = Vector3::zeros();
     let mut terminal_sigma3 = Vector3::zeros();
+    // What is still to burn at the waypoint the leg starts from, and the state there
+    let mut arrival: Option<(Vector3<f64>, QuasiNonsingularROE)> = None;
 
     for leg in &mission.legs {
-        // 1. Departure maneuver update
+        // 1. Burn that starts the leg
+        let departure_dv = leg.departure_maneuver.dv_ric_km_s;
+        let (burn_dv, roe_before_burn) = arrival
+            .map_or((departure_dv, leg.pre_departure_roe), |(arrival_dv, roe)| {
+                (arrival_dv + departure_dv, roe)
+            });
         if let Some(unc) = maneuver_uncertainty {
             current_p = update_covariance_at_maneuver(
                 &current_p,
                 unc,
-                &leg.departure_maneuver.dv_ric_km_s,
-                &leg.pre_departure_roe,
+                &burn_dv,
+                &roe_before_burn,
                 &leg.departure_chief_mean,
             )?;
         }
@@ -111,27 +121,13 @@ pub fn propagate_mission_covariance(
             states.push(sample);
         }
 
+        // Last sample (j=n → tau=tof) is the covariance at arrival
+        current_p = p_last;
+        arrival = Some((leg.arrival_maneuver.dv_ric_km_s, leg.pre_arrival_roe));
+
         // 4. Extremes of the whole coast, not of the samples
         let CovarianceExtremes { max_sigma3_position_km, min_mahalanobis_distance } =
             coast.extremes()?;
-
-        // 5. Arrival maneuver update — reuse end-of-coast covariance from
-        //    last sample (j=n → tau=tof), avoiding redundant STM computation.
-        let p_end_coast = p_last;
-
-        current_p = if let Some(unc) = maneuver_uncertainty {
-            update_covariance_at_maneuver(
-                &p_end_coast,
-                unc,
-                &leg.arrival_maneuver.dv_ric_km_s,
-                &leg.pre_arrival_roe,
-                &leg.arrival_chief_mean,
-            )?
-        } else {
-            p_end_coast
-        };
-
-        // 6. Build leg report
         overall_max_sigma3 = overall_max_sigma3.max(max_sigma3_position_km);
         overall_min_mahal = overall_min_mahal.min(min_mahalanobis_distance);
 
@@ -326,6 +322,27 @@ mod tests {
             first_trace > initial_trace,
             "Departure maneuver should increase trace: initial={initial_trace}, after={first_trace}"
         );
+    }
+
+    /// At a waypoint the arrival and the next departure are one burn. If they
+    /// cancel, nothing is fired and the waypoint adds no execution error.
+    #[test]
+    fn cancelling_burns_at_a_waypoint_add_no_error() {
+        let (mut mission, propagator) = two_wp_mission();
+        mission.legs[1].departure_maneuver.dv_ric_km_s =
+            -mission.legs[0].arrival_maneuver.dv_ric_km_s;
+        let report = propagate_mission_covariance(
+            &mission,
+            &mission_initial_covariance(),
+            &default_nav(),
+            Some(&ManeuverUncertainty::default()),
+            &propagator,
+            20,
+        )
+        .unwrap();
+        let arrived = report.legs[0].states.last().unwrap().covariance_roe;
+        let departed = report.legs[1].states[0].covariance_roe;
+        assert!((arrived - departed).norm() < crate::constants::COVARIANCE_SYMMETRY_TOL);
     }
 
     #[test]
