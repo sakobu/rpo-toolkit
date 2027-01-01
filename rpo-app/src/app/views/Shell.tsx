@@ -1,18 +1,12 @@
 import { Outlet } from 'react-router';
 
+import { StepBar } from '@/chrome/StepBar';
+
 export function Shell() {
   return (
-    <main className="mx-auto min-h-screen max-w-screen-2xl p-6">
-      <header className="mb-6 flex items-baseline justify-between border-b border-border pb-3">
-        <div>
-          <h1 className="text-xl font-semibold tracking-tight text-text">RPO Toolkit</h1>
-          <p className="text-sm text-text-muted">configuration · classification</p>
-        </div>
-        <span className="font-mono text-xs tracking-wider text-text-dim uppercase">
-          analytical · offline
-        </span>
-      </header>
+    <div className="flex h-screen flex-col bg-bg">
+      <StepBar />
       <Outlet />
-    </main>
+    </div>
   );
 }

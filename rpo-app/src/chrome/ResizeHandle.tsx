@@ -1,6 +1,6 @@
 import { GripHorizontal } from 'lucide-react';
 
-import { useResizeDrag } from '@/chrome/dock/useResizeDrag';
+import { useResizeDrag } from '@/chrome/useResizeDrag';
 
 type Props = {
   initialHeight: number;
@@ -20,10 +20,10 @@ export function ResizeHandle({ initialHeight, minHeight, maxHeight, onResize }: 
   return (
     <div
       onPointerDown={handlePointerDown}
-      className={`flex h-6 cursor-ns-resize items-center justify-center border-b border-border ${
+      className={`flex h-3 shrink-0 cursor-ns-resize items-center justify-center border-b border-border ${
         isDragging ? 'bg-surface-3' : 'bg-surface-2 hover:bg-surface-3'
       }`}
-      aria-label="resize mission panel"
+      aria-label="resize timeline"
     >
       <GripHorizontal size={14} strokeWidth={1.5} className="text-text-dim" />
     </div>

@@ -1,12 +1,13 @@
 import { useForm } from '@railway-ts/use-form';
 
+import { SidePanel } from '@/chrome/SidePanel';
 import { buildRunMcMsg } from '@/features/runs/requests';
-import { RunButton } from '@/features/runs/RunButton';
 import { RunStatus } from '@/features/runs/RunStatus';
 import { StartOffsetWarning } from '@/features/runs/StartOffsetWarning';
 import { useRunReadiness } from '@/features/runs/useRunReadiness';
-import { selectMissionSlot, usePlanner } from '@/stores/planner';
+import { readFormDraft, useSaveFormDraft } from '@/stores/formDrafts';
 import { trackRun, useRuns } from '@/stores/runs';
+import { ActionButton } from '@/ui/ActionButton';
 import { Caps } from '@/ui/Caps';
 import { FormField } from '@/ui/FormField';
 import { Input } from '@/ui/Input';
@@ -14,7 +15,6 @@ import { SegControl } from '@/ui/SegControl';
 import { send } from '@/ws/client';
 import { nextRequestId } from '@/ws/wsProtocol';
 
-import { MonteCarloReportView } from './MonteCarloReportView';
 import {
   MC_FIELD_LABELS,
   MC_MODE_LABELS,
@@ -27,15 +27,15 @@ import {
   monteCarloRequestSchema,
 } from './monteCarloRequest';
 
+const FORM_ID = 'monte-carlo-form';
+
 export function MonteCarloPanel() {
   const run = useRuns((s) => s.mc);
   const readiness = useRunReadiness('mc');
   const running = run.status === 'running';
-  // Runs reset whenever the plan changes, so the current plan is the one flown.
-  const slot = usePlanner(selectMissionSlot);
 
   const form = useForm<MonteCarloFormValues>(monteCarloRequestSchema, {
-    initialValues: MONTE_CARLO_REQUEST_DEFAULTS,
+    initialValues: readFormDraft('mc', MONTE_CARLO_REQUEST_DEFAULTS),
     validationMode: 'live',
     onSubmit: (values) => {
       if (readiness.status !== 'ready') return;
@@ -44,6 +44,8 @@ export function MonteCarloPanel() {
       void trackRun('mc', requestId, (onProgress) => send(msg, { onProgress }));
     },
   });
+
+  useSaveFormDraft('mc', form.values);
 
   const renderField = (name: MonteCarloNumericField) => (
     <FormField key={name} label={MC_FIELD_LABELS[name]} name={name} form={form} idPrefix="mc">
@@ -59,9 +61,27 @@ export function MonteCarloPanel() {
   );
 
   return (
-    <div className="flex flex-col gap-2.5">
+    <SidePanel
+      title="Stress the plan"
+      intro="Fly the plan many times with random errors."
+      footer={
+        <>
+          <ActionButton
+            form={FORM_ID}
+            disabled={running || !form.isValid}
+            blockedReason={!running && readiness.status === 'blocked' ? readiness.reason : null}
+          >
+            {run.status === 'done' ? 'Run again' : 'Run Monte Carlo'}
+          </ActionButton>
+        </>
+      }
+    >
       <StartOffsetWarning />
-      <form onSubmit={(e) => void form.handleSubmit(e)} className="flex flex-col gap-2">
+      <form
+        id={FORM_ID}
+        onSubmit={(e) => void form.handleSubmit(e)}
+        className="flex flex-col gap-2"
+      >
         <div role="group" aria-label="Monte Carlo mode" className="flex gap-0.5 text-xs">
           {MC_MODE_VALUES.map((mode) => (
             <SegControl
@@ -77,20 +97,8 @@ export function MonteCarloPanel() {
         <div className="grid grid-cols-2 items-end gap-1.5">{MC_RUN_FIELDS.map(renderField)}</div>
         <Caps>dispersions (1 sigma)</Caps>
         <div className="grid grid-cols-2 items-end gap-1.5">{MC_SIGMA_FIELDS.map(renderField)}</div>
-        <RunButton
-          label={run.status === 'done' ? 'run again' : 'run monte carlo'}
-          disabled={!form.isValid}
-          blockedReason={!running && readiness.status === 'blocked' ? readiness.reason : null}
-        />
       </form>
       <RunStatus runKey="mc" run={run} />
-      {run.status === 'done' && slot !== null ? (
-        <MonteCarloReportView
-          report={run.report}
-          limits={slot.config.safety ?? null}
-          missionDurationS={slot.mission.total_duration_s}
-        />
-      ) : null}
-    </div>
+    </SidePanel>
   );
 }

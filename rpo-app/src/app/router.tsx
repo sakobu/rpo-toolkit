@@ -1,23 +1,25 @@
-import { createBrowserRouter } from 'react-router';
+import { createBrowserRouter, Navigate } from 'react-router';
 
-import { FarFieldView } from './views/FarFieldView';
-import { ProximityView } from './views/ProximityView';
+import { STEP_PATHS } from '@/stores/steps';
+
+import { MissionView } from './views/MissionView';
 import { SetupView } from './views/SetupView';
 import { Shell } from './views/Shell';
-import { ViewportShell } from './views/ViewportShell';
 
+// The mission steps share one element, so the 3D view stays mounted between them.
 export const router = createBrowserRouter([
   {
-    path: '/',
     Component: Shell,
-    children: [{ index: true, Component: SetupView }],
-  },
-  {
-    path: '/',
-    Component: ViewportShell,
     children: [
-      { path: 'far-field', Component: FarFieldView },
-      { path: 'proximity', Component: ProximityView },
+      { path: STEP_PATHS.setup, Component: SetupView },
+      {
+        Component: MissionView,
+        children: [STEP_PATHS.xfr, STEP_PATHS.px, STEP_PATHS.val, STEP_PATHS.mc].map((path) => ({
+          path,
+          element: null,
+        })),
+      },
+      { path: '*', element: <Navigate to={STEP_PATHS.setup} replace /> },
     ],
   },
 ]);

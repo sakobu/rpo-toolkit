@@ -30,10 +30,10 @@ export function useRunReadiness(key: RunKey): RunReadiness {
   const anyRunning = useRuns(selectIsAnyRunning);
   const validated = useRuns(selectIsValidated);
 
-  if (slot === null || !planAccepted) return blocked('accept a waypoint plan first');
-  if (!isUsable(chief) || !isUsable(deputy)) return blocked('spacecraft configuration is invalid');
-  if (!connected) return blocked('server offline · start rpo-api');
-  if (anyRunning) return blocked('another run is in progress');
-  if (key === 'mc' && !validated) return blocked('validate this plan first');
+  if (slot === null || !planAccepted) return blocked('Accept a plan first.');
+  if (!isUsable(chief) || !isUsable(deputy)) return blocked('A spacecraft in Setup is not valid.');
+  if (!connected) return blocked('The server is offline. Start rpo-api.');
+  if (anyRunning) return blocked('Another run is in progress.');
+  if (key === 'mc' && !validated) return blocked('Validate this plan first.');
   return { status: 'ready', inputs: { slot, chief: chief.values, deputy: deputy.values } };
 }
