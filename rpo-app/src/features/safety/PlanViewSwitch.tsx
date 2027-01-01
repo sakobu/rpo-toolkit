@@ -72,7 +72,7 @@ export function PlanViewSwitch() {
       </div>
       <span className="text-xs leading-relaxed text-text-dim">
         {planView === 'enriched'
-          ? `${formatDistanceKm(separation)} passive separation for ${formatDurationShort(holdS)} without burns, ${ALIGNMENT_LABELS[alignment].toLowerCase()}. Transfer ${formatDvKmS(transfers.enriched.lambert_dv_km_s)}, baseline ${formatDvKmS(transfers.baseline.lambert_dv_km_s)}.`
+          ? `${formatDistanceKm(separation)} passive separation over ${formatDurationShort(holdS)} of free drift, ${ALIGNMENT_LABELS[alignment].toLowerCase()}. Transfer Δv ${formatDvKmS(transfers.enriched.lambert_dv_km_s)}, baseline ${formatDvKmS(transfers.baseline.lambert_dv_km_s)}.`
           : 'Requested perch, without the safety adjustment.'}
       </span>
     </div>

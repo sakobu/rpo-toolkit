@@ -49,11 +49,11 @@ const at = (elapsedS: number): string => `T+ ${formatDurationShort(elapsedS)}`;
 /// it is named here wherever it differs from the burn that is drawn.
 function burnLines(burn: StopBurn): string[] {
   const { arrivalDvKmS, departureDvKmS, combinedDvKmS, countedDvKmS } = burn;
-  if (arrivalDvKmS === 0 || departureDvKmS === 0) return [`Burn ${formatDvKmS(combinedDvKmS)}`];
+  if (arrivalDvKmS === 0 || departureDvKmS === 0) return [`Δv ${formatDvKmS(combinedDvKmS)}`];
   return [
-    `Combined burn ${formatDvKmS(combinedDvKmS)}`,
-    `Arrival ${formatDvKmS(arrivalDvKmS)}, departure ${formatDvKmS(departureDvKmS)}`,
-    `Counts as ${formatDvKmS(countedDvKmS)} in the total Δv`,
+    `Combined Δv ${formatDvKmS(combinedDvKmS)}`,
+    `Arrival Δv ${formatDvKmS(arrivalDvKmS)}, departure Δv ${formatDvKmS(departureDvKmS)}`,
+    `Counts as ${formatDvKmS(countedDvKmS)} in total Δv`,
   ];
 }
 

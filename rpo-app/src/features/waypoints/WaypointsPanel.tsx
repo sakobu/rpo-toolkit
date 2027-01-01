@@ -162,7 +162,7 @@ function acceptBlocker(plan: MissionPlan, awaitingDrag: boolean): string | null 
     case 'err':
       return 'The plan could not be computed. See plan checks.';
     case 'ok':
-      if (planVerdict(plan)?.keepOutViolated) return 'The plan violates the keep-out sphere.';
+      if (planVerdict(plan)?.keepOutViolated) return 'The plan violates the KOS.';
       return awaitingDrag ? 'Wait for the drag estimate, or switch to J2.' : null;
   }
 }

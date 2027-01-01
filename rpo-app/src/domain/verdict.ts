@@ -25,12 +25,12 @@ export function judgePlan(
   limits: SafetyConfig,
   uncertainty: UncertaintySummary | null,
 ): Verdict {
-  if (verdict.keepOutViolated) return { level: 'fail', text: 'Keep-out sphere violated.' };
+  if (verdict.keepOutViolated) return { level: 'fail', text: 'KOS violated.' };
   if (verdict.failedChecks > 0) {
     const checks = verdict.failedChecks === 1 ? 'check' : 'checks';
     return {
       level: 'warn',
-      text: `Keep-out sphere clear, but ${verdict.failedChecks} safety ${checks} could not be completed.`,
+      text: `KOS clear, but ${verdict.failedChecks} safety ${checks} could not be completed.`,
     };
   }
   const warnings = [
@@ -39,10 +39,10 @@ export function judgePlan(
     uncertainty !== null && isUncertaintyTight(uncertainty),
   ].filter(Boolean).length;
   return warnings === 0
-    ? { level: 'pass', text: 'Keep-out sphere clear, no warnings.' }
+    ? { level: 'pass', text: 'KOS clear, no warnings.' }
     : {
         level: 'warn',
-        text: `Keep-out sphere clear, ${warnings} ${warnings === 1 ? 'warning' : 'warnings'}.`,
+        text: `KOS clear, ${warnings} ${warnings === 1 ? 'warning' : 'warnings'}.`,
       };
 }
 
@@ -56,10 +56,10 @@ export function judgeValidation(report: ValidationReport, limits: SafetyConfig):
   if (flownKm < keepOutKm) {
     return {
       level: 'fail',
-      text: `Full-physics POCA is ${formatDistanceKm(flownKm)}, inside the ${formatDistanceKm(keepOutKm)} keep-out sphere.`,
+      text: `Full-physics POCA is ${formatDistanceKm(flownKm)}, inside the ${formatDistanceKm(keepOutKm)} KOS.`,
     };
   }
-  const clear = `Full-physics POCA is ${formatDistanceKm(flownKm)}, outside the ${formatDistanceKm(keepOutKm)} keep-out sphere.`;
+  const clear = `Full-physics POCA is ${formatDistanceKm(flownKm)}, outside the ${formatDistanceKm(keepOutKm)} KOS.`;
   const plannedKm = report.analytical_safety?.operational.min_distance_3d_km ?? null;
   const marginKm = plannedKm === null ? null : plannedKm - keepOutKm;
   return marginKm !== null && errorKm > marginKm
@@ -86,9 +86,9 @@ export function judgeTransfer(
   return dvKmS > cheapest.dvKmS * COSTLY_RATIO
     ? {
         level: 'warn',
-        text: `Total Δv is ${formatDvKmS(dvKmS)}. The minimum found is ${formatDvKmS(cheapest.dvKmS)}, at a TOF of ${formatDurationShort(cheapest.tofS)}.`,
+        text: `Total Δv is ${formatDvKmS(dvKmS)}. Min Δv found is ${formatDvKmS(cheapest.dvKmS)}, at a TOF of ${formatDurationShort(cheapest.tofS)}.`,
       }
-    : { level: 'pass', text: `The minimum found is ${formatDvKmS(cheapest.dvKmS)}.` };
+    : { level: 'pass', text: `Min Δv found is ${formatDvKmS(cheapest.dvKmS)}.` };
 }
 
 export function judgeMonteCarlo(report: MonteCarloReport, limits: SafetyConfig): Verdict | null {

@@ -93,7 +93,7 @@ export function WaypointCard({
           ].join(', ')}
         </span>
         {leg ? (
-          <span className="font-mono text-xs text-text">{formatDvKmS(leg.total_dv_km_s)}</span>
+          <span className="font-mono text-xs text-text">{`Δv ${formatDvKmS(leg.total_dv_km_s)}`}</span>
         ) : null}
       </button>
       {expanded ? (
@@ -191,7 +191,7 @@ function LegReadout({ leg }: { leg: ManeuverLeg }) {
         k="Departure / arrival Δv"
         v={`${(burns.departure * 1000).toFixed(2)} / ${formatDvKmS(burns.arrival)}`}
       />
-      <KV k="Targeting iterations" v={String(leg.iterations)} />
+      <KV k="Iterations" v={String(leg.iterations)} />
     </div>
   );
 }

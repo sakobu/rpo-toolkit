@@ -66,7 +66,7 @@ function PlanProblem({ plan, verdict }: { plan: MissionPlan; verdict: SafetyVerd
   const { legIndex, distance_km: distanceKm } = verdict.closest;
   return (
     <Callout tone="abort">
-      {`POCA on leg ${legIndex + 1} is ${formatDistanceKm(distanceKm)}. Move a waypoint, change its TOF, or shrink the keep-out sphere.`}
+      {`POCA on leg ${legIndex + 1} is ${formatDistanceKm(distanceKm)}. Move a waypoint, change its TOF, or shrink the KOS.`}
     </Callout>
   );
 }

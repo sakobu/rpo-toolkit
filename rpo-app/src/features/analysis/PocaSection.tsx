@@ -40,7 +40,7 @@ export function PocaSection({ approaches, keepOutKm, mission }: Props) {
     <AnalysisSection
       title={TITLE}
       headline={formatDistanceKm(minimum?.distanceKm)}
-      limit={`Keep-out sphere ${formatDistanceKm(keepOutKm)}`}
+      limit={`KOS ${formatDistanceKm(keepOutKm)}`}
       level={minimum && minimum.distanceKm < keepOutKm ? 'fail' : 'pass'}
     >
       <LegTable columns={['Leg', 'Range', 'TCA (T+)']} rows={rows} />

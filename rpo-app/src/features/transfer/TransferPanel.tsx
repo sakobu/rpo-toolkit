@@ -223,7 +223,7 @@ export function TransferPanel() {
 
       <FieldErrorContext value={form.getFieldError('revolutions')}>
         <Slider
-          label="Revolutions"
+          label="Revs"
           readout={`${form.values.revolutions} rev`}
           min={REVOLUTIONS_MIN}
           max={REVOLUTIONS_MAX}

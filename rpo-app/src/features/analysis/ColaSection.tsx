@@ -37,7 +37,7 @@ function toHeadline(avoidance: Props['avoidance']): Headline {
   return burns.length === 0
     ? { text: 'No solution', level: 'fail' }
     : {
-        text: formatDvKmS(burns.reduce((sum, m) => sum + m.fuel_cost_km_s, 0)),
+        text: `Δv ${formatDvKmS(burns.reduce((sum, m) => sum + m.fuel_cost_km_s, 0))}`,
         level: 'warn',
       };
 }
@@ -85,7 +85,7 @@ function AvoidanceInputs({ targetKm, budgetKmS }: { targetKm: number; budgetKmS:
       <NumberField
         id="avoidance-budget"
         label="Δv budget (m/s)"
-        aria-label="COLA delta-v budget in m/s"
+        aria-label="COLA Δv budget in m/s"
         value={Number((budgetKmS * 1e3).toPrecision(6))}
         schema={avoidanceBudgetSchema}
         onCommit={(avoidance_budget_m_s) => setSettings({ avoidance_budget_m_s })}
@@ -137,7 +137,7 @@ function Burn({ burn, targetKm }: { burn: AvoidanceManeuver; targetKm: number })
     <div className="flex flex-col gap-1">
       <KV
         k={`Leg ${burn.leg_index + 1} ${CORRECTION_LABELS[burn.correction_type]}`}
-        v={formatDvKmS(burn.fuel_cost_km_s)}
+        v={`Δv ${formatDvKmS(burn.fuel_cost_km_s)}`}
       />
       <KV k="Δv R/I/C (m/s)" v={burn.dv_ric_km_s.map((v) => (v * 1e3).toFixed(2)).join(' / ')} />
       <KV

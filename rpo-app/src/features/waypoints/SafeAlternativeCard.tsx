@@ -56,7 +56,7 @@ export function SafeAlternativeCard({
   const hold = formatDurationShort(requirements.coast_s ?? DEFAULT_HOLD_S);
   const planned = (
     <KV
-      k={`Without burns, ${hold}`}
+      k={`Free drift, ${hold}`}
       v={formatDistanceKm(plannedSeparationKm)}
       color={met ? 'text-signal-go' : 'text-signal-hold'}
     />
@@ -115,8 +115,8 @@ export function SafeAlternativeCard({
       <span className="text-xs font-semibold text-signal-hold">Passively safe arrival</span>
       {planned}
       <KV k="Safe arrival" v={formatDistanceKm(safeSeparationKm)} color="text-signal-go" />
-      <KV k="Alignment" v={ALIGNMENT_LABELS[alignment].toLowerCase()} />
-      <KV k="δroe norm" v={perturbationNorm.toExponential(1)} />
+      <KV k="e/i alignment" v={ALIGNMENT_LABELS[alignment].toLowerCase()} />
+      <KV k="‖Δδα‖" v={perturbationNorm.toExponential(1)} />
       <span className="text-xs leading-relaxed text-text-dim">
         Same position, different arrival velocity. Later legs replan.
       </span>

@@ -79,7 +79,7 @@ export function CostCurve({ current, onPick }: Props) {
   return (
     <figure className="flex flex-col gap-1.5">
       <figcaption className="flex flex-col">
-        <Label>Minimum Δv vs TOF (m/s)</Label>
+        <Label>Min Δv vs TOF (m/s)</Label>
         <span className="text-xs text-text-dim">
           {hovered ? describe(hovered) : 'Click the curve to use that TOF.'}
         </span>
@@ -87,7 +87,7 @@ export function CostCurve({ current, onPick }: Props) {
       <svg
         viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
         role="img"
-        aria-label={`Minimum delta-v against time of flight. Lowest is ${describe(best)}.`}
+        aria-label={`Minimum Δv against TOF. Lowest is ${describe(best)}.`}
         className="w-full cursor-crosshair rounded-sm border border-border bg-surface-2"
         onPointerMove={(e) => setHovered(pointAt(e))}
         onPointerLeave={() => setHovered(null)}

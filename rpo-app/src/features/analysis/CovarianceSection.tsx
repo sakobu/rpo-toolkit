@@ -99,14 +99,14 @@ function SummaryReadout({ summary }: { summary: UncertaintySummary }) {
   const { miss } = summary;
   return (
     <div className="flex flex-col gap-1">
-      <KV k="Min Mahalanobis distance" v={formatSigma(summary.minSigmaDistance)} />
+      <KV k="Min Mahalanobis" v={formatSigma(summary.minSigmaDistance)} />
       {miss ? (
         <>
           <KV k="POCA" v={formatDistanceKm(miss.distanceKm)} />
-          <KV k="3σ along line of sight" v={`± ${formatDistanceKm(miss.threeSigmaKm)}`} />
+          <KV k="3σ along LOS" v={`± ${formatDistanceKm(miss.threeSigmaKm)}`} />
         </>
       ) : null}
-      <KV k="P(inside keep-out sphere)" v={formatBound(summary.insideKeepOutBound)} />
+      <KV k="P(inside KOS)" v={formatBound(summary.insideKeepOutBound)} />
       <Note>
         Upper bound on the instantaneous probability at its peak, not over the whole plan.
       </Note>

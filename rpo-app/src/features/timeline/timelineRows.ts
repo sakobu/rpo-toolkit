@@ -67,8 +67,8 @@ const plannedBurns = ({ mission }: MissionAnalysis): Burn[] =>
     .map(({ stop, atS, arrivalDvKmS, departureDvKmS, countedDvKmS }) => {
       const name = stopName(stop);
       const parts = [
-        ...(arrivalDvKmS > 0 ? [`arrival ${formatDvKmS(arrivalDvKmS)}`] : []),
-        ...(departureDvKmS > 0 ? [`departure ${formatDvKmS(departureDvKmS)}`] : []),
+        ...(arrivalDvKmS > 0 ? [`arrival Δv ${formatDvKmS(arrivalDvKmS)}`] : []),
+        ...(departureDvKmS > 0 ? [`departure Δv ${formatDvKmS(departureDvKmS)}`] : []),
       ];
       return {
         key: name,
@@ -93,7 +93,7 @@ function avoidanceBurns({ avoidance, mission }: MissionAnalysis): Burn[] {
       text: 'COLA',
       edge: 'top',
       color: 'bg-signal-go',
-      title: `COLA burn on leg ${m.leg_index + 1}, ${formatDvKmS(m.fuel_cost_km_s)}, ${at(atS)}`,
+      title: `COLA burn on leg ${m.leg_index + 1}, Δv ${formatDvKmS(m.fuel_cost_km_s)}, ${at(atS)}`,
     };
   });
 }
@@ -121,7 +121,7 @@ const legRow = ({ mission }: MissionAnalysis, starts: readonly number[]): Timeli
     startS: starts[i],
     endS: starts[i] + leg.tof_s,
     color: 'bg-viz-analytical/25',
-    title: `Leg ${i + 1}, ${formatDurationShort(leg.tof_s)}, ${isHold(leg) ? 'hold' : 'transit'} at WP${i + 1}, ${formatDvKmS(leg.total_dv_km_s)}`,
+    title: `Leg ${i + 1}, ${formatDurationShort(leg.tof_s)}, ${isHold(leg) ? 'hold' : 'transit'} at WP${i + 1}, Δv ${formatDvKmS(leg.total_dv_km_s)}`,
     text: `${formatDurationShort(leg.tof_s)}, ${isHold(leg) ? 'hold' : 'transit'}`,
   })),
 });
@@ -149,7 +149,7 @@ const rangeRow = (
   segments: mission.legs.map((leg, i) =>
     leg.trajectory.map((s) => [starts[i] + s.elapsed_s, vectorMag(s.ric.position_ric_km)] as const),
   ),
-  threshold: { value: keepOutKm, label: 'Keep-out sphere' },
+  threshold: { value: keepOutKm, label: 'KOS' },
   markers: (approaches.status === 'ok' ? approaches.value : []).flatMap((a, i) => {
     if (a === null) return [];
     const atS = starts[i] + a.elapsedS;

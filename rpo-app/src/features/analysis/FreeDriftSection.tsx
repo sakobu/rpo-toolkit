@@ -28,7 +28,7 @@ export function FreeDriftSection({ freeDrift, keepOutKm }: Props) {
     <AnalysisSection
       title={TITLE}
       headline={formatDistanceKm(worst?.distanceKm)}
-      limit={`Keep-out sphere ${formatDistanceKm(keepOutKm)}`}
+      limit={`KOS ${formatDistanceKm(keepOutKm)}`}
       level={burns.some(inside) ? 'warn' : 'pass'}
     >
       <OverlayToggle
@@ -37,7 +37,7 @@ export function FreeDriftSection({ freeDrift, keepOutKm }: Props) {
         onToggle={toggleFreeDrift}
       />
       <LegTable
-        columns={['Leg', 'POCA', 'Passive', 'Drift/orbit']}
+        columns={['Leg', 'POCA', 'Passive', 'Drift/rev']}
         rows={burns.map((m, i) => ({
           key: `leg-${i}`,
           cells: [

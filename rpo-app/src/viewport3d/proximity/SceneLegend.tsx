@@ -30,10 +30,10 @@ export default function SceneLegend({ markers }: { markers: MissionMarkers }) {
 
   const hasBurn = (kind: 'planned' | 'cola') => markers.burns.some((b) => b.kind === kind);
   const entries: readonly (Entry & { drawn: boolean })[] = [
-    { drawn: true, label: 'Planned trajectory', swatch: <Stroke color={PLAN_COLORS.path} /> },
+    { drawn: true, label: 'Planned', swatch: <Stroke color={PLAN_COLORS.path} /> },
     {
       drawn: shown.flown && validated,
-      label: 'Flown trajectory, full physics',
+      label: 'Flown, full physics',
       swatch: <Stroke color={PLAN_COLORS.flown} dashed />,
     },
     {
@@ -43,13 +43,13 @@ export default function SceneLegend({ markers }: { markers: MissionMarkers }) {
     },
     {
       drawn: shown.eclipse && eclipsed,
-      label: 'Deputy in eclipse',
+      label: 'Deputy eclipse',
       swatch: <Stroke color={PLAN_COLORS.shadow} wide />,
     },
-    { drawn: markers.pocas.length > 0, label: 'POCA, each leg', swatch: <Dot /> },
+    { drawn: markers.pocas.length > 0, label: 'POCA per leg', swatch: <Dot /> },
     {
       drawn: hasBurn('planned'),
-      label: 'Burn',
+      label: 'Burn Δv',
       swatch: <Arrow color={PLAN_COLORS.burn} />,
     },
     {
@@ -62,7 +62,7 @@ export default function SceneLegend({ markers }: { markers: MissionMarkers }) {
       label: '3σ covariance',
       swatch: <Ring color={PLAN_COLORS.path} />,
     },
-    { drawn: true, label: 'Keep-out sphere', swatch: <Ring color={PLAN_COLORS.keepOut} /> },
+    { drawn: true, label: 'Keep-out sphere, KOS', swatch: <Ring color={PLAN_COLORS.keepOut} /> },
   ];
 
   return (
@@ -83,7 +83,7 @@ export default function SceneLegend({ markers }: { markers: MissionMarkers }) {
           ))}
       </ul>
       {markers.burns.length > 0 ? (
-        <span className="text-text-dim">{`Longest arrow ${formatDvKmS(markers.longestDvKmS)}`}</span>
+        <span className="text-text-dim">{`Longest Δv ${formatDvKmS(markers.longestDvKmS)}`}</span>
       ) : null}
     </section>
   );
