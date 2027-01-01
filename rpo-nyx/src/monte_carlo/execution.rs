@@ -18,8 +18,7 @@ use rpo_core::types::{SpacecraftConfig, StateVector};
 use nyx_space::md::prelude::SpacecraftDynamics;
 
 use crate::nyx_bridge::{
-    apply_impulse, pair_samples, propagate_segment_stepwise, sample_plan, FlownSafetySamples,
-    SamplePlan,
+    apply_impulse, pair_samples, propagate_through, FlownSafetySamples, LegSampling, SamplePlan,
 };
 use crate::run_control::FlightMeter;
 
@@ -32,6 +31,16 @@ use super::MonteCarloError;
 /// Random stream of the navigation errors, apart from stream 0 that draws the
 /// initial state, the spacecraft and the burn errors.
 const NAVIGATION_STREAM: u64 = 1;
+
+/// Place of the coast after the departure burn in [`ManeuverLeg::segments`].
+///
+/// [`ManeuverLeg::segments`]: rpo_core::mission::types::ManeuverLeg::segments
+const DEPARTURE_SEGMENT: usize = 0;
+
+/// Place of the rejoin coast in [`ManeuverLeg::segments`], on a leg with a COLA.
+///
+/// [`ManeuverLeg::segments`]: rpo_core::mission::types::ManeuverLeg::segments
+const REJOIN_SEGMENT: usize = 2;
 
 /// Result of a single MC sample execution (internal).
 pub(crate) struct SampleOutput {
@@ -128,7 +137,8 @@ fn disperse_spacecraft<R: Rng>(
 /// Each leg is a burn and a full-physics coast. At a waypoint the arrival of one
 /// leg and the departure of the next are commanded at the same instant, so they
 /// are fired as one burn with one execution error (see
-/// [`rpo_core::mission::burns`]). The [`Guidance`] chooses the burns, and the
+/// [`rpo_core::mission::burns`]). A COLA splits the coast with its two burns, each
+/// with an execution error of its own. The [`Guidance`] chooses the burns, and the
 /// miss is the true distance to the waypoint at arrival.
 ///
 /// # Invariants
@@ -163,43 +173,40 @@ fn fly_legs<R: Rng>(
     let mut safety_samples = FlownSafetySamples::default();
     let on_step = |step_s| meter.advance(step_s);
 
-    for leg in legs {
-        let commanded_dv = arrival_dv + guidance.departure_dv(leg, &chief_state);
-        let flown_dv = execute_burn(&commanded_dv, maneuver_disp, rng)?;
-        deputy_state = apply_impulse(&deputy_state, &chief_state, &flown_dv)?;
-        total_dv += flown_dv.norm();
+    for (leg_index, leg) in legs.iter().enumerate() {
+        let sampling = LegSampling::new(&chief_state, leg.tof_s, traj_steps);
+        let mut leg_samples = Vec::new();
+        let mut leg_reported = Vec::new();
+        for (k, segment) in guidance.segments(leg, leg_index, &chief_state).iter().enumerate() {
+            let commanded_dv = match k {
+                DEPARTURE_SEGMENT => arrival_dv + segment.burn.dv_ric_km_s,
+                REJOIN_SEGMENT => guidance.rejoin_dv(leg, segment, &chief_state, &deputy_state)?,
+                _ => segment.burn.dv_ric_km_s,
+            };
+            let dv = execute_burn(&commanded_dv, maneuver_disp, rng)?;
+            deputy_state = apply_impulse(&deputy_state, &chief_state, &dv)?;
+            total_dv += dv.norm();
 
-        // Propagate chief + deputy through this leg
-        let SamplePlan { n_flown, reported } = sample_plan(&chief_state, leg.tof_s, traj_steps);
-        let chief_traj = propagate_segment_stepwise(
-            &chief_state,
-            leg.tof_s,
-            n_flown,
-            input.chief_config,
-            dynamics.clone(),
-            input.almanac,
-            &on_step,
-        )?;
-        let deputy_traj = propagate_segment_stepwise(
-            &deputy_state,
-            leg.tof_s,
-            n_flown,
-            sample_deputy_config,
-            dynamics.clone(),
-            input.almanac,
-            &on_step,
-        )?;
+            let SamplePlan { times_s, reported } =
+                sampling.coast(segment.start_s, segment.duration_s);
+            let fly = |from: &StateVector, config: &SpacecraftConfig| {
+                propagate_through(from, &times_s, config, dynamics.clone(), input.almanac, &on_step)
+            };
+            let chief_traj = fly(&chief_state, input.chief_config)?;
+            let deputy_traj = fly(&deputy_state, sample_deputy_config)?;
+            leg_samples.extend(pair_samples(
+                &chief_traj,
+                &deputy_traj,
+                elapsed_total_s + segment.start_s,
+            ));
+            leg_reported.extend(reported);
 
-        safety_samples.push_leg(pair_samples(&chief_traj, &deputy_traj, elapsed_total_s), &reported);
-
-        chief_state = chief_traj
-            .last()
-            .map(|ts| ts.state)
-            .ok_or(CoreMonteCarloError::EmptyEnsemble)?;
-        deputy_state = deputy_traj
-            .last()
-            .map(|ts| ts.state)
-            .ok_or(CoreMonteCarloError::EmptyEnsemble)?;
+            chief_state =
+                chief_traj.last().map(|ts| ts.state).ok_or(CoreMonteCarloError::EmptyEnsemble)?;
+            deputy_state =
+                deputy_traj.last().map(|ts| ts.state).ok_or(CoreMonteCarloError::EmptyEnsemble)?;
+        }
+        safety_samples.push_leg(leg_samples, &leg_reported);
 
         let arrival = eci_to_ric_relative(&chief_state, &deputy_state)?;
         waypoint_miss_km.push((arrival.position_ric_km - leg.to_position_ric_km).norm());

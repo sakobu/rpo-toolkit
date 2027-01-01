@@ -88,6 +88,8 @@ export const PLAN_COLORS = {
   poca: '#f5a524',
   keepOut: '#f43f5e',
   cola: '#4ade80',
+  // The same green, darker: suggested, not part of the plan.
+  colaSuggested: '#2c8f56',
   shadow: '#8b5cf6',
   flown: '#ffffff',
 } as const;

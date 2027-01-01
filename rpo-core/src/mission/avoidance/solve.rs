@@ -12,16 +12,16 @@ use nalgebra::Vector3;
 
 use crate::constants::TWO_PI;
 use crate::mission::closest_approach::ClosestApproach;
-use crate::mission::coast::{distance_3d_km, Coast};
+use crate::mission::coast::{distance_3d_km, Path};
 use crate::propagation::propagator::{PropagationError, PropagationModel};
 use crate::types::{DepartureState, MeanElements, QuasiNonsingularROE};
 
 use super::classify::classify_correction;
 use super::types::{
     AvoidanceError, AvoidanceManeuver, ColaConfig, CorrectionType, COLA_AIM_FACTOR,
-    COLA_LOCATION_TOL_RAD, COLA_MAX_ITERATIONS, COLA_MIN_ROE_MAGNITUDE, COLA_NEWTON_TOL_KM,
+    COLA_LOCATION_TOL_RAD, COLA_MAX_ITERATIONS, COLA_MIN_COAST_S, COLA_MIN_ROE_MAGNITUDE,
 };
-use super::verify::verify_avoidance;
+use super::verify::state_after_burn;
 
 // ---------------------------------------------------------------------------
 // Private solver helpers
@@ -150,14 +150,14 @@ struct Burn {
 /// need not be the first one that is too close. The start of the leg does not
 /// count, because no burn on the leg can change it.
 fn first_violating_pass_s(
-    leg: &Coast,
+    leg: &Path<'_>,
     poca: &ClosestApproach,
-    target_km: f64,
+    config: &ColaConfig,
 ) -> Result<f64, AvoidanceError> {
     Ok(leg
         .distance_minima()?
         .iter()
-        .filter(|m| m.at.elapsed_s > 0.0 && m.distance_km < target_km)
+        .filter(|m| m.at.elapsed_s > 0.0 && config.is_too_close(m.distance_km))
         .map(|m| m.at.elapsed_s)
         .fold(poca.elapsed_s, f64::min))
 }
@@ -185,11 +185,9 @@ fn burn_opportunities(
             } else {
                 ahead_rad
             };
-            Burn {
-                elapsed_s: ahead_rad / n,
-                location_rad: u.rem_euclid(TWO_PI),
-                dv_ric,
-            }
+            // Right at departure it would merge with the departure burn.
+            let elapsed_s = (ahead_rad / n).max(COLA_MIN_COAST_S);
+            Burn { elapsed_s, location_rad: (u_0 + n * elapsed_s).rem_euclid(TWO_PI), dv_ric }
         })
         .filter(|b| b.elapsed_s < deadline_s)
         .collect();
@@ -206,7 +204,8 @@ fn burn_opportunities(
 /// Returns the burn with the closest distance after it (km).
 fn refine_burn(
     burn: Burn,
-    leg: &Coast,
+    leg: &Path<'_>,
+    duration_s: f64,
     config: &ColaConfig,
 ) -> Result<(Burn, f64), AvoidanceError> {
     let mut burn = burn;
@@ -220,8 +219,10 @@ fn refine_burn(
                 budget_km_s: config.max_dv_km_s,
             });
         }
-        distance_km = verify_avoidance(leg, &burn.dv_ric, burn.elapsed_s)?;
-        if distance_km >= config.target_distance_km - COLA_NEWTON_TOL_KM {
+        let after = state_after_burn(leg, &burn.dv_ric, burn.elapsed_s)?;
+        distance_km =
+            Path::coast(after, duration_s - burn.elapsed_s, leg.propagator()).min_distance_km()?;
+        if !config.is_too_close(distance_km) {
             return Ok((burn, distance_km));
         }
         burn.dv_ric *= COLA_AIM_FACTOR * config.target_distance_km / distance_km;
@@ -239,7 +240,9 @@ fn refine_burn(
 /// Compute a collision avoidance maneuver for a predicted close approach.
 ///
 /// Given a POCA that violates the safety threshold, designs the minimum-fuel
-/// impulsive maneuver to achieve the target separation distance.
+/// impulsive maneuver to achieve the target separation distance. The deputy does
+/// not return to its planned path after it. [`apply_cola`](super::apply_cola)
+/// adds the burn that does.
 ///
 /// # Algorithm
 ///
@@ -274,7 +277,6 @@ fn refine_burn(
 ///   (`NoBurnOpportunity`)
 /// - Refinement does not converge (`NoConvergence`)
 /// - Propagation fails
-#[allow(clippy::similar_names)]
 pub fn compute_avoidance(
     poca: &ClosestApproach,
     roe: &QuasiNonsingularROE,
@@ -284,7 +286,35 @@ pub fn compute_avoidance(
     model: &PropagationModel,
     config: &ColaConfig,
 ) -> Result<AvoidanceManeuver, AvoidanceError> {
-    if poca.distance_km >= config.target_distance_km {
+    let departure = DepartureState { roe: *roe, chief: *chief_mean, epoch: departure_epoch };
+    let BurnOptions { first, second } =
+        avoidance_options(poca, &departure, tof_s, model, config)?;
+    // The two burns shift the deputy in-track in opposite directions, so they
+    // can need different amounts of delta-v. Report the earliest one's failure.
+    match (first, second) {
+        (Ok(a), Some(Ok(b))) if b.fuel_cost_km_s < a.fuel_cost_km_s => Ok(b),
+        (Err(_), Some(Ok(b))) => Ok(b),
+        (first, _) => first,
+    }
+}
+
+/// The burns that can prevent a pass, earliest first. There is one or two.
+pub(super) struct BurnOptions {
+    pub(super) first: Result<AvoidanceManeuver, AvoidanceError>,
+    pub(super) second: Option<Result<AvoidanceManeuver, AvoidanceError>>,
+}
+
+/// Every burn of [`compute_avoidance`], before the cheapest one is picked.
+#[allow(clippy::similar_names)]
+pub(super) fn avoidance_options(
+    poca: &ClosestApproach,
+    departure: &DepartureState,
+    tof_s: f64,
+    model: &PropagationModel,
+    config: &ColaConfig,
+) -> Result<BurnOptions, AvoidanceError> {
+    let DepartureState { roe, chief: chief_mean, epoch: departure_epoch } = departure;
+    if !config.is_too_close(poca.distance_km) {
         return Err(AvoidanceError::NoPocaViolation {
             poca_km: poca.distance_km,
             threshold_km: config.target_distance_km,
@@ -356,12 +386,8 @@ pub fn compute_avoidance(
         });
     }
 
-    let leg = Coast {
-        departure: DepartureState { roe: *roe, chief: *chief_mean, epoch: departure_epoch },
-        duration_s: tof_s,
-        propagator: model,
-    };
-    let first_pass_s = first_violating_pass_s(&leg, poca, config.target_distance_km)?;
+    let leg = Path::coast(*departure, tof_s, model);
+    let first_pass_s = first_violating_pass_s(&leg, poca, config)?;
     let opportunities = burn_opportunities(
         dv_ric,
         u_m,
@@ -373,32 +399,27 @@ pub fn compute_avoidance(
     // A burn fired inside the target distance comes too late as well.
     let mut in_time = Vec::with_capacity(opportunities.len());
     for burn in opportunities {
-        if distance_3d_km(&leg.state_at(burn.elapsed_s)?) >= config.target_distance_km {
+        if !config.is_too_close(distance_3d_km(&leg.state_at(burn.elapsed_s)?)) {
             in_time.push(burn);
         }
     }
 
-    // The two burns shift the deputy in-track in opposite directions, so they
-    // can need different amounts of delta-v. Report the earliest one's failure.
-    let (burn, post_avoidance_poca_km) = in_time
-        .into_iter()
-        .map(|burn| refine_burn(burn, &leg, config))
-        .reduce(|best, next| match (&best, &next) {
-            (Ok((b, _)), Ok((n, _))) if n.dv_ric.norm() < b.dv_ric.norm() => next,
-            (Err(_), Ok(_)) => next,
-            _ => best,
+    let mut options = in_time.into_iter().map(|burn| {
+        refine_burn(burn, &leg, tof_s, config).map(|(burn, post_avoidance_poca_km)| {
+            AvoidanceManeuver {
+                epoch: *departure_epoch + Duration::from_seconds(burn.elapsed_s),
+                dv_ric_km_s: burn.dv_ric,
+                maneuver_location_rad: burn.location_rad,
+                post_avoidance_poca_km,
+                fuel_cost_km_s: burn.dv_ric.norm(),
+                correction_type,
+                leg_index: poca.leg_index,
+            }
         })
-        .unwrap_or(Err(AvoidanceError::NoBurnOpportunity { first_pass_s }))?;
-
-    Ok(AvoidanceManeuver {
-        epoch: departure_epoch + Duration::from_seconds(burn.elapsed_s),
-        dv_ric_km_s: burn.dv_ric,
-        maneuver_location_rad: burn.location_rad,
-        post_avoidance_poca_km,
-        fuel_cost_km_s: burn.dv_ric.norm(),
-        correction_type,
-        leg_index: poca.leg_index,
-    })
+    });
+    let first =
+        options.next().ok_or(AvoidanceError::NoBurnOpportunity { first_pass_s })?;
+    Ok(BurnOptions { first, second: options.next() })
 }
 
 // ===========================================================================
@@ -419,6 +440,7 @@ mod tests {
     use crate::test_helpers::{
         damico_table21_case1_roe, damico_table21_chief, propagate_test_trajectory_at, test_epoch,
     };
+    use crate::mission::avoidance::types::COLA_DISTANCE_TOL_KM;
 
     /// Analytical formula tolerance: exact analytical inversion of B matrix.
     /// Operations are O(1e-16) precision; 1e-10 provides wide margin.
@@ -557,11 +579,11 @@ mod tests {
         match result {
             Ok(maneuver) => {
                 assert!(
-                    maneuver.post_avoidance_poca_km >= target - COLA_NEWTON_TOL_KM,
+                    maneuver.post_avoidance_poca_km >= target - COLA_DISTANCE_TOL_KM,
                     "post-avoidance POCA = {} km should be >= target {} km (within COLA tol = {} km)",
                     maneuver.post_avoidance_poca_km,
                     target,
-                    COLA_NEWTON_TOL_KM,
+                    COLA_DISTANCE_TOL_KM,
                 );
             }
             Err(AvoidanceError::NoPocaViolation { .. }) => {
@@ -626,7 +648,7 @@ mod tests {
         let u_0 = 1.0;
         let burns = burn_opportunities(Vector3::x(), u_0 - 1e-15, u_0, 1e-3, 1000.0);
         assert_eq!(burns.len(), 1, "the other location is half an orbit away");
-        assert!(burns[0].elapsed_s < 1e-9, "burn at {} s", burns[0].elapsed_s);
+        assert!(burns[0].elapsed_s <= COLA_MIN_COAST_S, "burn at {} s", burns[0].elapsed_s);
     }
 
     #[test]
@@ -704,14 +726,12 @@ mod tests {
                     }
 
                     let at_burn = model.propagate(&roe, &chief, epoch, burn_s).unwrap();
-                    let mut chief_at_burn = chief;
-                    chief_at_burn.mean_anomaly_rad =
-                        (chief.mean_anomaly_rad + n * burn_s).rem_euclid(TWO_PI);
+                    let chief_at_burn = at_burn.chief_mean;
                     let post_burn =
                         apply_maneuver(&at_burn.roe, &m.dv_ric_km_s, &chief_at_burn).unwrap();
                     for d in sampled_distances(&post_burn, &chief_at_burn, m.epoch, tof_s - burn_s) {
                         assert!(
-                            d >= config.target_distance_km - COLA_NEWTON_TOL_KM,
+                            d >= config.target_distance_km - COLA_DISTANCE_TOL_KM,
                             "{label}: passes at {d} km after the burn"
                         );
                     }

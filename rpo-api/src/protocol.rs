@@ -14,7 +14,7 @@ use rpo_core::propagation::differential_drag::DragConfig;
 use rpo_core::types::spacecraft::SpacecraftConfig;
 use rpo_core::types::state::StateVector;
 use rpo_nyx::run_control::{RunProgress, RunStage};
-use rpo_nyx::validation::{ColaBurn, TransferLeg};
+use rpo_nyx::validation::TransferLeg;
 use serde::{Deserialize, Serialize};
 
 // ---- Progress ----
@@ -83,17 +83,6 @@ pub enum ClientMessage {
         deputy_config: SpacecraftConfig,
         /// Intermediate comparison samples per leg.
         samples_per_leg: u32,
-        /// Optional COLA avoidance burns to inject during validation.
-        #[serde(default)]
-        cola_burns: Vec<ColaBurn>,
-        /// Analytical COLA avoidance maneuvers for effectiveness comparison.
-        /// The browser computes these via WASM `assess_cola()`; sending them
-        /// here lets the server return a self-contained effectiveness comparison.
-        #[serde(default)]
-        analytical_cola: Vec<rpo_core::mission::AvoidanceManeuver>,
-        /// Target COLA separation threshold (km) from `ColaConfig`.
-        #[serde(default)]
-        cola_target_distance_km: Option<f64>,
     },
 
     /// Monte Carlo ensemble with nyx full-physics propagation.
@@ -219,9 +208,6 @@ impl ServerMessage {
 /// Status text for the part of a run that is being flown.
 fn describe(stage: RunStage) -> String {
     match stage {
-        RunStage::BaselineLeg { number, total } => {
-            format!("Flying leg {number} of {total} without avoidance burns")
-        }
         RunStage::Leg { number, total } => format!("Flying leg {number} of {total}"),
         RunStage::Transfer => "Flying the transfer".to_owned(),
         RunStage::Samples { completed, total } => format!("{completed} of {total} samples done"),

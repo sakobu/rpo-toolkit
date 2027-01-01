@@ -89,11 +89,13 @@ fn bench_plan_waypoint_mission(c: &mut Criterion) {
             position_ric_km: Vector3::new(0.0, 0.5, 0.0),
             velocity_ric_km_s: None,
             tof_s: Some(3600.0),
+            cola: None,
         },
         Waypoint {
             position_ric_km: Vector3::new(0.0, 0.0, 0.0),
             velocity_ric_km_s: Some(Vector3::new(0.0, 0.0, 0.0)),
             tof_s: Some(3600.0),
+            cola: None,
         },
     ];
 
@@ -165,36 +167,28 @@ fn bench_assess_cola(c: &mut Criterion) {
 
     let waypoints = vec![
         Waypoint {
-            position_ric_km: Vector3::new(0.0, 0.5, 0.0),
-            velocity_ric_km_s: None,
+            position_ric_km: Vector3::new(0.0, -0.35, 0.0),
+            velocity_ric_km_s: Some(Vector3::zeros()),
             tof_s: Some(3600.0),
+            cola: None,
         },
         Waypoint {
-            position_ric_km: Vector3::new(0.0, 0.0, 0.0),
-            velocity_ric_km_s: Some(Vector3::new(0.0, 0.0, 0.0)),
-            tof_s: Some(3600.0),
+            position_ric_km: Vector3::new(0.0, 0.35, 0.0),
+            velocity_ric_km_s: Some(Vector3::zeros()),
+            tof_s: Some(4500.0),
+            cola: None,
         },
     ];
 
     let mission = plan_waypoint_mission(&dep, &waypoints, &config, &propagator).unwrap();
 
-    // Compute POCA for each leg
-    let poca: Vec<Vec<_>> = mission
-        .legs
-        .iter()
-        .enumerate()
-        .map(|(i, leg)| {
-            find_closest_approaches(&leg.coast_departure(), leg.tof_s, &propagator, i).unwrap()
-        })
-        .collect();
-
     let cola_config = ColaConfig {
-        target_distance_km: 0.5,
+        target_distance_km: 0.25,
         max_dv_km_s: 0.001,
     };
 
     c.bench_function("assess_cola", |b| {
-        b.iter(|| assess_cola(&mission, &poca, &propagator, &cola_config));
+        b.iter(|| assess_cola(&mission, &cola_config, &config.targeting, &propagator));
     });
 }
 
@@ -224,6 +218,7 @@ fn bench_find_closest_approaches(c: &mut Criterion) {
         position_ric_km: Vector3::new(0.0, 0.5, 0.0),
         velocity_ric_km_s: Some(Vector3::new(0.0, 0.0, 0.0)),
         tof_s: Some(3600.0),
+        cola: None,
     }];
 
     let mission = plan_waypoint_mission(&dep, &waypoints, &config, &propagator).unwrap();
@@ -271,11 +266,13 @@ fn bench_compute_mission_eclipse(c: &mut Criterion) {
             position_ric_km: Vector3::new(0.0, 0.5, 0.0),
             velocity_ric_km_s: None,
             tof_s: Some(3600.0),
+            cola: None,
         },
         Waypoint {
             position_ric_km: Vector3::new(0.0, 0.0, 0.0),
             velocity_ric_km_s: Some(Vector3::new(0.0, 0.0, 0.0)),
             tof_s: Some(3600.0),
+            cola: None,
         },
     ];
 

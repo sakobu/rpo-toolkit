@@ -203,7 +203,7 @@ fn write_transit_safety_md(out: &mut String, report: &FormationDesignReport) {
         out,
         "> Guided waypoint targeting enforces RIC position and velocity at each waypoint; \
          it does not constrain e/i geometry. Near-zero transit e/i on intermediate legs is a \
-         property of this targeting mode, not a COLA failure. See e/i context above for the \
+         property of this targeting mode. See e/i context above for the \
          operational interpretation.\n",
     );
     let _ = writeln!(

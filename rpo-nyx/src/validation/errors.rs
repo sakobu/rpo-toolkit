@@ -37,16 +37,6 @@ pub enum ValidationError {
         #[source]
         source: PropagationError,
     },
-    /// COLA burn epoch falls outside the valid range for its leg.
-    #[error("COLA burn elapsed_s={elapsed_s:.3} outside (0, {tof_s:.3}) on leg {leg_index}")]
-    ColaEpochOutOfBounds {
-        /// Computed elapsed time from leg departure (seconds).
-        elapsed_s: f64,
-        /// Leg time-of-flight (seconds).
-        tof_s: f64,
-        /// Index of the leg.
-        leg_index: usize,
-    },
 }
 
 // Boxed target — hand-rolled per migration plan §4; thiserror's #[from]

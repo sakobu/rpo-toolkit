@@ -175,7 +175,7 @@ Analytical engine benchmarks (x86-64 cloud VM, single core, `cargo bench -p rpo-
 | `find_closest_approaches` | 451 us  | all closest points, ends included (1 leg)    |
 | `solve_leg`               | 285 us  | Newton-Raphson Δv targeting (1 leg)          |
 | `plan_waypoint_mission`   | 2.2 ms  | full 2-waypoint mission plan (incl. eclipse) |
-| `assess_cola`             | 8.8 ms  | COLA assessment (2-leg mission)              |
+| `assess_cola`             | 22 ms   | COLA assessment (2-leg fly-by, one COLA)     |
 
 Full benchmark suite (component conversions, intermediate eclipse stages, free-drift, etc.) runs via `cargo bench -p rpo-core`; Criterion HTML reports land in `target/criterion/`.
 
@@ -277,7 +277,7 @@ const mission = plan_waypoint_mission(
 // Safety — e/i passive safety + keep-out
 const safety = compute_safety_analysis(
   mission,
-  { min_distance_3d_km: 0.05, min_ei_separation_km: 0.2 },
+  { safety: { min_distance_3d_km: 0.05, min_ei_separation_km: 0.2 } }, // MissionConfig
   null,
   "j2",
 );

@@ -8,7 +8,7 @@ import { validate } from '@railway-ts/pipelines/schema';
 import {
   type MissionFile,
   missionFileSchema,
-  toAvoidanceSettings,
+  toColaSettings,
   toSigmas,
   toSpacecraftConfig,
   toTransferForm,
@@ -66,12 +66,9 @@ test('uncertainty arrives in the units of the forms', () => {
   });
 });
 
-test('avoidance settings arrive in the units of the forms', () => {
-  assert.deepEqual(toAvoidanceSettings(keepOut), {
-    avoidance_target_km: 0.25,
-    avoidance_budget_m_s: 1,
-  });
-  assert.deepEqual(toAvoidanceSettings(rendezvous), {});
+test('COLA settings arrive in the units of the forms', () => {
+  assert.deepEqual(toColaSettings(keepOut), { target_km: 0.25, budget_m_s: 1 });
+  assert.deepEqual(toColaSettings(rendezvous), { target_km: null, budget_m_s: null });
 });
 
 test('only a far-field mission has a transfer', () => {

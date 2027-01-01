@@ -3,12 +3,10 @@
 use std::path::Path;
 
 use rpo_core::mission::ValidationReport;
-use rpo_core::pipeline::PipelineOutput;
+use rpo_core::pipeline::{compute_safety_analysis, PipelineOutput};
 use rpo_nyx::nyx_bridge::build_full_physics_dynamics;
-use rpo_nyx::pipeline::compute_validation_burns;
 use rpo_nyx::validation::{
-    validate_mission_nyx, ColaValidationInput, TransferLeg, ValidationConfig,
-    ValidationPipelineCtx,
+    validate_mission_nyx, TransferLeg, ValidationConfig, ValidationPipelineCtx,
 };
 
 use crate::cli::OutputMode;
@@ -48,10 +46,9 @@ pub fn run(
 
     let plan = plan_with_physics(&input, auto_drag, &chief_config, &deputy_config)?;
 
-    // Compute safety analysis and derive COLA burns for nyx injection.
-    let (safety, cola_burns) = compute_validation_burns(
-        &plan.wp_mission, input.base.config.safety.as_ref(), input.base.cola.as_ref(), &plan.propagator,
-    )?;
+    let safety = compute_safety_analysis(
+        &plan.wp_mission, &input.base.config, input.base.cola.as_ref(), &plan.propagator,
+    );
 
     status!(
         plan.spinner,
@@ -61,11 +58,6 @@ pub fn run(
         samples_per_leg,
         chief_config,
         deputy_config,
-    };
-    let cola_input = ColaValidationInput {
-        burns: cola_burns,
-        analytical_maneuvers: safety.cola.clone().unwrap_or_default(),
-        target_distance_km: input.base.cola.as_ref().map(|c| c.target_distance_km),
     };
 
     let dynamics = build_full_physics_dynamics(&plan.almanac)?;
@@ -80,7 +72,6 @@ pub fn run(
         chief_initial: &plan.transfer.perch_chief,
         deputy_initial: &plan.transfer.perch_deputy,
         config: &val_config,
-        cola: &cola_input,
         almanac: &plan.almanac,
         dynamics: &dynamics,
         control: None,

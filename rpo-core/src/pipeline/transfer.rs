@@ -537,12 +537,14 @@ mod tests {
                     velocity_ric_km_s: None,
                     tof_s: Some(TEST_WAYPOINT_TOF_S),
                     label: Some("WP1".into()),
+                    cola: None,
                 },
                 WaypointInput {
                     position_ric_km: TEST_WP2_POSITION_RIC_KM,
                     velocity_ric_km_s: Some(TEST_WP2_VELOCITY_RIC_KM_S),
                     tof_s: Some(TEST_WAYPOINT_TOF_S),
                     label: Some("WP2".into()),
+                    cola: None,
                 },
             ],
             config: MissionConfig::default(),
@@ -589,6 +591,7 @@ mod tests {
                 velocity_ric_km_s: None,
                 tof_s: Some(TEST_WAYPOINT_TOF_S),
                 label: Some("WP1".into()),
+                cola: None,
             }],
             config: MissionConfig::default(),
             propagator: PropagatorChoice::J2,
@@ -1235,7 +1238,7 @@ mod tests {
             plan_waypoints_from_transfer(&transfer2, &input.base, &propagator).unwrap();
         let safety = compute_safety_analysis(
             &wp_mission,
-            input.base.config.safety.as_ref(),
+            &input.base.config,
             input.base.cola.as_ref(),
             &propagator,
         );
@@ -1358,6 +1361,7 @@ mod tests {
             velocity_ric_km_s: None,
             tof_s: Some(TEST_WAYPOINT_TOF_S),
             label: Some("WP2".into()),
+            cola: None,
         });
 
         let baseline = execute_mission(&input).unwrap();

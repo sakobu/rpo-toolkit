@@ -278,6 +278,7 @@ mod tests {
             target_velocity_ric_km_s: Vector3::zeros(),
             iterations: 0,
             position_error_km: 0.0,
+            cola: None,
         }
     }
 
@@ -296,6 +297,7 @@ mod tests {
             position_ric_km: Vector3::new(0.0, 5.0, 0.0),
             velocity_ric_km_s: Some(Vector3::zeros()),
             tof_s: Some(period),
+            cola: None,
         }];
 
         let mission = plan_waypoint_mission(&departure, &waypoints, &config, &propagator)

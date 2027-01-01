@@ -291,20 +291,20 @@ Safety analysis, COLA (Collision Avoidance) assessment, and avoidance maneuver c
 | Function                  | Return              | Fallible |
 | ------------------------- | ------------------- | -------- |
 | `compute_safety_analysis` | `SafetyAnalysis`    | no       |
-| `assess_cola`             | `ColaAssessment`    | yes      |
+| `assess_cola`             | `ColaAssessment`    | no       |
 | `compute_avoidance`       | `AvoidanceManeuver` | yes      |
 
 ```typescript
-compute_safety_analysis(mission: WaypointMission, safety: SafetyConfig | null | undefined, cola: ColaConfig | null | undefined, propagator: PropagatorChoice): SafetyAnalysis
-assess_cola(mission: WaypointMission, poca: ClosestApproach[][], propagator: PropagatorChoice, config: ColaConfig): ColaAssessment
+compute_safety_analysis(mission: WaypointMission, config: MissionConfig, cola: ColaConfig | null | undefined, propagator: PropagatorChoice): SafetyAnalysis
+assess_cola(mission: WaypointMission, config: ColaConfig, targeting: TargetingConfig, propagator: PropagatorChoice): ColaAssessment
 compute_avoidance(poca: ClosestApproach, roe: QuasiNonsingularROE, chief_mean: MeanElements, departure_epoch: string, tof_s: number, propagator: PropagatorChoice, config: ColaConfig): AvoidanceManeuver
 ```
 
-`compute_safety_analysis` is the all-in-one safety function: it computes free-drift analysis, POCA refinement, and optional COLA assessment in a single call. When `safety` is `null`/`undefined`, free-drift analysis, POCA refinement, and COLA assessment are all skipped (the returned `SafetyAnalysis` has an empty `failures` and `undefined` for all other fields). Pass a `SafetyConfig` to enable safety computation. When `cola` is `null`/`undefined` but `safety` is given, avoidance is still computed for every closest approach below `min_distance_3d_km`, with that distance as the target and a 10 m/s budget.
+`compute_safety_analysis` computes the free-drift analysis, the closest approaches and the COLA assessment in a single call. Pass the `MissionConfig` the mission was planned with. Without `config.safety` the free-drift and closest-approach checks are skipped. When `cola` is `null`/`undefined` but `config.safety` is given, COLAs are still suggested for every leg that passes inside `min_distance_3d_km`, with that distance as the target and a 10 m/s budget. Without either, `cola` is `undefined` in the result.
 
-The checks run independently. One that cannot be completed leaves its field `undefined` and adds an entry to `failures`, with the `check` (`"free_drift"`, `"closest_approach"` or `"free_drift_closest_approach"`), the zero-based `leg_index` and the `error_message`. Treat an `undefined` field with a matching failure as unknown, never as safe. COLA needs the closest approaches, so it is `undefined` whenever that check fails.
+The checks run independently. One that cannot be completed leaves its field `undefined` and adds an entry to `failures`, with the `check` (`"free_drift"`, `"closest_approach"` or `"free_drift_closest_approach"`), the zero-based `leg_index` and the `error_message`. Treat an `undefined` field with a matching failure as unknown, never as safe.
 
-`assess_cola` evaluates COLA threat level from pre-computed POCA data. The `poca` parameter accepts a plain `ClosestApproach[][]` array, deserialized internally via `serde_wasm_bindgen` -- see [JsValue Parameters](#jsvalue-parameters). A burn is checked against the legs after it. If that check cannot be completed, the burn is listed under `unverified` with the first leg that was not checked and the reason; only an empty `unverified` means that every later leg was checked. `compute_safety_analysis` returns the same list as `cola_unverified`.
+`assess_cola` lists a COLA under `suggestions` for each leg that passes inside the target distance, and under `skipped` the legs that cannot be cleared, with the reason. A COLA is two burns on the same leg: `avoidance` opens up the closest approach and `rejoin` leads back to the waypoint on time, so the later legs stay as planned. `poca_km` is the closest approach with both burns, `missed_rejoin_poca_km` the one until the arrival time if the rejoin burn never fires, and `extra_dv_km_s` what the whole plan costs more, with the arrival burn and the next departure fired as one burn. To fly a suggestion, set `cola` to its `config` on the waypoint with the same index and plan again. The plan then carries the burns in `legs[i].cola` and includes them in every total and analysis.
 
 `compute_avoidance` solves a single avoidance maneuver for a POCA violation using inverse GVE (Gauss Variational Equations). The `departure_epoch` is an ISO 8601 string parsed internally. ROE (Relative Orbital Elements) describes the deputy's relative orbit geometry. The burn always comes before the first pass of the leg that is closer than the target. If neither of the two effective burn locations per orbit comes up in time, it throws, and `assess_cola` lists the leg under `skipped`.
 
@@ -312,17 +312,20 @@ The checks run independently. One that cannot be completed leaves its field `und
 // Full safety analysis
 const safety = compute_safety_analysis(
   mission,
-  safetyConfig,
+  missionConfig,
   colaConfig,
   propagator,
 );
 
-// Standalone COLA assessment from pre-computed POCA data
-try {
-  const cola = assess_cola(mission, pocaData, propagator, colaConfig);
-} catch (e) {
-  console.error("COLA assessment failed:", e.message);
-}
+// Accept every suggested COLA and plan again
+const colaByLeg = new Map(
+  safety.cola?.suggestions.map((s) => [s.leg_index, s.cola.config]),
+);
+const accepted = waypoints.map((waypoint, i) => ({
+  ...waypoint,
+  cola: colaByLeg.get(i) ?? waypoint.cola,
+}));
+const withCola = plan_waypoint_mission(departure, accepted, missionConfig, propagator);
 
 // Compute avoidance maneuver for a specific POCA violation
 try {
@@ -571,12 +574,11 @@ For full field definitions, consult the generated `rpo_wasm.d.ts`.
 
 ## JsValue Parameters
 
-Four parameters across three functions use `JsValue` instead of typed Tsify bindings. This is required when tsify cannot generate `FromWasmAbi` for bare `Vec<T>`, nested `Vec<Vec<T>>`, or fixed-size arrays.
+Three parameters across two functions use `JsValue` instead of typed Tsify bindings. This is required when tsify cannot generate `FromWasmAbi` for bare `Vec<T>` or fixed-size arrays.
 
 | Function                | Parameter           | Expected JS Type                   | Reason                                                     |
 | ----------------------- | ------------------- | ---------------------------------- | ---------------------------------------------------------- |
 | `plan_waypoint_mission` | `waypoints`         | `WaypointInput[]`                  | tsify cannot generate `FromWasmAbi` for `Vec<T>`           |
-| `assess_cola`           | `poca`              | `ClosestApproach[][]`              | tsify cannot generate `FromWasmAbi` for `Vec<Vec<T>>`      |
 | `enrich_waypoint`       | `position_ric_km`   | `[number, number, number]`         | tsify cannot generate `FromWasmAbi` for `[f64; 3]`         |
 | `enrich_waypoint`       | `velocity_ric_km_s` | `[number, number, number] \| null` | tsify cannot generate `FromWasmAbi` for `Option<[f64; 3]>` |
 

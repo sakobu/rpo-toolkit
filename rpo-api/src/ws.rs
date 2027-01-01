@@ -163,9 +163,6 @@ fn start_job(msg: ClientMessage, almanac: Arc<Almanac>) -> Option<ActiveJob> {
             deputy_config,
             propagator,
             samples_per_leg,
-            cola_burns,
-            analytical_cola,
-            cola_target_distance_km,
         } => {
             let input = ValidateJobInput {
                 mission,
@@ -176,13 +173,10 @@ fn start_job(msg: ClientMessage, almanac: Arc<Almanac>) -> Option<ActiveJob> {
                 chief_config,
                 deputy_config,
                 samples_per_leg,
-                cola_burns,
-                analytical_cola,
-                cola_target_distance_km,
             };
             Some(ActiveJob::spawn(request_id, move |handle| {
                 let report = handle.controlled(ProgressPhase::Validate, |control| {
-                    handlers::handle_validate(input, &almanac, control)
+                    handlers::handle_validate(&input, &almanac, control)
                 })?;
                 Ok(ServerMessage::ValidationResult { request_id, report: Box::new(report) })
             }))

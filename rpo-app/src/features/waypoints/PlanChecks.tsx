@@ -6,6 +6,8 @@ import { SidePanel } from '@/chrome/SidePanel';
 import type { MissionPlan, SafetyVerdict } from '@/domain/missionPlan';
 import type { Verdict } from '@/domain/verdict';
 import { AnalysisPanel } from '@/features/analysis/AnalysisPanel';
+import { ColaInputs } from '@/features/cola/ColaInputs';
+import { ColaToggle } from '@/features/cola/ColaToggle';
 import { planVerdict, selectProximityConfig, selectTransfer, usePlanner } from '@/stores/planner';
 import { useMissionStart } from '@/stores/useMissionStart';
 import { useVerdicts } from '@/stores/useVerdicts';
@@ -71,15 +73,42 @@ export function PlanChecks() {
 }
 
 function PlanProblem({ plan, verdict }: { plan: MissionPlan; verdict: SafetyVerdict | null }) {
-  if (plan.status === 'err') return <Callout tone="abort">{plan.message}</Callout>;
-  if (!verdict?.keepOutViolated || !verdict.closest) return null;
+  if (plan.status === 'err') return <PlanFailure message={plan.message} />;
+  if (plan.status !== 'ok' || !verdict?.keepOutViolated || !verdict.closest) return null;
   const { legIndex, distance_km: distanceKm } = verdict.closest;
+  const hasSuggestion = plan.safety.cola?.suggestions.some((s) => s.leg_index === legIndex);
+  const options = `${hasSuggestion ? 'Apply the suggested COLA, move' : 'Move'} a waypoint, change its TOF, or shrink the KOS.`;
   return (
-    <Callout tone="abort">
-      {`POCA on leg ${legIndex + 1} is ${formatDistanceKm(distanceKm)}. Move a waypoint, change its TOF, or shrink the KOS.`}
+    <Callout tone="abort" className="flex flex-col items-start gap-2">
+      <span>{`POCA on leg ${legIndex + 1} is ${formatDistanceKm(distanceKm)}. ${options}`}</span>
+      {hasSuggestion ? <ColaToggle legIndex={legIndex} applied={false} /> : null}
     </Callout>
   );
 }
+
+/// A COLA that cannot be flown fails the plan. Its usual section is then gone, so
+/// what can fix it is offered here.
+function PlanFailure({ message }: { message: string }) {
+  const waypoints = usePlanner((s) => s.waypoints);
+  return (
+    <>
+      <Callout tone="abort" className="flex flex-col items-start gap-2">
+        <span>{message}</span>
+        {waypoints.map(({ id, cola }, legIndex) =>
+          cola ? <LegColaRemoval key={id} legIndex={legIndex} /> : null,
+        )}
+      </Callout>
+      {waypoints.some((w) => w.cola) ? <ColaInputs /> : null}
+    </>
+  );
+}
+
+const LegColaRemoval = ({ legIndex }: { legIndex: number }) => (
+  <span className="flex items-center gap-2">
+    {`Leg ${legIndex + 1}`}
+    <ColaToggle legIndex={legIndex} applied />
+  </span>
+);
 
 // In-track distance is not limited, as in the engine's classification. The
 // engine still solves beyond the limit, so this warns instead of blocking.

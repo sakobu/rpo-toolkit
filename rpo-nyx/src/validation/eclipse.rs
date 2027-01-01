@@ -405,16 +405,19 @@ mod tests {
                 position_ric_km: Vector3::new(0.5, 3.0, 0.5),
                 velocity_ric_km_s: Some(Vector3::zeros()),
                 tof_s: Some(tof),
+                cola: None,
             },
             Waypoint {
                 position_ric_km: Vector3::new(1.0, -2.0, 1.0),
                 velocity_ric_km_s: Some(Vector3::zeros()),
                 tof_s: Some(tof),
+                cola: None,
             },
             Waypoint {
                 position_ric_km: Vector3::new(0.0, 1.0, 0.0),
                 velocity_ric_km_s: Some(Vector3::zeros()),
                 tof_s: Some(tof),
+                cola: None,
             },
         ];
 
@@ -425,7 +428,6 @@ mod tests {
             chief_config: SpacecraftConfig::SERVICER_500KG,
             deputy_config: SpacecraftConfig::SERVICER_500KG,
             samples_per_leg: DEFAULT_VALIDATION_SAMPLES_PER_LEG,
-            cola_input: &crate::validation::ColaValidationInput::default(),
         };
 
         let mission = plan_mission(&ctx, &input);

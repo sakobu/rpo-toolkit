@@ -4,18 +4,11 @@ use hifitime::Epoch;
 use nalgebra::Vector3;
 use serde::{Deserialize, Serialize};
 
+use crate::mission::avoidance::{ColaConfig, CorrectionType};
 use crate::propagation::lambert::LambertTransfer;
 use crate::propagation::propagator::PropagatedState;
 use crate::propagation::covariance::types::MissionCovarianceReport;
 use crate::types::{DepartureState, MeanElements, MissionEclipseData, QuasiNonsingularROE, RICState, SpacecraftConfig};
-
-/// Serde helper: skip serialization when a `bool` is `false`.
-///
-/// Serde requires `&T` signature for `skip_serializing_if` predicates.
-#[allow(clippy::trivially_copy_pass_by_ref)]
-fn is_false(v: &bool) -> bool {
-    !*v
-}
 
 /// Result of analyzing the separation between two spacecraft.
 ///
@@ -120,6 +113,11 @@ pub struct Waypoint {
     pub velocity_ric_km_s: Option<Vector3<f64>>,
     /// Time of flight to this waypoint (seconds). If `None`, TOF will be optimized.
     pub tof_s: Option<f64>,
+    /// Fly a COLA on the leg to this waypoint if it passes closer to the chief
+    /// than the target distance. The deputy still arrives here on time. See
+    /// [`apply_cola`](crate::mission::avoidance::apply_cola).
+    #[serde(default)]
+    pub cola: Option<ColaConfig>,
 }
 
 /// A single impulsive maneuver (Δv) in the RIC frame.
@@ -136,7 +134,55 @@ pub struct Maneuver {
     pub epoch: Epoch,
 }
 
-/// A single leg of a waypoint transfer (two burns + coast).
+/// A burn and the coast that follows it, up to the next burn.
+#[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
+#[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct LegSegment {
+    /// The burn the segment starts with.
+    pub burn: Maneuver,
+    /// ROE just before the burn.
+    pub pre_burn_roe: QuasiNonsingularROE,
+    /// Start of the coast, just after the burn.
+    pub coast: DepartureState,
+    /// Time of the burn from leg departure (s).
+    pub start_s: f64,
+    /// Length of the coast (s), positive.
+    pub duration_s: f64,
+}
+
+/// A collision avoidance (COLA) flown on a leg: a burn that opens up the closest
+/// approach, and a rejoin burn after it that leads back to the waypoint.
+///
+/// The leg keeps its departure burn, its flight time and its waypoint. Only the
+/// path in between and the arrival burn change, so the legs after it stay as
+/// planned.
+#[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
+#[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct LegCola {
+    /// What the COLA was asked to achieve.
+    pub config: ColaConfig,
+    /// Which relative orbit vectors the COLA burn changes.
+    pub correction_type: CorrectionType,
+    /// The COLA burn and the coast past the chief.
+    pub avoidance: LegSegment,
+    /// The rejoin burn and the coast to the waypoint.
+    pub rejoin: LegSegment,
+    /// Closest approach from the COLA burn to the waypoint (km). Before the burn
+    /// only the start of the leg can be closer, which no burn on it can change.
+    pub poca_km: f64,
+    /// Closest approach between the COLA burn and the arrival time if the rejoin
+    /// burn never fires (km).
+    pub missed_rejoin_poca_km: f64,
+    /// Delta-v the plan takes more than without the COLA (km/s): both burns, plus
+    /// the change of the burn at the waypoint. That one is the arrival burn combined
+    /// with the next departure, see [`crate::mission::burns`].
+    pub extra_dv_km_s: f64,
+}
+
+/// A single leg of a waypoint transfer: a departure and an arrival burn with a
+/// coast between them, which a COLA may interrupt.
 #[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
 #[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -147,7 +193,8 @@ pub struct ManeuverLeg {
     pub arrival_maneuver: Maneuver,
     /// Time of flight for this leg (seconds)
     pub tof_s: f64,
-    /// Cost of this leg flown alone, |departure| + |arrival| (km/s). Legs do not
+    /// Cost of this leg flown alone, |departure| + |arrival| and the burns of a
+    /// COLA (km/s). Legs do not
     /// add up to the mission total: at a waypoint the arrival burn and the next
     /// departure burn are one firing, see [`crate::mission::burns`].
     pub total_dv_km_s: f64,
@@ -164,7 +211,8 @@ pub struct ManeuverLeg {
     pub post_arrival_roe: QuasiNonsingularROE,
     /// Chief mean elements at arrival epoch
     pub arrival_chief_mean: MeanElements,
-    /// Coast trajectory between burns
+    /// Samples of the path between departure and arrival burn. At a COLA burn the
+    /// sample shows the state after it.
     pub trajectory: Vec<PropagatedState>,
     /// Departure RIC position (km)
     #[cfg_attr(feature = "wasm", tsify(type = "[number, number, number]"))]
@@ -179,10 +227,33 @@ pub struct ManeuverLeg {
     pub iterations: u32,
     /// Final position error after convergence (km)
     pub position_error_km: f64,
+    /// COLA flown on this leg, if any.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub cola: Option<LegCola>,
 }
 
 impl ManeuverLeg {
-    /// State at the start of the leg's coast, after the departure burn.
+    /// Every burn of the leg with the coast after it, in order. The arrival burn
+    /// ends the last one.
+    #[must_use]
+    pub fn segments(&self) -> Vec<LegSegment> {
+        std::iter::once(self.departure_segment())
+            .chain(self.cola.iter().flat_map(|cola| [cola.avoidance, cola.rejoin]))
+            .collect()
+    }
+
+    /// The departure burn and the coast up to the next burn.
+    pub(crate) fn departure_segment(&self) -> LegSegment {
+        LegSegment {
+            burn: self.departure_maneuver,
+            pre_burn_roe: self.pre_departure_roe,
+            coast: self.coast_departure(),
+            start_s: 0.0,
+            duration_s: self.cola.map_or(self.tof_s, |cola| cola.avoidance.start_s),
+        }
+    }
+
+    /// State at the start of the leg, after the departure burn.
     #[must_use]
     pub fn coast_departure(&self) -> DepartureState {
         DepartureState {
@@ -322,55 +393,52 @@ pub struct ValidationPoint {
     pub position_error_km: f64,
     /// Velocity difference magnitude (km/s)
     pub velocity_error_km_s: f64,
-    /// Whether this sample follows a COLA burn in nyx propagation.
-    /// Excluded from fidelity statistics (conflates model error with COLA perturbation).
-    #[serde(skip_serializing_if = "is_false", default)]
-    pub post_cola: bool,
 }
 
-/// Post-COLA effectiveness metrics comparing analytical prediction to nyx full-physics.
+/// A planned COLA against the same burns flown in full physics.
 ///
-/// One entry per mission leg that had a COLA burn injected during nyx validation.
-/// Populated by `validate_mission_nyx` when COLA burns are present.
+/// One entry per mission leg with a COLA. Both distances are the smallest from
+/// the COLA burn to the waypoint.
 #[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
 #[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct ColaEffectivenessEntry {
     /// Mission leg index.
     pub leg_index: usize,
-    /// Analytical post-avoidance POCA from `AvoidanceManeuver::post_avoidance_poca_km`.
-    /// `None` when no analytical context was provided.
-    pub analytical_post_cola_poca_km: Option<f64>,
-    /// Minimum chief-deputy distance in the post-COLA segment from nyx propagation.
-    pub nyx_post_cola_min_distance_km: f64,
-    /// Target separation threshold from `ColaConfig::target_distance_km`.
-    /// `None` when no target was provided.
-    pub target_distance_km: Option<f64>,
-    /// Whether `nyx_post_cola_min_distance_km >= target_distance_km`.
-    /// `None` when no target was provided.
-    pub threshold_met: Option<bool>,
+    /// Closest distance in the plan (km).
+    pub planned_poca_km: f64,
+    /// Closest distance as flown (km).
+    pub flown_poca_km: f64,
+    /// Distance the COLA was planned to keep (km).
+    pub target_distance_km: f64,
+}
+
+impl ColaEffectivenessEntry {
+    /// How far the flown path comes inside the target distance (km), negative if
+    /// it stays outside.
+    #[must_use]
+    pub fn shortfall_km(&self) -> f64 {
+        self.target_distance_km - self.flown_poca_km
+    }
 }
 
 /// Pre-computed per-leg validation error statistics.
 ///
-/// Post-COLA points are excluded: they reflect intentional trajectory change,
-/// not model fidelity. One entry per leg, aligned with `ValidationReport::leg_points`.
+/// One entry per leg, aligned with `ValidationReport::leg_points`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
 #[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
 pub struct LegValidationSummary {
-    /// Maximum position error for this leg (km), post-COLA points excluded.
+    /// Maximum position error for this leg (km).
     pub max_position_error_km: f64,
-    /// Mean position error for this leg (km), post-COLA points excluded.
+    /// Mean position error for this leg (km).
     pub mean_position_error_km: f64,
-    /// RMS position error for this leg (km), post-COLA points excluded.
+    /// RMS position error for this leg (km).
     pub rms_position_error_km: f64,
-    /// Maximum velocity error for this leg (km/s), post-COLA points excluded.
+    /// Maximum velocity error for this leg (km/s).
     pub max_velocity_error_km_s: f64,
-    /// Number of points used in statistics (excluding post-COLA).
+    /// Number of points used in statistics.
     pub num_points: u32,
-    /// Number of post-COLA points excluded from statistics.
-    pub num_post_cola_excluded: u32,
 }
 
 /// Full-physics check of the far-field transfer that leads to the perch.
@@ -417,7 +485,8 @@ pub struct ValidationReport {
     /// perch, as if the arrival had been corrected.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub transfer: Option<TransferValidation>,
-    /// Per-leg comparison points
+    /// Per-leg comparison points. A burn inside a leg has two, just before and
+    /// just after it.
     pub leg_points: Vec<Vec<ValidationPoint>>,
     /// Maximum position error across all points (km)
     pub max_position_error_km: f64,
@@ -431,10 +500,6 @@ pub struct ValidationReport {
     pub analytical_safety: Option<SafetyMetrics>,
     /// Safety metrics recomputed from nyx trajectory
     pub numerical_safety: SafetyMetrics,
-    /// Safety metrics from nyx trajectory without COLA impulses (pre-COLA baseline).
-    /// `None` when no COLA burns were injected during validation.
-    #[serde(skip_serializing_if = "Option::is_none", default)]
-    pub pre_cola_numerical_safety: Option<SafetyMetrics>,
     /// Chief spacecraft configuration used
     pub chief_config: SpacecraftConfig,
     /// Deputy spacecraft configuration used
@@ -443,24 +508,13 @@ pub struct ValidationReport {
     /// Present when the mission includes eclipse data.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub eclipse_validation: Option<EclipseValidation>,
-    /// Per-leg COLA effectiveness: analytical prediction vs nyx full-physics minimum distance.
-    /// Empty when no COLA burns were injected.
+    /// The COLAs of the plan as flown. Empty for a plan without any.
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub cola_effectiveness: Vec<ColaEffectivenessEntry>,
-    /// Pre-computed per-leg error statistics (post-COLA points excluded).
+    /// Pre-computed per-leg error statistics.
     /// One entry per leg, aligned with `leg_points`.
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub leg_summaries: Vec<LegValidationSummary>,
-}
-
-impl ValidationReport {
-    /// Whether any COLA burns were injected during nyx validation.
-    ///
-    /// Derived from the presence of `post_cola` samples — no stored field needed.
-    #[must_use]
-    pub fn cola_validated(&self) -> bool {
-        self.leg_points.iter().flatten().any(|p| p.post_cola)
-    }
 }
 
 /// Per-sample eclipse comparison (analytical vs ANISE).

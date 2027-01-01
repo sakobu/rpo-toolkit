@@ -1,5 +1,5 @@
-//! Mission-level validation orchestrator: assembles per-leg propagation,
-//! pre-COLA baseline safety, and final [`ValidationReport`] construction.
+//! Mission-level validation orchestrator: assembles per-leg propagation and the
+//! final [`ValidationReport`].
 
 use std::sync::Arc;
 
@@ -8,7 +8,7 @@ use anise::prelude::Almanac;
 use nyx_space::md::prelude::SpacecraftDynamics;
 
 use rpo_core::mission::types::{
-    ColaEffectivenessEntry, SafetyMetrics, TransferValidation, ValidationReport, WaypointMission,
+    TransferValidation, ValidationReport, WaypointMission,
 };
 use rpo_core::propagation::propagator::PropagationModel;
 use rpo_core::types::{SpacecraftConfig, StateVector};
@@ -17,10 +17,8 @@ use super::super::eclipse::{build_eclipse_validation, find_flown_eclipses, Eclip
 use super::super::errors::ValidationError;
 use super::super::statistics::{compute_leg_summaries, compute_report_statistics};
 use super::super::transfer::{validate_transfer, TransferFlightCtx, TransferLeg};
-use super::cola::ColaValidationInput;
 use super::leg::{
-    advance_leg_states, build_leg_comparison_points, collect_cola_effectiveness,
-    propagate_leg, LegPropagationCtx, MidLegBurn, PlannedLegCtx,
+    build_leg_comparison_points, propagate_leg, LegPropagationCtx, PlannedLegCtx,
 };
 use crate::nyx_bridge::{FlownSafetySamples, NyxBridgeError, TimedState};
 use crate::run_control::{FlightMeter, RunControl, RunStage};
@@ -65,8 +63,6 @@ pub struct ValidationPipelineCtx<'a> {
     pub deputy_initial: &'a StateVector,
     /// Validation sampling and spacecraft configuration.
     pub config: &'a ValidationConfig,
-    /// COLA burns and analytical maneuvers for effectiveness comparison.
-    pub cola: &'a ColaValidationInput,
     /// ANISE almanac with ephemeris and frame data.
     pub almanac: &'a Arc<Almanac>,
     /// Pre-built full-physics dynamics.
@@ -92,74 +88,11 @@ fn lookup_earth_frame(
     }
 }
 
-/// Propagate the full mission without COLA impulses to compute baseline safety.
-///
-/// Runs a complete mission loop using the unified [`propagate_leg`] for every
-/// leg, collecting only safety pairs (no comparison points, eclipse, or COLA
-/// data). On legs that carry a COLA burn in the post-COLA path, a sentinel
-/// [`MidLegBurn`] with `impulse_dv_ric_km_s = None` is passed so the sampling
-/// grid is split at the same elapsed time as the post-COLA propagation; the
-/// physical trajectory is unchanged because no impulse is applied. This keeps
-/// the pre-COLA baseline and post-COLA trajectory sample-aligned bit-for-bit
-/// on the shared segment, which the Safety Comparison table relies on.
-///
-/// This must be a full loop rather than per-leg branching because downstream
-/// legs' initial states depend on whether COLA was applied in earlier legs.
-///
-/// # Invariants
-/// - `mission.legs` must be non-empty
-/// - `chief_initial` and `deputy_initial` must have valid epochs
-/// - `ctx` must reference a valid almanac and spacecraft configurations
-fn compute_pre_cola_safety(
-    mission: &WaypointMission,
-    chief_initial: &StateVector,
-    deputy_initial: &StateVector,
-    cola: &ColaValidationInput,
-    ctx: &LegPropagationCtx<'_>,
-) -> Result<SafetyMetrics, ValidationError> {
-    let mut chief = *chief_initial;
-    let mut deputy = *deputy_initial;
-    let mut cumulative = 0.0_f64;
-    let mut safety_samples = FlownSafetySamples::default();
-
-    for (leg_idx, leg) in mission.legs.iter().enumerate() {
-        ctx.meter.enter(RunStage::BaselineLeg {
-            number: leg_idx + 1,
-            total: mission.legs.len(),
-        });
-        // Match the sampling split of the post-COLA path when a burn exists
-        // on this leg. impulse_dv_ric_km_s = None means "split grid but stay
-        // on the same physical trajectory" -- this is the whole point of the
-        // unification: segment 1 samples match bit-for-bit between the
-        // pre-COLA baseline and the post-COLA path.
-        let burn = cola.burns.iter().find(|c| c.leg_index == leg_idx).map(|c| MidLegBurn {
-            elapsed_s: c.elapsed_s,
-            impulse_dv_ric_km_s: None,
-        });
-
-        let out = propagate_leg(&chief, &deputy, leg, burn.as_ref(), ctx)?;
-
-        safety_samples.push_leg(out.snapshots(cumulative), &out.reported);
-
-        (chief, deputy) = advance_leg_states(
-            &out.chief_results,
-            &out.deputy_results,
-            &leg.arrival_maneuver.dv_ric_km_s,
-        )?;
-        cumulative += leg.tof_s;
-    }
-
-    Ok(safety_samples.metrics(&safety_samples.reported_states()?)?)
-}
-
 /// Flight time the validation simulates, summed over both spacecraft (s).
-///
-/// Legs are flown twice when there are avoidance burns, once without them.
 fn planned_flight_s(pipeline: &ValidationPipelineCtx<'_>) -> f64 {
     let legs_s: f64 = pipeline.mission.legs.iter().map(|leg| leg.tof_s).sum();
-    let passes = if pipeline.cola.burns.is_empty() { 1.0 } else { 2.0 };
     let transfer_s = pipeline.transfer.map_or(0.0, |leg| leg.transfer.tof_s);
-    2.0 * (passes * legs_s + transfer_s)
+    2.0 * (legs_s + transfer_s)
 }
 
 /// Fly the far-field transfer, if the mission has one.
@@ -195,9 +128,9 @@ fn check_transfer(
 /// `deputy_initial`, so their errors do not include it.
 ///
 /// # Algorithm
-/// 1. For each leg: propagate chief through nyx, apply departure delta-v to deputy,
-///    propagate deputy through nyx, sample, and compare each RIC state with the
-///    plan at the same time.
+/// 1. For each leg: apply the departure delta-v to the deputy and propagate both
+///    through nyx, then the same from each COLA and rejoin burn on the leg.
+///    Compare each sampled RIC state with the plan at the same time.
 /// 2. At leg boundaries: apply arrival delta-v, advance to next leg.
 /// 3. Find the closest distances on the flown path, between samples as well.
 /// 4. Compute aggregate statistics and return report.
@@ -229,7 +162,6 @@ pub fn validate_mission_nyx(
         chief_initial,
         deputy_initial,
         config,
-        cola,
         almanac,
         dynamics,
         control,
@@ -243,8 +175,7 @@ pub fn validate_mission_nyx(
     let mut deputy_state = **deputy_initial;
     let mut cumulative_time = 0.0_f64;
     let mut leg_points = Vec::with_capacity(mission.legs.len());
-    let mut cola_effectiveness: Vec<ColaEffectivenessEntry> =
-        Vec::with_capacity(cola.burns.len());
+    let mut cola_effectiveness = Vec::new();
     let mut safety_samples = FlownSafetySamples::default();
     let mut eclipse_samples: Vec<EclipseSample> = Vec::new();
     let mut chief_path: Vec<TimedState> = Vec::new();
@@ -266,45 +197,20 @@ pub fn validate_mission_nyx(
         meter: &meter,
     };
 
-    // Pre-COLA pass: when COLA burns exist, propagate without COLA to
-    // establish a baseline numerical safety for apples-to-apples comparison.
-    // The pre-COLA path threads `cola` through so it can split sampling at
-    // the same elapsed_s as the post-COLA path (impulse = None), giving
-    // bit-identical segment-1 sampling grids between the two paths.
-    let pre_cola_numerical_safety = if cola.burns.is_empty() {
-        None
-    } else {
-        Some(compute_pre_cola_safety(
-            mission, chief_initial, deputy_initial, cola, &ctx,
-        )?)
-    };
-
     for (leg_idx, leg) in mission.legs.iter().enumerate() {
         meter.enter(RunStage::Leg { number: leg_idx + 1, total: num_legs });
-        let burn = cola.burns.iter().find(|c| c.leg_index == leg_idx).map(|c| MidLegBurn {
-            elapsed_s: c.elapsed_s,
-            impulse_dv_ric_km_s: Some(c.dv_ric_km_s),
-        });
-        let flown = propagate_leg(&chief_state, &deputy_state, leg, burn.as_ref(), &ctx)?;
-        collect_cola_effectiveness(&flown, leg_idx, cola, &mut cola_effectiveness);
+        let flown = propagate_leg(&chief_state, &deputy_state, leg, &ctx)?;
+        cola_effectiveness.extend(flown.cola_effectiveness(leg, leg_idx));
 
-        let planned = PlannedLegCtx {
-            leg,
-            leg_index: leg_idx,
-            propagator,
-            start_s: cumulative_time,
-        };
+        let planned =
+            PlannedLegCtx { leg_index: leg_idx, propagator, start_s: cumulative_time };
         let leg_output = build_leg_comparison_points(&flown, &planned, earth_frame, almanac)?;
         eclipse_samples.extend(leg_output.eclipse_samples);
         leg_points.push(leg_output.points);
-        safety_samples.push_leg(flown.snapshots(cumulative_time), &flown.reported);
+        safety_samples.push_leg(flown.snapshots(cumulative_time), &flown.reported());
         chief_path.extend(flown.chief_path(cumulative_time));
 
-        (chief_state, deputy_state) = advance_leg_states(
-            &flown.chief_results,
-            &flown.deputy_results,
-            &leg.arrival_maneuver.dv_ric_km_s,
-        )?;
+        (chief_state, deputy_state) = flown.arrive(leg)?;
         cumulative_time += leg.tof_s;
     }
 
@@ -332,7 +238,6 @@ pub fn validate_mission_nyx(
         max_velocity_error_km_s: stats.max_velocity_error_km_s,
         analytical_safety: mission.safety,
         numerical_safety,
-        pre_cola_numerical_safety,
         chief_config: config.chief_config,
         deputy_config: config.deputy_config,
         eclipse_validation,
@@ -359,7 +264,6 @@ mod tests {
     use rpo_core::propagation::propagator::PropagationModel;
     use rpo_core::types::SpacecraftConfig;
 
-    use super::super::cola::{ColaBurn, ColaValidationInput};
     use crate::validation::test_scenario;
 
     // =========================================================================
@@ -404,10 +308,10 @@ mod tests {
             position_ric_km: Vector3::new(r, i, c),
             velocity_ric_km_s: Some(Vector3::zeros()),
             tof_s: Some(0.7 * period),
+            cola: None,
         };
         let waypoints = [waypoint(0.5, 2.0, 0.5), waypoint(-0.3, -1.5, 0.2)];
         let config = MissionConfig::default();
-        let cola = ColaValidationInput::default();
         let input = |samples_per_leg| PlanAndValidateInput {
             waypoints: &waypoints,
             config: &config,
@@ -415,7 +319,6 @@ mod tests {
             chief_config: SpacecraftConfig::SERVICER_500KG,
             deputy_config: SpacecraftConfig::SERVICER_500KG,
             samples_per_leg,
-            cola_input: &cola,
         };
         let mission = plan_mission(&ctx, &input(1));
         let reference = validate_planned(&ctx, &mission, &input(330));
@@ -476,6 +379,7 @@ mod tests {
             position_ric_km: Vector3::new(0.5, 3.0, 1.0),
             velocity_ric_km_s: Some(Vector3::zeros()),
             tof_s: Some(0.8 * period),
+            cola: None,
         }];
 
         let report = plan_and_validate(
@@ -487,7 +391,6 @@ mod tests {
                 chief_config: SpacecraftConfig::SERVICER_500KG,
                 deputy_config: SpacecraftConfig::SERVICER_500KG,
                 samples_per_leg: DEFAULT_VALIDATION_SAMPLES_PER_LEG,
-                cola_input: &ColaValidationInput::default(),
             },
         );
 
@@ -547,16 +450,19 @@ mod tests {
                 position_ric_km: Vector3::new(0.5, 3.0, 0.5),
                 velocity_ric_km_s: Some(Vector3::zeros()),
                 tof_s: Some(tof),
+                cola: None,
             },
             Waypoint {
                 position_ric_km: Vector3::new(1.0, -2.0, 1.0),
                 velocity_ric_km_s: Some(Vector3::zeros()),
                 tof_s: Some(tof),
+                cola: None,
             },
             Waypoint {
                 position_ric_km: Vector3::new(0.0, 1.0, 0.0),
                 velocity_ric_km_s: Some(Vector3::zeros()),
                 tof_s: Some(tof),
+                cola: None,
             },
         ];
 
@@ -569,7 +475,6 @@ mod tests {
                 chief_config: SpacecraftConfig::SERVICER_500KG,
                 deputy_config: SpacecraftConfig::SERVICER_500KG,
                 samples_per_leg: DEFAULT_VALIDATION_SAMPLES_PER_LEG,
-                cola_input: &ColaValidationInput::default(),
             },
         );
 
@@ -630,6 +535,7 @@ mod tests {
             position_ric_km: Vector3::new(0.0, 5.0, 0.0),
             velocity_ric_km_s: Some(Vector3::zeros()),
             tof_s: Some(0.8 * ctx.chief_elements.period().unwrap()),
+            cola: None,
         }];
         let max_error_km = |propagator: &PropagationModel| {
             plan_and_validate(
@@ -641,7 +547,6 @@ mod tests {
                     chief_config,
                     deputy_config,
                     samples_per_leg: DEFAULT_VALIDATION_SAMPLES_PER_LEG,
-                    cola_input: &ColaValidationInput::default(),
                 },
             )
             .max_position_error_km
@@ -685,16 +590,19 @@ mod tests {
                 position_ric_km: Vector3::new(0.0, 3.0, 0.0),
                 velocity_ric_km_s: Some(Vector3::zeros()),
                 tof_s: Some(tof),
+                cola: None,
             },
             Waypoint {
                 position_ric_km: Vector3::new(0.5, 5.0, 0.5),
                 velocity_ric_km_s: Some(Vector3::zeros()),
                 tof_s: Some(tof),
+                cola: None,
             },
             Waypoint {
                 position_ric_km: Vector3::new(0.0, 2.0, 0.0),
                 velocity_ric_km_s: Some(Vector3::zeros()),
                 tof_s: Some(tof),
+                cola: None,
             },
         ];
         let config = MissionConfig {
@@ -711,7 +619,6 @@ mod tests {
                 chief_config: SpacecraftConfig::SERVICER_500KG,
                 deputy_config: SpacecraftConfig::SERVICER_500KG,
                 samples_per_leg: DEFAULT_VALIDATION_SAMPLES_PER_LEG,
-                cola_input: &ColaValidationInput::default(),
             },
         );
 
@@ -723,263 +630,73 @@ mod tests {
         assert_safety_agreement(analytical, &report.numerical_safety);
     }
 
-    /// End-to-end COLA effectiveness validation.
-    ///
-    /// Plans a mission with a close POCA, computes avoidance, validates with nyx,
-    /// and asserts that the burn fires before the pass, that nyx sees the pass
-    /// without the burn, and that nyx meets the target after it.
+    /// A planned COLA keeps its distance in full physics, as the plan says, and
+    /// the same leg without it does not. The waypoint is still reached.
     #[test]
     #[ignore = "requires MetaAlmanac (network on first run)"]
-    #[allow(clippy::too_many_lines)]
-    fn validate_cola_effectiveness() {
-        use rpo_core::mission::closest_approach::find_closest_approaches;
-        use rpo_core::mission::config::SafetyConfig;
-        use rpo_core::mission::{assess_cola, ClosestApproach, ColaAssessment, ColaConfig};
-
+    fn planned_cola_is_flown_as_planned() {
+        use rpo_core::mission::ColaConfig;
         use test_scenario::{
-            assert_cola_effectiveness, iss_formation_roe, plan_mission, validate_planned,
-            DEFAULT_VALIDATION_SAMPLES_PER_LEG, PlanAndValidateInput, ValidationContext,
-        };
-
-        // Deputy: formation sized so POCA ~ 0.1 km (below 0.2 km threshold).
-        let formation_roe = iss_formation_roe(0.0, 0.1, 0.1, 0.0);
-        let ctx = ValidationContext::iss_with_formation(&formation_roe);
-
-        // Waypoint: along-track displacement over 1.3 periods. The pass comes late
-        // in the leg, which leaves room for a burn location ahead of it.
-        let period = ctx.chief_elements.period().unwrap();
-        let waypoints = [Waypoint {
-            position_ric_km: Vector3::new(0.0, 0.3, 0.0),
-            velocity_ric_km_s: Some(Vector3::zeros()),
-            tof_s: Some(1.3 * period),
-        }];
-        let propagator = PropagationModel::J2Stm;
-        let config = MissionConfig {
-            safety: Some(SafetyConfig {
-                min_distance_3d_km: 0.2,
-                min_ei_separation_km: 0.0,
-            }),
-            ..MissionConfig::default()
-        };
-
-        // Plan the mission once (no nyx validation yet) so we can compute
-        // POCA + assess COLA off the planned trajectory.
-        let default_cola = ColaValidationInput::default();
-        let plan_input = PlanAndValidateInput {
-            waypoints: &waypoints,
-            config: &config,
-            propagator: &propagator,
-            chief_config: SpacecraftConfig::SERVICER_500KG,
-            deputy_config: SpacecraftConfig::SERVICER_500KG,
-            samples_per_leg: DEFAULT_VALIDATION_SAMPLES_PER_LEG,
-            cola_input: &default_cola,
-        };
-        let mission = plan_mission(&ctx, &plan_input);
-
-        // COLA assessment: target distance intentionally modest.
-        let cola_config = ColaConfig {
-            target_distance_km: 0.2,
-            max_dv_km_s: 0.01,
-        };
-        let poca: Vec<Vec<ClosestApproach>> = mission
-            .legs
-            .iter()
-            .enumerate()
-            .map(|(i, leg)| {
-                find_closest_approaches(&leg.coast_departure(), leg.tof_s, &propagator, i)
-                .expect("POCA computation should succeed for test formation")
-            })
-            .collect();
-        let assessment = assess_cola(&mission, &poca, &propagator, &cola_config);
-        let maneuvers = match &assessment {
-            ColaAssessment::Avoidance { maneuvers, skipped, .. } => {
-                // The formation starts inside the target distance. That is
-                // reported, and the later pass still gets its burn.
-                assert_eq!(skipped.len(), 1, "only the start: {skipped:?}");
-                assert!(skipped[0].error_message.contains("starts"), "{skipped:?}");
-                maneuvers.clone()
-            }
-            other => panic!("expected an avoidance burn on the leg, got {other:?}"),
-        };
-        assert_eq!(maneuvers.len(), 1, "one violating leg needs one burn");
-
-        // The burn must precede the first pass below the target.
-        let leg_start = mission.legs[0].departure_maneuver.epoch;
-        let burn_s = (maneuvers[0].epoch - leg_start).to_seconds();
-        let first_pass_s = poca[0]
-            .iter()
-            .filter(|p| {
-                !p.is_at_leg_start() && p.distance_km < cola_config.target_distance_km
-            })
-            .map(|p| p.elapsed_s)
-            .fold(f64::INFINITY, f64::min);
-        assert!(
-            burn_s < first_pass_s,
-            "burn at {burn_s:.0} s must precede the pass at {first_pass_s:.0} s",
-        );
-
-        let cola_burns = super::super::cola::convert_cola_to_burns(Some(&maneuvers), &mission)
-            .expect("COLA burn conversion should succeed");
-        let cola_input = ColaValidationInput {
-            burns: cola_burns,
-            analytical_maneuvers: maneuvers.clone(),
-            target_distance_km: Some(cola_config.target_distance_km),
-        };
-
-        // Now validate the (same) planned mission against nyx, passing the
-        // populated COLA input so the report carries effectiveness data.
-        let validate_input = PlanAndValidateInput {
-            cola_input: &cola_input,
-            ..plan_input
-        };
-        let report = validate_planned(&ctx, &mission, &validate_input);
-
-        // Assert effectiveness data is populated, then check each entry.
-        assert!(
-            !report.cola_effectiveness.is_empty(),
-            "COLA effectiveness should be populated when COLA burns are present",
-        );
-        for eff in &report.cola_effectiveness {
-            assert_cola_effectiveness(eff);
-        }
-
-        // nyx must meet the target after the burn. The deputy departs inside the
-        // target distance, so only the part after the burn can be held to it.
-        assert_eq!(
-            report.cola_effectiveness[0].threshold_met,
-            Some(true),
-            "nyx should clear the target after the burn: {:?}",
-            report.cola_effectiveness[0],
-        );
-
-        // Without the burn nyx must see the close pass. A baseline minimum below
-        // the whole-leg minimum with the burn means the burn removed that pass.
-        let target_km = cola_config.target_distance_km;
-        let baseline_km = report
-            .pre_cola_numerical_safety
-            .as_ref()
-            .expect("pre-COLA baseline should be present when COLA burns are injected")
-            .operational
-            .min_distance_3d_km;
-        let with_burn_km = report.numerical_safety.operational.min_distance_3d_km;
-        assert!(
-            baseline_km < target_km && baseline_km < with_burn_km,
-            "nyx min distance without burn {baseline_km:.3} km, with burn {with_burn_km:.3} km, \
-             target {target_km:.3} km",
-        );
-    }
-
-    /// End-to-end regression: pre-COLA baseline safety must match post-COLA
-    /// safety in the pre-burn window, since COLA cannot affect the pre-burn
-    /// portion of the trajectory. This is the test that would have caught
-    /// the sampling artifact where post-COLA looked worse than pre-COLA in
-    /// the validate.md Safety Comparison table.
-    #[test]
-    #[ignore = "requires MetaAlmanac (network on first run)"]
-    fn pre_cola_and_post_cola_pre_burn_window_match_within_sampling_tolerance() {
-        use rpo_core::constants::{TEST_F64_POSITION_NOISE_KM, TEST_SAMPLING_REGRESSION_TOL_KM};
-        use rpo_core::mission::config::MissionConfig;
-        use rpo_core::mission::types::Waypoint;
-
-        use test_scenario::{
-            iss_formation_roe, plan_mission, DEFAULT_VALIDATION_SAMPLES_PER_LEG,
+            iss_formation_roe, plan_and_validate, DEFAULT_VALIDATION_SAMPLES_PER_LEG,
             PlanAndValidateInput, ValidationContext,
         };
 
-        // Mid-coast COLA burn time, prime-ish to avoid coinciding with sampling grid points.
-        const MID_COAST_BURN_ELAPSED_S: f64 = 709.0;
+        /// J2 plan against full physics over one leg at a few hundred meters (km).
+        /// Drag on equal spacecraft cancels, so what is left is well below this.
+        const FLOWN_TOL_KM: f64 = 0.005;
 
-        // Build a single-leg mission with a nonzero formation so the ROE
-        // trajectory is interesting. COLA burn will be injected at mid-leg.
-        let formation = iss_formation_roe(0.3, -0.2, 0.2, 0.0);
-        let ctx = ValidationContext::iss_with_formation(&formation);
-
+        // Crosses the chief's radius twice and passes it at about 100 m.
+        let ctx = ValidationContext::iss_with_formation(&iss_formation_roe(0.0, 0.1, 0.1, 0.0));
         let period = ctx.chief_elements.period().unwrap();
-        let waypoint = Waypoint {
-            position_ric_km: Vector3::new(0.5, 3.0, 1.0),
-            velocity_ric_km_s: Some(Vector3::zeros()),
-            tof_s: Some(0.8 * period),
+        let cola = ColaConfig { target_distance_km: 0.2, max_dv_km_s: 0.01 };
+        let fly = |cola: Option<ColaConfig>| {
+            plan_and_validate(
+                &ctx,
+                &PlanAndValidateInput {
+                    waypoints: &[Waypoint {
+                        position_ric_km: Vector3::new(0.0, 0.3, 0.0),
+                        velocity_ric_km_s: Some(Vector3::zeros()),
+                        tof_s: Some(1.3 * period),
+                        cola,
+                    }],
+                    config: &MissionConfig::default(),
+                    propagator: &PropagationModel::J2Stm,
+                    chief_config: SpacecraftConfig::SERVICER_500KG,
+                    deputy_config: SpacecraftConfig::SERVICER_500KG,
+                    samples_per_leg: DEFAULT_VALIDATION_SAMPLES_PER_LEG,
+                },
+            )
         };
 
-        let default_cola = ColaValidationInput::default();
-        let propagator = PropagationModel::J2Stm;
-        let input = PlanAndValidateInput {
-            waypoints: &[waypoint],
-            config: &MissionConfig::default(),
-            propagator: &propagator,
-            chief_config: SpacecraftConfig::SERVICER_500KG,
-            deputy_config: SpacecraftConfig::SERVICER_500KG,
-            samples_per_leg: DEFAULT_VALIDATION_SAMPLES_PER_LEG,
-            cola_input: &default_cola,
+        let plain = fly(None);
+        assert!(plain.cola_effectiveness.is_empty());
+        let with_cola = fly(Some(cola));
+        let [flown] = with_cola.cola_effectiveness[..] else {
+            panic!("one COLA: {:?}", with_cola.cola_effectiveness)
         };
-        let mission = plan_mission(&ctx, &input);
+        println!("{flown:?}, max error {} km", with_cola.max_position_error_km);
+        assert!((flown.flown_poca_km - flown.planned_poca_km).abs() < FLOWN_TOL_KM, "{flown:?}");
+        assert!(flown.shortfall_km() < FLOWN_TOL_KM, "{flown:?}");
+        assert!(with_cola.max_position_error_km < FLOWN_TOL_KM);
+        assert!(plain.numerical_safety.operational.min_distance_3d_km < cola.target_distance_km);
 
-        // COLA burn at MID_COAST_BURN_ELAPSED_S. The dv is small enough not to
-        // blow up the trajectory but large enough that the post-burn segment
-        // diverges from the baseline.
-        let leg_tof_s = mission.legs[0].tof_s;
-        assert!(MID_COAST_BURN_ELAPSED_S < leg_tof_s, "burn time must be inside leg tof");
-        let cola = ColaValidationInput {
-            burns: vec![ColaBurn {
-                leg_index: 0,
-                elapsed_s: MID_COAST_BURN_ELAPSED_S,
-                dv_ric_km_s: Vector3::new(0.0, 0.001, 0.0),
-            }],
-            analytical_maneuvers: vec![],
-            target_distance_km: None,
-        };
-
-        let val_config = super::ValidationConfig {
-            samples_per_leg: DEFAULT_VALIDATION_SAMPLES_PER_LEG,
-            chief_config: SpacecraftConfig::SERVICER_500KG,
-            deputy_config: SpacecraftConfig::SERVICER_500KG,
-        };
-
-        let dynamics = crate::nyx_bridge::build_full_physics_dynamics(&ctx.almanac)
-            .expect("dynamics should build from test almanac");
-        let pipeline = crate::validation::ValidationPipelineCtx {
-            mission: &mission,
-            propagator: &PropagationModel::J2Stm,
-            transfer: None,
-            chief_initial: &ctx.chief_state,
-            deputy_initial: &ctx.deputy_state,
-            config: &val_config,
-            cola: &cola,
-            almanac: &ctx.almanac,
-            dynamics: &dynamics,
-            control: None,
-        };
-        let report = crate::validation::validate_mission_nyx(&pipeline)
-            .expect("validation should succeed");
-
-        let pre_cola = report
-            .pre_cola_numerical_safety
-            .as_ref()
-            .expect("pre_cola_numerical_safety must be populated when COLA is present");
-        let post_cola_min_3d_km = report.numerical_safety.operational.min_distance_3d_km;
-        let pre_cola_min_3d_km = pre_cola.operational.min_distance_3d_km;
-
-        // COLA can only reduce the post-burn minimum; it cannot affect
-        // pre-burn. So pre_cola_min_3d must be <= post_cola_min_3d +
-        // sampling_tolerance.
-        let delta_km = (pre_cola_min_3d_km - post_cola_min_3d_km).abs();
-        assert!(
-            delta_km < TEST_SAMPLING_REGRESSION_TOL_KM
-                || pre_cola_min_3d_km <= post_cola_min_3d_km + TEST_SAMPLING_REGRESSION_TOL_KM,
-            "pre-COLA min ({pre_cola_min_3d_km:.9} km) must be <= post-COLA min ({post_cola_min_3d_km:.9} km) \
-             within sampling tolerance; delta = {delta_km:.9} km"
-        );
-
-        assert!(
-            (pre_cola_min_3d_km - post_cola_min_3d_km).abs() < TEST_F64_POSITION_NOISE_KM
-                || pre_cola_min_3d_km <= post_cola_min_3d_km,
-            "pre-COLA min must equal post-COLA min or be strictly less (COLA only acts post-split); \
-             pre = {pre_cola_min_3d_km:.12} km, post = {post_cola_min_3d_km:.12} km"
-        );
+        // Two more points at each of the two burns, just before and after it.
+        let (points, plain_points) = (&with_cola.leg_points[0], &plain.leg_points[0]);
+        assert_eq!(points.len(), plain_points.len() + 4);
+        let burns: Vec<_> = points
+            .windows(2)
+            .filter(|w| (w[1].elapsed_s - w[0].elapsed_s).abs() < 1.0e-9)
+            .collect();
+        assert_eq!(burns.len(), 2);
+        for burn in burns {
+            let moved = burn[1].numerical_ric.position_ric_km - burn[0].numerical_ric.position_ric_km;
+            let turned =
+                burn[1].numerical_ric.velocity_ric_km_s - burn[0].numerical_ric.velocity_ric_km_s;
+            assert!(moved.norm() < SAMPLING_INDEPENDENCE_TOL_KM && turned.norm() > 1.0e-6);
+        }
     }
 
-    /// Validate a one-leg mission with an avoidance burn, which is flown twice,
-    /// and pass every progress report and the cancel flag to `follow`.
+    /// Validate a one-leg mission and pass every progress report and the cancel flag to `follow`.
     fn validate_followed(
         follow: &(dyn Fn(RunProgress, &AtomicBool) + Sync),
     ) -> Result<ValidationReport, ValidationError> {
@@ -996,23 +713,14 @@ mod tests {
                 position_ric_km: Vector3::new(0.5, 3.0, 1.0),
                 velocity_ric_km_s: Some(Vector3::zeros()),
                 tof_s: Some(4200.0),
+                cola: None,
             }],
             config: &rpo_core::mission::config::MissionConfig::default(),
             propagator: &PropagationModel::J2Stm,
             chief_config: config.chief_config,
             deputy_config: config.deputy_config,
             samples_per_leg: config.samples_per_leg,
-            cola_input: &ColaValidationInput::default(),
         });
-        let cola = ColaValidationInput {
-            burns: vec![ColaBurn {
-                leg_index: 0,
-                elapsed_s: 709.0,
-                dv_ric_km_s: Vector3::new(0.0, 0.001, 0.0),
-            }],
-            analytical_maneuvers: vec![],
-            target_distance_km: None,
-        };
         let cancel = AtomicBool::new(false);
         let on_progress = |progress| follow(progress, &cancel);
         validate_mission_nyx(&ValidationPipelineCtx {
@@ -1022,15 +730,13 @@ mod tests {
             chief_initial: &ctx.chief_state,
             deputy_initial: &ctx.deputy_state,
             config: &config,
-            cola: &cola,
             almanac: &ctx.almanac,
             dynamics: &nyx_bridge::build_full_physics_dynamics(&ctx.almanac).unwrap(),
             control: Some(&RunControl { cancel: &cancel, on_progress: &on_progress }),
         })
     }
 
-    /// Progress covers both passes, never goes back and ends at the planned
-    /// total.
+    /// Progress never goes back and ends at the planned total.
     #[test]
     #[ignore = "requires MetaAlmanac (network on first run)"]
     fn validation_reports_its_flight_time() {
@@ -1041,11 +747,6 @@ mod tests {
 
         let seen = seen.into_inner().unwrap();
         assert!(seen.windows(2).all(|w| w[1].fraction >= w[0].fraction));
-        let baseline_end = seen
-            .iter()
-            .rfind(|p| matches!(p.stage, RunStage::BaselineLeg { number: 1, total: 1 }))
-            .unwrap();
-        assert!((baseline_end.fraction - 0.5).abs() < FRACTION_TOL, "{baseline_end:?}");
         let end = seen.last().unwrap();
         assert_eq!(end.stage, RunStage::Leg { number: 1, total: 1 });
         assert!((end.fraction - 1.0).abs() < FRACTION_TOL, "{end:?}");

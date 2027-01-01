@@ -2,6 +2,7 @@ use std::fmt::Write;
 
 use hifitime::Epoch;
 use nalgebra::Vector3;
+use rpo_core::mission::Maneuver;
 use rpo_core::pipeline::PipelineOutput;
 use crate::output::fmt::{cola_dv_summary, fmt_m_s};
 use crate::output::insights;
@@ -29,16 +30,14 @@ pub(super) fn status_emoji(pass: bool) -> &'static str {
     }
 }
 
-/// Write a one-line COLA dv callout (blockquote) if COLA maneuvers exist.
+/// Write what the COLAs of the plan cost, if it has any.
 pub(super) fn write_cola_callout(out: &mut String, output: &PipelineOutput) {
-    if let Some((cola_dv, num_burns)) = cola_dv_summary(output.safety.cola.as_deref()) {
-        let burn_label = if num_burns == 1 { "burn" } else { "burns" };
-        let total_with_cola = output.total_dv_km_s + cola_dv;
+    if let Some((extra_dv_km_s, num_legs)) = cola_dv_summary(&output.mission.legs) {
+        let legs = if num_legs == 1 { "leg" } else { "legs" };
         let _ = writeln!(
             out,
-            "> COLA: +{} ({num_burns} {burn_label}) \u{2192} {} total (w/ COLA)\n",
-            fmt_m_s(cola_dv, 2),
-            fmt_m_s(total_with_cola, 1),
+            "> COLA on {num_legs} {legs}: +{}, included in the totals above\n",
+            fmt_m_s(extra_dv_km_s, 2),
         );
     }
 }
@@ -144,8 +143,10 @@ pub(super) enum BurnKind {
     WaypointDeparture { leg: usize },
     /// Waypoint-leg arrival impulse (RIC frame).
     WaypointArrival { leg: usize },
-    /// Collision-avoidance maneuver (RIC frame).
+    /// COLA burn inside a leg (RIC frame).
     Cola { leg: usize },
+    /// Burn that leads back to the waypoint after a COLA burn (RIC frame).
+    Rejoin { leg: usize },
 }
 
 impl std::fmt::Display for BurnKind {
@@ -156,6 +157,7 @@ impl std::fmt::Display for BurnKind {
             Self::WaypointDeparture { leg } => write!(f, "WP{} dep", leg + 1),
             Self::WaypointArrival { leg } => write!(f, "WP{} arr", leg + 1),
             Self::Cola { leg } => write!(f, "COLA (L{})", leg + 1),
+            Self::Rejoin { leg } => write!(f, "Rejoin (L{})", leg + 1),
         }
     }
 }
@@ -174,19 +176,16 @@ pub(super) struct Burn {
 }
 
 /// Collect every burn in the mission timeline and return them sorted by
-/// epoch. Walks `output.transfer`, `output.mission.legs` (WP dep + arr),
-/// and `output.safety.cola`.
+/// epoch: those of `output.transfer` and those of `output.mission.legs`,
+/// including the two of a COLA the leg flies. Suggested COLAs are not burns of
+/// the plan and are left out.
 ///
 /// # Invariants
-/// - Empty pipeline (no transfer, no legs, no COLA) returns an empty Vec.
+/// - Empty pipeline (no transfer, no legs) returns an empty Vec.
 /// - Sort key is `epoch`; ties are resolved in the order of insertion:
-///   transfer burns first, then per-leg waypoint burns, then COLA burns.
+///   transfer burns first, then the burns of each leg.
 pub(super) fn collect_burns(output: &PipelineOutput) -> Vec<Burn> {
-    let cola_count = output.safety.cola.as_ref().map_or(0, Vec::len);
-    let capacity = output.mission.legs.len() * 2
-        + if output.transfer.is_some() { 2 } else { 0 }
-        + cola_count;
-    let mut burns: Vec<Burn> = Vec::with_capacity(capacity);
+    let mut burns: Vec<Burn> = Vec::new();
 
     if let Some(ref transfer) = output.transfer {
         burns.push(Burn {
@@ -204,31 +203,44 @@ pub(super) fn collect_burns(output: &PipelineOutput) -> Vec<Burn> {
     }
 
     for (i, leg) in output.mission.legs.iter().enumerate() {
-        burns.push(Burn {
-            kind: BurnKind::WaypointDeparture { leg: i },
-            epoch: leg.departure_maneuver.epoch,
-            dv_ric_km_s: Some(leg.departure_maneuver.dv_ric_km_s),
-            dv_mag_km_s: leg.departure_maneuver.dv_ric_km_s.norm(),
-        });
-        burns.push(Burn {
-            kind: BurnKind::WaypointArrival { leg: i },
-            epoch: leg.arrival_maneuver.epoch,
-            dv_ric_km_s: Some(leg.arrival_maneuver.dv_ric_km_s),
-            dv_mag_km_s: leg.arrival_maneuver.dv_ric_km_s.norm(),
-        });
-    }
-
-    if let Some(ref cola) = output.safety.cola {
-        for m in cola {
+        let mut push = |kind: BurnKind, burn: &Maneuver| {
             burns.push(Burn {
-                kind: BurnKind::Cola { leg: m.leg_index },
-                epoch: m.epoch,
-                dv_ric_km_s: Some(m.dv_ric_km_s),
-                dv_mag_km_s: m.dv_ric_km_s.norm(),
+                kind,
+                epoch: burn.epoch,
+                dv_ric_km_s: Some(burn.dv_ric_km_s),
+                dv_mag_km_s: burn.dv_ric_km_s.norm(),
             });
+        };
+        push(BurnKind::WaypointDeparture { leg: i }, &leg.departure_maneuver);
+        if let Some(cola) = &leg.cola {
+            push(BurnKind::Cola { leg: i }, &cola.avoidance.burn);
+            push(BurnKind::Rejoin { leg: i }, &cola.rejoin.burn);
         }
+        push(BurnKind::WaypointArrival { leg: i }, &leg.arrival_maneuver);
     }
 
     burns.sort_by_key(|b| b.epoch);
     burns
+}
+
+#[cfg(test)]
+pub(super) mod test_missions {
+    use rpo_core::pipeline::{PipelineInput, PipelineOutput};
+    use rpo_nyx::pipeline::execute_mission;
+
+    use crate::output::overlays::{apply_overlays, OverlayFlags};
+
+    /// The keep-out demo of the app, whose second leg passes inside the COLA
+    /// target of 250 m. With `apply_cola` the plan flies the COLA.
+    pub(in crate::output::report) fn keep_out(apply_cola: bool) -> (PipelineInput, PipelineOutput) {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../rpo-app/public/missions/keep-out.json",
+        );
+        let mut input: PipelineInput =
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        apply_overlays(&mut input, &OverlayFlags { apply_cola, ..OverlayFlags::default() });
+        let output = execute_mission(&input).unwrap();
+        (input, output)
+    }
 }

@@ -45,13 +45,7 @@ pub fn validation_to_markdown(
 
     // Compute insights once, then partition: top-of-report alert gets the most
     // urgent items, bottom insights list gets the rest. No insight is shown twice.
-    let mut insight_lines = insights::validation_insights(report, &sc);
-    if let (Some(cola_maneuvers), Some(cola_config)) = (&output.safety.cola, &input.base.cola) {
-        insight_lines.extend(insights::cola_analytical_miss_insights(
-            cola_maneuvers,
-            cola_config.target_distance_km,
-        ));
-    }
+    let insight_lines = insights::validation_insights(report, &sc);
     let bottom_items = emit_alert_box(&mut out, insight_lines.clone());
     safety::write_failed_checks_section(&mut out, &output.safety.failures);
 
@@ -68,7 +62,7 @@ pub fn validation_to_markdown(
 
     waypoints::write_waypoint_section(&mut out, output, input);
 
-    schedule::write_maneuver_schedule(&mut out, output);
+    schedule::write_maneuver_schedule(&mut out, output, schedule::ScheduleVariant::Mission);
 
     if let Some(ref safety_metrics) = output.mission.safety {
         let assessment = assess_safety(safety_metrics, &sc);
@@ -102,7 +96,7 @@ pub fn validation_to_markdown(
         );
     }
 
-    cola::write_cola_sections(&mut out, output, input, ReportContext::Validate);
+    cola::write_cola_sections(&mut out, output, ReportContext::Validate);
 
     eclipse::write_eclipse_section(&mut out, output);
     write_validation_section(
@@ -124,7 +118,7 @@ pub fn validation_to_markdown(
     // Recommendations get the full list so they can reason about every finding.
     write_insights(&mut out, &bottom_items);
 
-    recommendations::write_validate_recommendations(&mut out, output, &insight_lines);
+    recommendations::write_validate_recommendations(&mut out, output, report);
 
     out
 }
@@ -219,7 +213,7 @@ fn write_validation_section(
     safety::write_safety_comparison(out, report, &input.base.config);
 
     // COLA validation detail (post-validation section, before eclipse)
-    cola::write_cola_validation_detail(out, output, report);
+    cola::write_cola_validation_detail(out, report);
 
     // Eclipse validation
     if let Some(ref ev) = report.eclipse_validation {
@@ -321,35 +315,8 @@ mod tests {
         }
     }
 
-    /// Build a synthetic [`ValidationReport`] where pre-COLA vs post-COLA
-    /// denominators produce distinct rounded percentages, matching the
-    /// fixture used in `insights::tests::validation_report_with_pre_cola`.
-    fn validation_report_with_pre_cola(
-        analytical_3d_km: f64,
-        pre_cola_3d_km: f64,
-        post_cola_3d_km: f64,
-    ) -> ValidationReport {
-        ValidationReport {
-            transfer: None,
-            leg_points: vec![],
-            max_position_error_km: 0.1,
-            mean_position_error_km: 0.05,
-            rms_position_error_km: 0.07,
-            max_velocity_error_km_s: 0.001,
-            analytical_safety: Some(make_safety(analytical_3d_km, 0.170)),
-            numerical_safety: make_safety(post_cola_3d_km, 0.170),
-            pre_cola_numerical_safety: Some(make_safety(pre_cola_3d_km, 0.170)),
-            chief_config: rpo_core::types::SpacecraftConfig::CUBESAT_6U,
-            deputy_config: rpo_core::types::SpacecraftConfig::CUBESAT_6U,
-            eclipse_validation: None,
-            cola_effectiveness: vec![],
-            leg_summaries: vec![],
-        }
-    }
-
-    /// Build a synthetic [`ValidationReport`] without a pre-COLA baseline,
-    /// so the fallback 2-column layout is exercised.
-    fn validation_report_without_pre_cola(
+    /// Build a synthetic [`ValidationReport`] with these 3D distances.
+    fn validation_report_with_distances(
         analytical_3d_km: f64,
         numerical_3d_km: f64,
     ) -> ValidationReport {
@@ -362,7 +329,6 @@ mod tests {
             max_velocity_error_km_s: 0.001,
             analytical_safety: Some(make_safety(analytical_3d_km, 0.170)),
             numerical_safety: make_safety(numerical_3d_km, 0.170),
-            pre_cola_numerical_safety: None,
             chief_config: rpo_core::types::SpacecraftConfig::CUBESAT_6U,
             deputy_config: rpo_core::types::SpacecraftConfig::CUBESAT_6U,
             eclipse_validation: None,
@@ -384,83 +350,17 @@ mod tests {
     }
 
     #[test]
-    fn mission_safety_comparison_uses_pre_cola_when_available() {
-        // Mirrors the insight test in `insights::tests::
-        // validation_insights_compares_analytical_against_pre_cola_when_available`.
-        //   analytical = 0.200 km
-        //   pre-COLA  (correct): 200 - 120 =  80 m, 200 / 120 ≈ 1.7×
-        //   post-COLA (wrong):   200 -  80 = 120 m, 200 /  80 = 2.5×
-        // The comparison-table annotation must use the pre-COLA baseline and
-        // absolute-delta + ratio wording.
-        let report = validation_report_with_pre_cola(
-            /* analytical_3d_km = */ 0.200,
-            /* pre_cola_3d_km  = */ 0.120,
-            /* post_cola_3d_km = */ 0.080,
-        );
+    fn safety_comparison_shows_absolute_delta_and_ratio() {
+        // 200 m analytical, 100 m Nyx: 100 m apart, ratio 2.0
+        let report = validation_report_with_distances(0.200, 0.100);
         let config = mission_config_with_safety();
 
         let mut md = String::new();
         safety::write_safety_comparison(&mut md, &report, &config);
 
-        assert!(
-            md.contains("Nyx pre-COLA trajectory"),
-            "expected 'Nyx pre-COLA trajectory' label, got:\n{md}",
-        );
-        assert!(
-            md.contains("+80 m"),
-            "expected '+80 m' absolute delta (pre-COLA baseline), got:\n{md}",
-        );
-        assert!(
-            md.contains("~1.7"),
-            "expected '~1.7×' ratio (pre-COLA baseline), got:\n{md}",
-        );
-        assert!(
-            !md.contains("+120 m"),
-            "must not report +120 m delta (post-COLA baseline), got:\n{md}",
-        );
-        assert!(
-            !md.contains("~2.5"),
-            "must not report 2.5× ratio (post-COLA baseline), got:\n{md}",
-        );
-        assert!(
-            !md.contains("post-COLA trajectory"),
-            "must not use 'post-COLA trajectory' label when pre-COLA is available, got:\n{md}",
-        );
-        // Legacy phrasings must not leak back in.
-        assert!(
-            !md.contains("Numerical margin") && !md.contains("margin) governs"),
-            "legacy 'Numerical margin ... governs' phrasing must not reappear, got:\n{md}",
-        );
-        assert!(
-            !md.contains("overestimated by"),
-            "legacy 'overestimated by N%' phrasing must not reappear, got:\n{md}",
-        );
-    }
-
-    #[test]
-    fn mission_safety_comparison_fallback_without_pre_cola() {
-        // No pre-COLA baseline — the 2-column layout and "Nyx" (plain) label
-        // must be used. analytical = 200 m, Nyx = 100 m →
-        //   absolute delta = 100 m, ratio = 2.0×
-        let report = validation_report_without_pre_cola(0.200, 0.100);
-        let config = mission_config_with_safety();
-
-        let mut md = String::new();
-        safety::write_safety_comparison(&mut md, &report, &config);
-
-        // Plain "Nyx" label (no "pre-COLA"/"post-COLA") followed by the
-        // absolute delta parenthetical in the new template.
         assert!(
             md.contains("vs 100 m Nyx (+100 m"),
             "expected plain 'Nyx' label with absolute delta, got:\n{md}",
-        );
-        assert!(
-            !md.contains("pre-COLA"),
-            "must not mention pre-COLA in fallback, got:\n{md}",
-        );
-        assert!(
-            !md.contains("post-COLA"),
-            "must not mention post-COLA in fallback, got:\n{md}",
         );
         assert!(
             md.contains("~2.0"),
@@ -470,18 +370,16 @@ mod tests {
 
     /// Build a synthetic [`ValidationReport`] with a tight-margin geometry:
     /// analytical 188 m 3D, Nyx 71 m 3D, against a 50 m keep-out. When
-    /// `cola_miss` is true, injects a COLA effectiveness entry flagged as
-    /// threshold-not-met so the `(AT MARGIN)` qualifier and the CRITICAL
-    /// insight fire.
+    /// `cola_miss` is true, adds a COLA that falls short of its target, so the
+    /// `(AT MARGIN)` qualifier and the insight fire.
     fn synthetic_validation_report(tight_margin: bool, cola_miss: bool) -> ValidationReport {
         let nyx_3d_km = if tight_margin { 0.071 } else { 0.150 };
         let cola_effectiveness = if cola_miss {
             vec![rpo_core::mission::ColaEffectivenessEntry {
                 leg_index: 2,
-                analytical_post_cola_poca_km: Some(0.281),
-                nyx_post_cola_min_distance_km: 0.122,
-                target_distance_km: Some(0.300),
-                threshold_met: Some(false),
+                planned_poca_km: 0.3,
+                flown_poca_km: 0.122,
+                target_distance_km: 0.3,
             }]
         } else {
             vec![]
@@ -495,7 +393,6 @@ mod tests {
             max_velocity_error_km_s: 0.0003,
             analytical_safety: Some(make_safety(0.188, 0.002)),
             numerical_safety: make_safety(nyx_3d_km, 0.018),
-            pre_cola_numerical_safety: Some(make_safety(nyx_3d_km, 0.018)),
             chief_config: rpo_core::types::SpacecraftConfig::CUBESAT_6U,
             deputy_config: rpo_core::types::SpacecraftConfig::CUBESAT_6U,
             eclipse_validation: None,
@@ -551,13 +448,8 @@ mod tests {
             md.contains("OPERATIONALLY FEASIBLE (AT MARGIN)"),
             "verdict must carry '(AT MARGIN)' qualifier; got:\n{md}"
         );
-        // Legacy column name must never render, regardless of whether the
-        // COLA validation detail section is emitted (it gates on post_cola
-        // leg points which the synthetic fixture does not populate).
-        assert!(
-            !md.contains("Nyx Post-COLA Min"),
-            "legacy 'Nyx Post-COLA Min' column header must be removed; got:\n{md}"
-        );
+        assert!(md.contains("| 3 | 300 | 300.0 | 122.0 | \u{274c} |"), "{md}");
+        assert!(md.contains("raise the COLA target distance"), "{md}");
     }
 
     #[test]
@@ -589,19 +481,4 @@ mod tests {
         );
     }
 
-    #[test]
-    fn validate_report_adds_pre_post_cola_equality_footnote() {
-        let (input, output) = load_example_mission_with_enrichment();
-        let report = synthetic_validation_report(/* tight */ true, /* cola_miss */ true);
-        let ctx = ValidationContext {
-            auto_drag: true,
-            samples_per_leg: 50,
-        };
-        let md = validation_to_markdown(&output, &input, &report, &ctx);
-
-        assert!(
-            md.contains("pre-COLA and post-COLA min 3D are identical"),
-            "Safety Comparison must explain pre/post equality; got:\n{md}"
-        );
-    }
 }

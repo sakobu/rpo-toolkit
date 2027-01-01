@@ -11,11 +11,11 @@ use rpo_core::elements::{compute_roe, state_to_mean};
 use rpo_core::mission::config::SafetyConfig;
 use rpo_core::mission::formation::waypoint::enrich_waypoint;
 use rpo_core::mission::formation::{EiAlignment, SafetyRequirements, DEFAULT_COAST_S};
-use rpo_core::mission::monte_carlo::{MonteCarloConfig, MonteCarloMode};
+use rpo_core::mission::monte_carlo::{MonteCarloConfig, MonteCarloMode, MonteCarloReport};
 use rpo_core::mission::safety::compute_ei_separation;
 use rpo_core::mission::types::{ValidationReport, WaypointMission};
 use rpo_core::pipeline::{
-    compute_mission_covariance, compute_transfer, plan_waypoints_from_transfer, PipelineInput,
+    compute_mission_covariance, compute_safety_analysis, compute_transfer, plan_waypoints_from_transfer, PipelineInput,
     SafetyAnalysis, TransferComputationInput, TransferResult,
 };
 use rpo_core::propagation::PropagationModel;
@@ -25,10 +25,8 @@ use rpo_nyx::monte_carlo::{run_monte_carlo, MonteCarloInput};
 use rpo_nyx::nyx_bridge::{
     build_full_physics_dynamics, extract_drag_rates, shared_almanac_for_tests,
 };
-use rpo_nyx::pipeline::compute_validation_burns;
 use rpo_nyx::validation::{
-    validate_mission_nyx, ColaBurn, ColaValidationInput, TransferLeg, ValidationConfig,
-    ValidationPipelineCtx,
+    validate_mission_nyx, TransferLeg, ValidationConfig, ValidationPipelineCtx,
 };
 
 const RENDEZVOUS: &str = include_str!("../../rpo-app/public/missions/rendezvous.json");
@@ -42,17 +40,12 @@ const SAMPLES_PER_LEG: u32 = 50;
 /// Below this many sigma between the chief and the deputy the app warns.
 const MIN_SIGMA_DISTANCE: f64 = 3.0;
 
-/// How far an avoidance burn may end from its target (km). The solver stops
-/// within 1 m, and the change from RIC to ROE adds up to about 1 m.
-const AVOIDANCE_TOL_KM: f64 = 0.003;
-
 struct Planned {
     input: PipelineInput,
     transfer: TransferResult,
     propagator: PropagationModel,
     mission: WaypointMission,
     safety: SafetyAnalysis,
-    burns: Vec<ColaBurn>,
 }
 
 fn read(json: &str) -> PipelineInput {
@@ -98,15 +91,14 @@ fn plan_with_drag(json: &str) -> Planned {
 fn plan_with(input: PipelineInput, transfer: TransferResult, propagator: PropagationModel) -> Planned {
     let mission =
         plan_waypoints_from_transfer(&transfer, &input.base, &propagator).expect("plan");
-    let (safety, burns) = compute_validation_burns(
+    let safety = compute_safety_analysis(
         &mission,
-        input.base.config.safety.as_ref(),
+        &input.base.config,
         input.base.cola.as_ref(),
         &propagator,
-    )
-    .expect("safety analysis");
+    );
     assert!(safety.failures.is_empty(), "{:?}", safety.failures);
-    Planned { input, transfer, propagator, mission, safety, burns }
+    Planned { input, transfer, propagator, mission, safety }
 }
 
 fn closest_km(mission: &WaypointMission) -> f64 {
@@ -195,7 +187,7 @@ fn assert_no_warnings(planned: &Planned) {
     );
 }
 
-fn fly(planned: &Planned, cola: &ColaValidationInput) -> ValidationReport {
+fn fly_plan(planned: &Planned) -> ValidationReport {
     let Planned { input, transfer, propagator, mission, .. } = planned;
     let almanac = shared_almanac_for_tests();
     let (chief_config, deputy_config) = spacecraft(input);
@@ -210,16 +202,11 @@ fn fly(planned: &Planned, cola: &ColaValidationInput) -> ValidationReport {
         chief_initial: &transfer.perch_chief,
         deputy_initial: &transfer.perch_deputy,
         config: &ValidationConfig { samples_per_leg: SAMPLES_PER_LEG, chief_config, deputy_config },
-        cola,
         almanac: &almanac,
         dynamics: &build_full_physics_dynamics(&almanac).expect("dynamics"),
         control: None,
     })
     .expect("validation")
-}
-
-fn fly_plan(planned: &Planned) -> ValidationReport {
-    fly(planned, &ColaValidationInput::default())
 }
 
 fn flown_closest_km(report: &ValidationReport) -> f64 {
@@ -265,8 +252,18 @@ fn rendezvous_stays_clear_in_full_physics() {
 #[test]
 #[ignore = "requires MetaAlmanac (network on first run)"]
 fn rendezvous_stays_clear_in_monte_carlo() {
-    let Planned { input, transfer, propagator, mission, .. } = plan(RENDEZVOUS);
-    let (chief_config, deputy_config) = spacecraft(&input);
+    assert_few_runs_stay_clear(&plan(RENDEZVOUS));
+}
+
+fn assert_few_runs_stay_clear(planned: &Planned) {
+    let report = fly_few_runs(planned);
+    assert!(report.statistics.keepout_violation_rate <= 0.0);
+}
+
+/// Flies ten runs with the uncertainties of the mission file, closed loop.
+fn fly_few_runs(planned: &Planned) -> MonteCarloReport {
+    let Planned { input, transfer, propagator, mission, .. } = planned;
+    let (chief_config, deputy_config) = spacecraft(input);
     let config = MonteCarloConfig {
         num_samples: 10,
         dispersions: rpo_core::mission::monte_carlo::DispersionConfig::default(),
@@ -279,21 +276,21 @@ fn rendezvous_stays_clear_in_monte_carlo() {
         input.base.maneuver_uncertainty.as_ref(),
     );
     let report = run_monte_carlo(&MonteCarloInput {
-        nominal_mission: &mission,
+        nominal_mission: mission,
         initial_chief: &transfer.perch_chief,
         initial_deputy: &transfer.perch_deputy,
         config: &config,
         mission_config: &input.base.config,
         chief_config: &chief_config,
         deputy_config: &deputy_config,
-        propagator: &propagator,
+        propagator,
         almanac: &shared_almanac_for_tests(),
         covariance_report: None,
         control: None,
     })
     .expect("Monte Carlo");
     assert_eq!(report.num_failures, 0);
-    assert!(report.statistics.keepout_violation_rate <= 0.0);
+    report
 }
 
 /// Drag of the real spacecraft takes less than 1 m from the separation of the
@@ -308,8 +305,15 @@ fn passively_safe_missions_hold_with_drag() {
 
 // ---- Keep-out violation ----
 
+/// The same mission with the suggested COLA on its second leg.
+fn keep_out_with_cola() -> Planned {
+    let mut input = read(KEEP_OUT);
+    input.base.waypoints[1].cola = input.base.cola;
+    plan_input(input)
+}
+
 #[test]
-fn keep_out_is_entered_between_waypoints_and_one_burn_clears_it() {
+fn keep_out_is_entered_between_waypoints_and_a_cola_clears_it() {
     let planned = plan(KEEP_OUT);
     let keep_out_km = limits(&planned.input).min_distance_3d_km;
     for leg in &planned.mission.legs {
@@ -319,44 +323,80 @@ fn keep_out_is_entered_between_waypoints_and_one_burn_clears_it() {
     // Measured 149 m against the 200 m limit.
     assert!(closest_km(&planned.mission) < 0.75 * keep_out_km);
 
-    let burns = planned.safety.cola.as_deref().expect("avoidance burns");
-    let [burn] = burns else { panic!("{} burns", burns.len()) };
-    let target_km = planned.input.base.cola.expect("avoidance target").target_distance_km;
-    assert!((burn.post_avoidance_poca_km - target_km).abs() < AVOIDANCE_TOL_KM);
-    assert!(planned.safety.cola_skipped.is_none());
-    assert!(planned.safety.secondary_conjunctions.is_none());
+    let assessment = planned.safety.cola.as_ref().expect("COLA assessment");
+    assert!(assessment.skipped.is_empty());
+    let [suggestion] = assessment.suggestions[..] else { panic!("{assessment:?}") };
+    assert_eq!(suggestion.leg_index, 1);
+
+    let accepted = keep_out_with_cola();
+    // The target is 250 m, 50 m outside the keep-out.
+    let target_km = accepted.input.base.cola.expect("COLA target").target_distance_km;
+    assert!(closest_km(&accepted.mission) >= target_km - 1.0e-6);
+    let left = accepted.safety.cola.as_ref().expect("COLA assessment");
+    assert!(left.suggestions.is_empty() && left.skipped.is_empty());
+
+    // The other legs stay as they are, and the COLA takes 0.43 m/s (measured).
+    let cola = accepted.mission.legs[1].cola.expect("COLA on the second leg");
+    assert!((cola.extra_dv_km_s - 4.3e-4).abs() < 5.0e-6, "{} km/s", cola.extra_dv_km_s);
+    let added_km_s = accepted.mission.total_dv_km_s - planned.mission.total_dv_km_s;
+    println!("{} km/s, {} added", accepted.mission.total_dv_km_s, added_km_s);
+    assert!((added_km_s - cola.extra_dv_km_s).abs() < 1.0e-8, "{added_km_s} km/s added");
+    for i in [0, 2] {
+        let (a, b) = (&planned.mission.legs[i], &accepted.mission.legs[i]);
+        assert!((a.total_dv_km_s - b.total_dv_km_s).abs() < 1.0e-8);
+    }
 }
 
 #[test]
-fn a_longer_crossing_clears_the_keep_out_without_an_avoidance_burn() {
+fn a_longer_crossing_clears_the_keep_out_without_a_cola() {
     let mut input = read(KEEP_OUT);
     // The 120 minutes the app's text suggests for the second leg.
     input.base.waypoints[1].tof_s = Some(7200.0);
     let planned = plan_input(input);
     // Measured 273 m.
     assert!(closest_km(&planned.mission) > limits(&planned.input).min_distance_3d_km);
-    assert!(planned.safety.cola.is_none());
+    let assessment = planned.safety.cola.as_ref().expect("COLA assessment");
+    assert!(assessment.suggestions.is_empty() && assessment.skipped.is_empty());
 }
 
 #[test]
 #[ignore = "requires MetaAlmanac (network on first run)"]
-fn avoidance_burn_clears_the_keep_out_in_full_physics() {
+fn cola_clears_the_keep_out_in_full_physics() {
+    let keep_out_km = limits(&read(KEEP_OUT)).min_distance_3d_km;
+    let without = flown_closest_km(&fly_plan(&plan(KEEP_OUT)));
+    assert!(without < 0.75 * keep_out_km, "{without} km without the COLA");
+
+    let accepted = keep_out_with_cola();
+    let report = fly_plan(&accepted);
+    let [flown] = report.cola_effectiveness[..] else { panic!("one COLA") };
+    println!("{flown:?}, off by {} km", report.max_position_error_km);
+    assert!(flown_closest_km(&report) > keep_out_km);
+    assert!(flown.shortfall_km() < 0.005, "{flown:?}");
+    // The waypoint after the COLA is reached as planned.
+    assert!(report.max_position_error_km < 0.03, "{} km", report.max_position_error_km);
+}
+
+/// Every run of the plan without a COLA enters the keep-out sphere on leg 2, and no
+/// run does so there with it. Measured over the app's 100 runs, same seed: 100 and 0,
+/// closest 106 m and 233 m. Legs 1 and 3 fly no COLA. Their margin is smaller than
+/// the dispersions, so a few runs in a hundred enter it there with either plan.
+#[test]
+#[ignore = "requires MetaAlmanac (network on first run)"]
+fn cola_keeps_its_leg_clear_in_monte_carlo() {
+    const COLA_LEG: usize = 1;
     let planned = plan(KEEP_OUT);
     let keep_out_km = limits(&planned.input).min_distance_3d_km;
-    let target_km = planned.input.base.cola.expect("avoidance target").target_distance_km;
-
-    let without = flown_closest_km(&fly_plan(&planned));
-    assert!(without < 0.75 * keep_out_km, "{without} km without the burn");
-
-    let with = flown_closest_km(&fly(
-        &planned,
-        &ColaValidationInput {
-            burns: planned.burns.clone(),
-            analytical_maneuvers: planned.safety.cola.clone().expect("avoidance burns"),
-            target_distance_km: Some(target_km),
-        },
-    ));
-    assert!((with - target_km).abs() < AVOIDANCE_TOL_KM, "{with} km with the burn");
+    let runs_inside = |planned: &Planned| {
+        fly_few_runs(planned)
+            .samples
+            .iter()
+            .filter_map(|sample| sample.safety.map(|safety| safety.operational))
+            .filter(|flown| flown.min_3d_leg_index == COLA_LEG)
+            .filter(|flown| flown.min_distance_3d_km < keep_out_km)
+            .count()
+    };
+    assert_eq!(runs_inside(&planned), 10);
+    assert_eq!(runs_inside(&keep_out_with_cola()), 0);
 }
 
 // ---- Differential drag ----

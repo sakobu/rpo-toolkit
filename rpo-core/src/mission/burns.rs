@@ -24,8 +24,8 @@ pub fn combine_burns(burns: impl IntoIterator<Item = Maneuver>) -> Vec<Maneuver>
     })
 }
 
-/// Every burn flown on `legs`, one per epoch: the departure, each waypoint and
-/// the final arrival.
+/// Every burn flown on `legs`, one per epoch: the departure, each waypoint, the
+/// COLA and rejoin burns between them and the final arrival.
 ///
 /// # Invariants
 /// - `legs` are in flight order
@@ -33,7 +33,10 @@ pub fn combine_burns(burns: impl IntoIterator<Item = Maneuver>) -> Vec<Maneuver>
 pub fn mission_burns(legs: &[ManeuverLeg]) -> Vec<Maneuver> {
     combine_burns(
         legs.iter()
-            .flat_map(|leg| [leg.departure_maneuver, leg.arrival_maneuver]),
+            .flat_map(|leg| {
+                let on_leg = leg.segments().into_iter().map(|segment| segment.burn);
+                on_leg.chain(std::iter::once(leg.arrival_maneuver))
+            }),
     )
 }
 

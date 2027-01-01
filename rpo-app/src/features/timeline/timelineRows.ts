@@ -1,10 +1,9 @@
 import type { ManeuverLeg } from 'rpo-wasm';
 
-import { stopBurns, stopName } from '@/domain/burns';
-import { avoidanceManeuvers, legStartsS } from '@/domain/missionAnalysis';
+import { COLA_BURN_NAMES, type ColaBurn, colaBurns, stopBurns, stopName } from '@/domain/burns';
+import { legStartsS } from '@/domain/missionAnalysis';
 import type { ShadowBand, ShadowKind } from '@/domain/shadowPass';
 import type { MissionAnalysis } from '@/stores/analysis';
-import { secondsBetween } from '@/utils/epoch';
 import { formatDistanceKm, formatDurationShort, formatDvKmS } from '@/utils/format';
 import { vectorMag } from '@/utils/math';
 
@@ -74,25 +73,30 @@ const plannedBurns = ({ mission }: MissionAnalysis): Burn[] =>
       title: `${stopName(stop)}, Δv ${formatDvKmS(dvKmS)}, ${at(atS)}`,
     }));
 
-function avoidanceBurns({ avoidance, mission }: MissionAnalysis): Burn[] {
-  if (avoidance.status === 'err') return [];
-  const missionStart = mission.legs[0].departure_maneuver.epoch;
-  return avoidanceManeuvers(avoidance.value.assessment).map((m) => {
-    const atS = secondsBetween(missionStart, m.epoch);
-    return {
-      key: `avoid-${m.leg_index}`,
-      atS,
-      dvKmS: m.fuel_cost_km_s,
-      text: 'COLA',
-      edge: 'top',
-      color: 'bg-signal-go',
-      title: `COLA burn on leg ${m.leg_index + 1}, Δv ${formatDvKmS(m.fuel_cost_km_s)}, ${at(atS)}`,
-    };
-  });
-}
+const COLA_TICK_TEXT: Record<ColaBurn['kind'], string> = { cola: 'COLA', rejoin: 'Rejoin' };
 
-function burnRow(analysis: MissionAnalysis): TimelineRow {
-  const burns = [...plannedBurns(analysis), ...avoidanceBurns(analysis)];
+const toColaTick = ({ kind, legIndex, atS, dvKmS }: ColaBurn, suggested: boolean): Burn => ({
+  key: `${kind}-${legIndex}`,
+  atS,
+  dvKmS,
+  text: COLA_TICK_TEXT[kind],
+  edge: 'top',
+  color: suggested ? 'bg-signal-go/40' : 'bg-signal-go',
+  title: `${suggested ? 'Suggested: ' : ''}${COLA_BURN_NAMES[kind]} on leg ${legIndex + 1}, Δv ${formatDvKmS(dvKmS)}, ${at(atS)}`,
+});
+
+/// The COLA burns of the plan, and fainter the ones suggested for it.
+const colaTicks = ({ cola, mission }: MissionAnalysis, starts: readonly number[]): Burn[] => [
+  ...mission.legs.flatMap((leg, i) =>
+    leg.cola ? colaBurns(leg.cola, i, starts[i]).map((burn) => toColaTick(burn, false)) : [],
+  ),
+  ...(cola.status === 'ok' ? cola.value.assessment.suggestions : []).flatMap((s) =>
+    colaBurns(s.cola, s.leg_index, starts[s.leg_index]).map((burn) => toColaTick(burn, true)),
+  ),
+];
+
+function burnRow(analysis: MissionAnalysis, starts: readonly number[]): TimelineRow {
+  const burns = [...plannedBurns(analysis), ...colaTicks(analysis, starts)];
   const largest = Math.max(...burns.map((b) => b.dvKmS));
   return {
     id: 'burns',
@@ -180,7 +184,7 @@ export function timelineRows(analysis: MissionAnalysis): TimelineRow[] {
   const starts = legStartsS(analysis.mission);
   const { eclipse } = analysis;
   return [
-    burnRow(analysis),
+    burnRow(analysis, starts),
     legRow(analysis, starts),
     ...(eclipse.status === 'ok'
       ? [

@@ -21,12 +21,14 @@ pub mod types;
 pub mod waypoints;
 
 pub use avoidance::{
-    compute_avoidance, AvoidanceError, AvoidanceManeuver, ColaConfig, CorrectionType,
+    apply_cola, compute_avoidance, AvoidanceError, AvoidanceManeuver, ColaConfig, CorrectionType,
+};
+pub use closest_approach::{
+    find_closest_approaches, find_leg_closest_approaches, ClosestApproach,
 };
 pub use burns::{combine_burns, mission_burns};
-pub use closest_approach::{find_closest_approaches, ClosestApproach};
 pub use cola_assessment::{
-    assess_cola, ColaAssessment, SecondaryViolation, SkippedLeg, UnverifiedBurn,
+    assess_cola, ColaAssessment, ColaSuggestion, SkippedLeg,
 };
 pub use config::{MissionConfig, ProximityConfig, SafetyConfig, TargetingConfig, TofOptConfig};
 pub use covariance::propagate_mission_covariance;
@@ -53,7 +55,7 @@ pub use safety::{
 pub use targeting::{optimize_tof, solve_leg, ArrivalVelocityStrategy};
 pub use types::{
     ColaEffectivenessEntry, EclipseIntervalComparison, EclipseValidation, EclipseValidationPoint,
-    LegValidationSummary, Maneuver, ManeuverLeg, MissionPhase, MissionPlan, OperationalSafety,
+    LegCola, LegSegment, LegValidationSummary, Maneuver, ManeuverLeg, MissionPhase, MissionPlan, OperationalSafety,
     PassiveSafety, PerchGeometry, SafetyMetrics, ValidationPoint, ValidationReport, Waypoint,
     WaypointMission,
 };

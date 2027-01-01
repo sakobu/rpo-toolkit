@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { stopBurns } from '../src/domain/burns.ts';
+import { colaBurns, stopBurns } from '../src/domain/burns.ts';
 
 type Vec = [number, number, number];
 
@@ -50,4 +50,20 @@ test('opposite burns cancel, and both parts stay known', () => {
 
 test('a plan without legs has no stops', () => {
   assert.deepEqual(stopBurns({ legs: [] }), []);
+});
+
+test('a COLA is two burns at their times on the leg and in the mission', () => {
+  const cola = {
+    avoidance: { burn: { dv_ric_km_s: [3, 0, 4] as Vec }, start_s: 10 },
+    rejoin: { burn: { dv_ric_km_s: [0, 2, 0] as Vec }, start_s: 30 },
+    poca_km: 0.25,
+    missed_rejoin_poca_km: 0.3,
+  };
+  assert.deepEqual(
+    colaBurns(cola, 1, 100).map((b) => [b.kind, b.legIndex, b.legS, b.atS, b.dvKmS]),
+    [
+      ['cola', 1, 10, 110, 5],
+      ['rejoin', 1, 30, 130, 2],
+    ],
+  );
 });

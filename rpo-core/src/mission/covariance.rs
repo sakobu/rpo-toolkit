@@ -4,28 +4,31 @@
 //! across a multi-leg waypoint mission.
 
 use nalgebra::Vector3;
+use num_traits::ToPrimitive;
 
 use crate::propagation::covariance::propagate::update_covariance_at_maneuver;
 use crate::propagation::covariance::types::{
-    LegCovarianceReport, ManeuverUncertainty, MissionCovarianceReport, NavigationAccuracy,
+    CovarianceState, LegCovarianceReport, ManeuverUncertainty, MissionCovarianceReport, NavigationAccuracy,
 };
 use crate::propagation::covariance::CovarianceError;
 use crate::propagation::propagator::PropagationModel;
-use crate::types::{DepartureState, Matrix6, QuasiNonsingularROE};
+use crate::types::{Matrix6, QuasiNonsingularROE};
 
-use super::coast::Coast;
 use super::coast_covariance::{CoastCovariance, CovarianceExtremes};
 use super::types::WaypointMission;
 
 /// Propagate covariance across a complete waypoint mission.
 ///
 /// For each leg in the mission:
-/// 1. Update covariance at the burn that starts the leg (add execution error via
-///    B matrix). At a waypoint this is one burn, the arrival of the leg before
+/// 1. Update covariance at the burn that starts a coast (add execution error via
+///    B matrix): the one that starts the leg, then the COLA and rejoin burns if it
+///    has them. At a waypoint this is one burn, the arrival of the leg before
 ///    plus the departure, with one execution error (see [`crate::mission::burns`])
-/// 2. Propagate covariance through the coast arc at `n_steps` sample points
+/// 2. Propagate covariance through that coast, with its share of the `n_steps`
+///    samples of the leg. A burn inside the leg has two samples, just before and
+///    just after it
 /// 3. At each sample: project to RIC, compute 3σ bounds and Mahalanobis distance
-/// 4. Search the whole coast for the largest 3σ bound and the smallest
+/// 4. Search every coast for the largest 3σ bound and the smallest
 ///    Mahalanobis distance, which do not depend on `n_steps`
 ///
 /// The burn at the last waypoint moves no position inside the mission, so its
@@ -58,92 +61,91 @@ pub fn propagate_mission_covariance(
     propagator: &PropagationModel,
     n_steps: usize,
 ) -> Result<MissionCovarianceReport, CovarianceError> {
+    // Convert to u32 for lossless f64 conversion (n_steps is typically 50-200).
+    // Rejects absurd inputs rather than silently saturating.
+    let n = u32::try_from(n_steps.max(1)).map_err(|_| CovarianceError::TooManySteps { n_steps })?;
     let mut current_p = *initial_covariance;
     let mut leg_reports = Vec::with_capacity(mission.legs.len());
-    let mut overall_max_sigma3 = 0.0_f64;
-    let mut overall_min_mahal = f64::INFINITY;
     let mut terminal_ric_position = Vector3::zeros();
     let mut terminal_sigma3 = Vector3::zeros();
     // What is still to burn at the waypoint the leg starts from, and the state there
     let mut arrival: Option<(Vector3<f64>, QuasiNonsingularROE)> = None;
 
     for leg in &mission.legs {
-        // 1. Burn that starts the leg
-        let departure_dv = leg.departure_maneuver.dv_ric_km_s;
-        let (burn_dv, roe_before_burn) = arrival
-            .map_or((departure_dv, leg.pre_departure_roe), |(arrival_dv, roe)| {
-                (arrival_dv + departure_dv, roe)
-            });
-        if let Some(unc) = maneuver_uncertainty {
-            current_p = update_covariance_at_maneuver(
-                &current_p,
-                unc,
-                &burn_dv,
-                &roe_before_burn,
-                &leg.departure_chief_mean,
-            )?;
-        }
-        let p_post_dep = current_p;
+        let mut states = Vec::with_capacity(n as usize + 1); // u32 to usize: always safe (usize >= 32 bits)
+        let mut leg_max_sigma3 = 0.0_f64;
+        let mut leg_min_mahal = f64::INFINITY;
 
-        // 2. Coast arc setup
-        // Convert to u32 for lossless f64 conversion (n_steps is typically 50–200).
-        // Rejects absurd inputs rather than silently saturating.
-        let n = u32::try_from(n_steps.max(1))
-            .map_err(|_| CovarianceError::TooManySteps { n_steps })?;
-        let n_div = f64::from(n);
-
-        let coast = CoastCovariance {
-            coast: Coast {
-                departure: DepartureState {
-                    roe: leg.post_departure_roe,
-                    chief: leg.departure_chief_mean,
-                    epoch: leg.departure_maneuver.epoch,
-                },
-                duration_s: leg.tof_s,
+        for segment in leg.segments() {
+            // 1. Error of the burn that starts the coast. Only the departure burn is
+            // combined with the arrival: `take` leaves nothing for the later ones.
+            let (burn_dv, roe_before_burn) = arrival
+                .take()
+                .map_or((segment.burn.dv_ric_km_s, segment.pre_burn_roe), |(arrival_dv, roe)| {
+                    (arrival_dv + segment.burn.dv_ric_km_s, roe)
+                });
+            if let Some(unc) = maneuver_uncertainty {
+                current_p = update_covariance_at_maneuver(
+                    &current_p,
+                    unc,
+                    &burn_dv,
+                    &roe_before_burn,
+                    &segment.coast.chief,
+                )?;
+            }
+            let coast = CoastCovariance {
+                departure: segment.coast,
+                duration_s: segment.duration_s,
                 propagator,
-            },
-            departure_covariance_roe: p_post_dep,
-        };
+                departure_covariance_roe: current_p,
+            };
 
-        // 3. Sample loop
-        let mut states = Vec::with_capacity(n as usize + 1); // u32 → usize: always safe (usize ≥ 32 bits)
-        let mut p_last = p_post_dep;
-        for j in 0..=n {
-            let state = coast.state_at(leg.tof_s * f64::from(j) / n_div)?;
-            let sample = state.report();
+            // 2. and 3. Samples of the coast
+            let coast_n = (f64::from(n) * segment.duration_s / leg.tof_s)
+                .ceil()
+                .max(1.0)
+                .to_u32()
+                .unwrap_or(n);
+            for j in 0..=coast_n {
+                let state =
+                    coast.state_at(segment.duration_s * f64::from(j) / f64::from(coast_n))?;
+                let sample = state.report();
+                // After the last sample of the last leg these are the values at
+                // the end of the mission.
+                current_p = state.covariance_roe;
+                terminal_ric_position = state.nominal.ric.position_ric_km;
+                terminal_sigma3 = sample.sigma3_position_ric_km;
+                let elapsed_s = segment.start_s + sample.elapsed_s;
+                states.push(CovarianceState { elapsed_s, ..sample });
+            }
 
-            // Overwrite each iteration; after the last leg's last sample,
-            // these hold the mission terminal values.
-            terminal_ric_position = state.nominal.ric.position_ric_km;
-            terminal_sigma3 = sample.sigma3_position_ric_km;
-            p_last = state.covariance_roe;
-
-            states.push(sample);
+            // 4. Extremes of the whole coast, not of the samples
+            let CovarianceExtremes { max_sigma3_position_km, min_mahalanobis_distance } =
+                coast.extremes()?;
+            leg_max_sigma3 = leg_max_sigma3.max(max_sigma3_position_km);
+            leg_min_mahal = leg_min_mahal.min(min_mahalanobis_distance);
         }
-
-        // Last sample (j=n → tau=tof) is the covariance at arrival
-        current_p = p_last;
         arrival = Some((leg.arrival_maneuver.dv_ric_km_s, leg.pre_arrival_roe));
-
-        // 4. Extremes of the whole coast, not of the samples
-        let CovarianceExtremes { max_sigma3_position_km, min_mahalanobis_distance } =
-            coast.extremes()?;
-        overall_max_sigma3 = overall_max_sigma3.max(max_sigma3_position_km);
-        overall_min_mahal = overall_min_mahal.min(min_mahalanobis_distance);
 
         leg_reports.push(LegCovarianceReport {
             states,
-            max_sigma3_position_km,
-            min_mahalanobis_distance,
+            max_sigma3_position_km: leg_max_sigma3,
+            min_mahalanobis_distance: leg_min_mahal,
         });
     }
 
     Ok(MissionCovarianceReport {
-        legs: leg_reports,
         navigation_accuracy: *navigation_accuracy,
         maneuver_uncertainty: maneuver_uncertainty.copied(),
-        max_sigma3_position_km: overall_max_sigma3,
-        min_mahalanobis_distance: overall_min_mahal,
+        max_sigma3_position_km: leg_reports
+            .iter()
+            .map(|leg| leg.max_sigma3_position_km)
+            .fold(0.0, f64::max),
+        min_mahalanobis_distance: leg_reports
+            .iter()
+            .map(|leg| leg.min_mahalanobis_distance)
+            .fold(f64::INFINITY, f64::min),
+        legs: leg_reports,
         terminal_position_ric_km: terminal_ric_position,
         terminal_sigma3_position_ric_km: terminal_sigma3,
     })
@@ -157,6 +159,7 @@ mod tests {
     use crate::propagation::covariance::ric_accuracy_to_roe_covariance;
     use crate::mission::waypoints::plan_waypoint_mission;
     use crate::test_helpers::{iss_like_elements, test_epoch};
+    use crate::mission::avoidance::ColaConfig;
     use crate::mission::config::MissionConfig;
     use crate::mission::types::Waypoint;
     use crate::types::{DepartureState, QuasiNonsingularROE};
@@ -210,6 +213,7 @@ mod tests {
             position_ric_km: Vector3::new(0.0, 5.0, 0.0),
             velocity_ric_km_s: Some(Vector3::zeros()),
             tof_s: Some(tof),
+            cola: None,
         }];
 
         let mission = plan_waypoint_mission(&departure, &waypoints, &config, &propagator)
@@ -228,11 +232,13 @@ mod tests {
                 position_ric_km: Vector3::new(0.0, 5.0, 0.0),
                 velocity_ric_km_s: Some(Vector3::zeros()),
                 tof_s: Some(tof),
+                cola: None,
             },
             Waypoint {
                 position_ric_km: Vector3::new(2.0, 3.0, 0.0),
                 velocity_ric_km_s: Some(Vector3::zeros()),
                 tof_s: Some(tof),
+                cola: None,
             },
         ];
 
@@ -451,18 +457,23 @@ mod tests {
     const EXTREME_ROUNDING_TOL: f64 = 1.0e-9;
 
     /// From 350 m behind the chief to 350 m ahead, then 2 km ahead. The deputy
-    /// passes the chief between samples on the later legs.
-    fn flyby_mission() -> WaypointMission {
-        let stop_at = |in_track_km, tof_s| Waypoint {
+    /// passes the chief between samples on the later legs, the second one with `cola`.
+    fn flyby_mission(cola: Option<ColaConfig>) -> WaypointMission {
+        let stop_at = |in_track_km, tof_s, cola| Waypoint {
             position_ric_km: Vector3::new(0.0, in_track_km, 0.0),
             velocity_ric_km_s: Some(Vector3::zeros()),
             tof_s: Some(tof_s),
+            cola,
         };
         let departure = DepartureState {
             roe: QuasiNonsingularROE { dlambda: -2.0 / iss_like_elements().a_km, ..Default::default() },
             ..mission_departure()
         };
-        let waypoints = [stop_at(-0.35, 6000.0), stop_at(0.35, 4500.0), stop_at(2.0, 6000.0)];
+        let waypoints = [
+            stop_at(-0.35, 6000.0, None),
+            stop_at(0.35, 4500.0, cola),
+            stop_at(2.0, 6000.0, None),
+        ];
         plan_waypoint_mission(&departure, &waypoints, &MissionConfig::default(), &PropagationModel::J2Stm)
             .expect("flyby mission should succeed")
     }
@@ -488,10 +499,21 @@ mod tests {
     /// the scan limit on the chief's motion.
     #[test]
     fn extremes_do_not_depend_on_the_samples() {
-        let mission = flyby_mission();
+        check_extremes(&flyby_mission(None));
+    }
+
+    /// The same with two burns inside the second leg.
+    #[test]
+    fn extremes_of_a_leg_with_a_cola_do_not_depend_on_the_samples() {
+        let mission = flyby_mission(Some(COLA));
+        assert!(mission.legs[1].cola.is_some());
+        check_extremes(&mission);
+    }
+
+    fn check_extremes(mission: &WaypointMission) {
         for (position_sigma_km, velocity_sigma_km_s) in [(1e-3, 1e-6), (1e-6, 1e-5)] {
-            let sparse = flyby_report(&mission, position_sigma_km, velocity_sigma_km_s, 7);
-            let dense = flyby_report(&mission, position_sigma_km, velocity_sigma_km_s, DENSE_STEPS);
+            let sparse = flyby_report(mission, position_sigma_km, velocity_sigma_km_s, 7);
+            let dense = flyby_report(mission, position_sigma_km, velocity_sigma_km_s, DENSE_STEPS);
             for (i, (few, many)) in sparse.legs.iter().zip(&dense.legs).enumerate() {
                 let sampled_min =
                     many.states.iter().map(|s| s.mahalanobis_distance).fold(f64::INFINITY, f64::min);
@@ -515,10 +537,74 @@ mod tests {
     /// The mission values are the worst of the legs.
     #[test]
     fn mission_extremes_are_the_worst_leg() {
-        let report = flyby_report(&flyby_mission(), 1e-3, 1e-6, 20);
+        let report = flyby_report(&flyby_mission(None), 1e-3, 1e-6, 20);
         let min = report.legs.iter().map(|l| l.min_mahalanobis_distance).fold(f64::INFINITY, f64::min);
         let max = report.legs.iter().map(|l| l.max_sigma3_position_km).fold(0.0, f64::max);
         assert!((report.min_mahalanobis_distance - min).abs() < f64::EPSILON);
         assert!((report.max_sigma3_position_km - max).abs() < f64::EPSILON);
+    }
+
+    const COLA: ColaConfig = ColaConfig { target_distance_km: 0.25, max_dv_km_s: 0.002 };
+
+    fn covariance_of(
+        mission: &WaypointMission,
+        uncertainty: Option<&ManeuverUncertainty>,
+    ) -> MissionCovarianceReport {
+        propagate_mission_covariance(
+            mission,
+            &mission_initial_covariance(),
+            &default_nav(),
+            uncertainty,
+            &PropagationModel::J2Stm,
+            100,
+        )
+        .unwrap()
+    }
+
+    /// Without execution errors a burn does not change the covariance, so a leg
+    /// flown in three coasts must end with that of a leg flown in one.
+    #[test]
+    fn perfect_cola_burns_leave_the_covariance_alone() {
+        let plain = covariance_of(&flyby_mission(None), None);
+        let with_cola = covariance_of(&flyby_mission(Some(COLA)), None);
+        let end = |r: &MissionCovarianceReport| r.legs[1].states.last().unwrap().covariance_roe;
+        let off = (end(&plain) - end(&with_cola)).norm() / end(&plain).norm();
+        // STM of a coast in parts against the whole coast.
+        assert!(off < 1e-9, "relative difference {off}");
+    }
+
+    /// Each burn on the leg adds its error where it fires.
+    #[test]
+    fn cola_burns_add_their_execution_errors() {
+        let mission = flyby_mission(Some(COLA));
+        let cola = mission.legs[1].cola.unwrap();
+        let uncertainty = ManeuverUncertainty::default();
+        let report = covariance_of(&mission, Some(&uncertainty));
+        let states = &report.legs[1].states;
+        assert!(states.windows(2).all(|w| w[0].elapsed_s <= w[1].elapsed_s));
+        for segment in [cola.avoidance, cola.rejoin] {
+            let pair = states
+                .windows(2)
+                .find(|w| {
+                    (w[0].elapsed_s - segment.start_s).abs() < 1e-9
+                        && (w[1].elapsed_s - segment.start_s).abs() < 1e-9
+                })
+                .expect("a sample before and after the burn");
+            let expected = update_covariance_at_maneuver(
+                &pair[0].covariance_roe,
+                &uncertainty,
+                &segment.burn.dv_ric_km_s,
+                &segment.pre_burn_roe,
+                &segment.coast.chief,
+            )
+            .unwrap();
+            assert!(expected.trace() > pair[0].covariance_roe.trace());
+            let off = (expected - pair[1].covariance_roe).norm() / expected.norm();
+            assert!(off < 1e-12, "relative difference {off}");
+        }
+        let plain = covariance_of(&flyby_mission(None), Some(&uncertainty));
+        let at_waypoint =
+            |r: &MissionCovarianceReport| r.legs[1].states.last().unwrap().covariance_roe.trace();
+        assert!(at_waypoint(&report) > at_waypoint(&plain));
     }
 }

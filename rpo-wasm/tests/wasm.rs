@@ -116,6 +116,7 @@ fn test_waypoint_input() -> WaypointInput {
         velocity_ric_km_s: None,
         tof_s: None,
         label: None,
+        cola: None,
     }
 }
 
@@ -136,6 +137,7 @@ fn test_mission() -> WaypointMission {
         position_ric_km: Vector3::new(0.0, 0.5, 0.0),
         velocity_ric_km_s: None,
         tof_s: None,
+        cola: None,
     }];
     rpo_core::mission::waypoints::plan_waypoint_mission(
         &departure,
@@ -654,7 +656,7 @@ fn compute_safety_analysis_with_config() {
     };
     let result = rpo_wasm::safety::compute_safety_analysis(
         mission,
-        Some(safety),
+        MissionConfig { safety: Some(safety), ..MissionConfig::default() },
         None,
         PropagatorChoice::J2,
     );
@@ -666,7 +668,10 @@ fn compute_safety_analysis_with_config() {
 fn compute_safety_analysis_says_which_checks_failed() {
     let result = rpo_wasm::safety::compute_safety_analysis(
         mission_that_cannot_be_checked(),
-        Some(rpo_core::mission::config::SafetyConfig::default()),
+        MissionConfig {
+            safety: Some(rpo_core::mission::config::SafetyConfig::default()),
+            ..MissionConfig::default()
+        },
         None,
         PropagatorChoice::J2,
     );
@@ -681,7 +686,7 @@ fn compute_safety_analysis_without_config() {
     let mission = test_mission();
     let result = rpo_wasm::safety::compute_safety_analysis(
         mission,
-        None,
+        MissionConfig::default(),
         None,
         PropagatorChoice::J2,
     );
@@ -689,31 +694,49 @@ fn compute_safety_analysis_without_config() {
     let _ = format!("{result:?}");
 }
 
-/// Tests `assess_cola` via rpo-core directly because the WASM wrapper
-/// takes `JsValue` for the `poca` parameter (cannot construct in native test).
+/// An accepted suggestion is what the plan then flies.
 #[test]
-fn assess_cola_nominal() {
+fn accepted_cola_suggestion_is_flown() {
     use rpo_core::mission::avoidance::ColaConfig;
-    use rpo_core::mission::cola_assessment::assess_cola;
 
-    let mission = test_mission();
-    // Get real POCA data from the test mission.
-    let poca_result = rpo_wasm::analysis::compute_poca_analysis(
-        mission.clone(),
-        PropagatorChoice::J2,
-    );
-    assert!(poca_result.is_ok(), "POCA analysis should succeed: {poca_result:?}");
-    let poca_data = poca_result.unwrap();
-
-    let model = PropagationModel::J2Stm;
-    let config = ColaConfig {
+    // To 350 m behind the chief, then past it to 350 m ahead.
+    let departure = test_departure();
+    let config = MissionConfig::default();
+    let period_s = departure.chief.period().unwrap();
+    let stop = |in_track_km: f64, periods: f64| Waypoint {
+        position_ric_km: Vector3::new(0.0, in_track_km, 0.0),
+        velocity_ric_km_s: Some(Vector3::zeros()),
+        tof_s: Some(periods * period_s),
+        cola: None,
+    };
+    let waypoints = vec![stop(-0.35, 0.7), stop(0.35, 0.8)];
+    let plan = |waypoints: &[Waypoint]| {
+        rpo_core::mission::plan_waypoint_mission(
+            &departure,
+            waypoints,
+            &config,
+            &PropagationModel::J2Stm,
+        )
+        .unwrap()
+    };
+    let cola = ColaConfig {
         target_distance_km: TEST_COLA_TARGET_DIST_KM,
         max_dv_km_s: TEST_COLA_MAX_DV_KM_S,
     };
+    let assess = |mission| {
+        rpo_wasm::safety::assess_cola(mission, cola, config.targeting, PropagatorChoice::J2)
+    };
+    let suggestions = assess(plan(&waypoints)).suggestions;
+    assert_eq!(suggestions.len(), 1);
+    assert_eq!(suggestions[0].leg_index, 1);
+    let suggested = suggestions[0].cola;
 
-    // assess_cola returns ColaAssessment (not Result), always succeeds.
-    let result = assess_cola(&mission, &poca_data.legs, &model, &config);
-    let _ = format!("{result:?}");
+    let mut accepted = waypoints;
+    accepted[1].cola = Some(suggested.config);
+    let replanned = plan(&accepted);
+    let flown = replanned.legs[1].cola.expect("COLA in the plan");
+    assert!((flown.extra_dv_km_s - suggested.extra_dv_km_s).abs() < 1e-12);
+    assert!(assess(replanned).suggestions.is_empty());
 }
 
 #[test]

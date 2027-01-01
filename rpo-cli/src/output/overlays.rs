@@ -6,10 +6,11 @@ use std::sync::Arc;
 use anise::prelude::Almanac;
 use indicatif::ProgressBar;
 
+use rpo_core::constants::DEFAULT_COLA_BUDGET_KM_S;
 use rpo_core::mission::formation::DEFAULT_COAST_S;
 use rpo_core::mission::{ColaConfig, EiAlignment, SafetyRequirements};
 use rpo_core::pipeline::{
-    resolve_propagator, to_propagation_model, PipelineInput, TransferResult,
+    resolve_cola_config, resolve_propagator, to_propagation_model, PipelineInput, TransferResult,
 };
 use rpo_core::propagation::{DragConfig, PropagationModel};
 use rpo_core::types::SpacecraftConfig;
@@ -18,10 +19,6 @@ use rpo_nyx::nyx_bridge::extract_drag_rates;
 use crate::error::CliError;
 
 use super::io::status;
-
-/// Default delta-v budget for CLI COLA overlay (km/s).
-/// 10 m/s — matches the pipeline auto-COLA default in `execute.rs`.
-const DEFAULT_COLA_BUDGET_KM_S: f64 = 0.01;
 
 /// Default formation design enrichment threshold (km).
 /// 100 m — a reasonable passive safety margin for close proximity operations.
@@ -37,6 +34,8 @@ pub struct OverlayFlags {
     pub cola_threshold: Option<f64>,
     /// Maximum delta-v budget for COLA (km/s).
     pub cola_budget: Option<f64>,
+    /// Fly a COLA on every leg that passes too close.
+    pub apply_cola: bool,
     /// Enable formation design enrichment.
     pub auto_enrich: bool,
     /// Custom min separation threshold (km) for formation design.
@@ -53,6 +52,13 @@ pub fn apply_overlays(input: &mut PipelineInput, flags: &OverlayFlags) {
             target_distance_km: threshold,
             max_dv_km_s: flags.cola_budget.unwrap_or(DEFAULT_COLA_BUDGET_KM_S),
         });
+    }
+
+    if flags.apply_cola {
+        let config = resolve_cola_config(input.base.cola.as_ref(), input.base.config.safety.as_ref());
+        for waypoint in &mut input.base.waypoints {
+            waypoint.cola = waypoint.cola.or(config);
+        }
     }
 
     // Formation design enrichment overlay

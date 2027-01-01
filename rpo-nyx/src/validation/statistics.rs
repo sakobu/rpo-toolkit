@@ -66,10 +66,10 @@ pub(super) fn compute_report_statistics(summaries: &[LegValidationSummary]) -> R
     }
 }
 
-/// Compute per-leg validation summaries (post-COLA points excluded).
+/// Compute per-leg validation summaries.
 ///
-/// Returns one [`LegValidationSummary`] per leg. Empty legs or legs where all
-/// points are post-COLA produce zero-valued summaries. Uses [`BasicStats`]
+/// Returns one [`LegValidationSummary`] per leg. Empty legs produce zero-valued
+/// summaries. Uses [`BasicStats`]
 /// from the shared statistics primitive for the position-error reduction.
 pub(super) fn compute_leg_summaries(
     leg_points: &[Vec<ValidationPoint>],
@@ -77,18 +77,8 @@ pub(super) fn compute_leg_summaries(
     leg_points
         .iter()
         .map(|points| {
-            let mut pos_errors = Vec::new();
-            let mut max_vel = 0.0_f64;
-            let mut excluded = 0_u32;
-
-            for point in points {
-                if point.post_cola {
-                    excluded += 1;
-                    continue;
-                }
-                pos_errors.push(point.position_error_km);
-                max_vel = max_vel.max(point.velocity_error_km_s);
-            }
+            let pos_errors: Vec<f64> = points.iter().map(|p| p.position_error_km).collect();
+            let max_vel = points.iter().map(|p| p.velocity_error_km_s).fold(0.0, f64::max);
 
             match crate::statistics::BasicStats::from_slice(&pos_errors) {
                 Some(stats) => LegValidationSummary {
@@ -97,7 +87,6 @@ pub(super) fn compute_leg_summaries(
                     rms_position_error_km: stats.rms,
                     max_velocity_error_km_s: max_vel,
                     num_points: u32::try_from(stats.count).unwrap_or(u32::MAX),
-                    num_post_cola_excluded: excluded,
                 },
                 None => LegValidationSummary {
                     max_position_error_km: 0.0,
@@ -105,7 +94,6 @@ pub(super) fn compute_leg_summaries(
                     rms_position_error_km: 0.0,
                     max_velocity_error_km_s: 0.0,
                     num_points: 0,
-                    num_post_cola_excluded: excluded,
                 },
             }
         })
@@ -137,7 +125,6 @@ mod tests {
                 rms_position_error_km: (14.0_f64 / 3.0).sqrt(),
                 max_velocity_error_km_s: 0.03,
                 num_points: 3,
-                num_post_cola_excluded: 0,
             },
             LegValidationSummary {
                 max_position_error_km: 2.0,
@@ -145,7 +132,6 @@ mod tests {
                 rms_position_error_km: (2.5_f64).sqrt(), // sqrt((1+4)/2)
                 max_velocity_error_km_s: 0.02,
                 num_points: 2,
-                num_post_cola_excluded: 1,
             },
         ];
 
@@ -181,7 +167,7 @@ mod tests {
         assert_eq!(empty.max_velocity_error_km_s.to_bits(), 0_u64, "empty max_vel");
     }
 
-    /// Verify all-zero summaries (e.g. all post-COLA) produce zero aggregate.
+    /// Verify all-zero summaries produce zero aggregate.
     #[test]
     fn report_statistics_all_zero_points() {
         use rpo_core::mission::types::LegValidationSummary;
@@ -192,7 +178,6 @@ mod tests {
             rms_position_error_km: 0.0,
             max_velocity_error_km_s: 0.0,
             num_points: 0,
-            num_post_cola_excluded: 5,
         }];
 
         let stats = super::compute_report_statistics(&summaries);
@@ -201,10 +186,10 @@ mod tests {
         assert_eq!(stats.mean_position_error_km.to_bits(), 0_u64);
     }
 
-    /// Verify `compute_leg_summaries` with mixed pre/post-COLA points across legs.
+    /// Verify `compute_leg_summaries` computes each leg by itself.
     #[test]
-    fn leg_summaries_mixed_cola() {
-        let make = |pos_err: f64, vel_err: f64, post_cola: bool| ValidationPoint {
+    fn leg_summaries_per_leg() {
+        let make = |pos_err: f64, vel_err: f64| ValidationPoint {
             elapsed_s: 0.0,
             analytical_ric: RICState {
                 position_ric_km: Vector3::zeros(),
@@ -216,39 +201,24 @@ mod tests {
             },
             position_error_km: pos_err,
             velocity_error_km_s: vel_err,
-            post_cola,
         };
-
         let legs = vec![
-            // Leg 0: all pre-COLA
-            vec![make(1.0, 0.01, false), make(3.0, 0.03, false), make(2.0, 0.02, false)],
-            // Leg 1: mixed
-            vec![make(1.0, 0.01, false), make(2.0, 0.02, false), make(10.0, 0.1, true)],
-            // Leg 2: all post-COLA
-            vec![make(5.0, 0.05, true), make(7.0, 0.07, true)],
+            vec![make(1.0, 0.01), make(3.0, 0.03), make(2.0, 0.02)],
+            vec![make(1.0, 0.02), make(2.0, 0.01)],
         ];
-
         let summaries = super::compute_leg_summaries(&legs);
-        assert_eq!(summaries.len(), 3);
-
-        // Leg 0
-        assert!((summaries[0].max_position_error_km - 3.0).abs() < TEST_F64_EXACT_ARITHMETIC_TOL);
-        assert!((summaries[0].mean_position_error_km - 2.0).abs() < TEST_F64_EXACT_ARITHMETIC_TOL);
-        let expected_rms_0 = (14.0_f64 / 3.0).sqrt();
-        assert!((summaries[0].rms_position_error_km - expected_rms_0).abs() < TEST_F64_SQRT_ACCUMULATION_TOL);
-        assert!((summaries[0].max_velocity_error_km_s - 0.03).abs() < TEST_F64_EXACT_ARITHMETIC_TOL);
-        assert_eq!(summaries[0].num_points, 3);
-        assert_eq!(summaries[0].num_post_cola_excluded, 0);
-
-        // Leg 1: post-COLA excluded
-        assert!((summaries[1].max_position_error_km - 2.0).abs() < TEST_F64_EXACT_ARITHMETIC_TOL);
-        assert!((summaries[1].mean_position_error_km - 1.5).abs() < TEST_F64_EXACT_ARITHMETIC_TOL);
-        assert_eq!(summaries[1].num_points, 2);
-        assert_eq!(summaries[1].num_post_cola_excluded, 1);
-
-        assert_eq!(summaries[2].max_position_error_km.to_bits(), 0_u64);
-        assert_eq!(summaries[2].num_points, 0);
-        assert_eq!(summaries[2].num_post_cola_excluded, 2);
+        assert_eq!(summaries.len(), 2);
+        for (summary, [max, mean, rms, max_vel], count) in [
+            (&summaries[0], [3.0, 2.0, (14.0_f64 / 3.0).sqrt(), 0.03], 3),
+            (&summaries[1], [2.0, 1.5, 2.5_f64.sqrt(), 0.02], 2),
+        ] {
+            let off = |found: f64, expected: f64| (found - expected).abs();
+            assert!(off(summary.max_position_error_km, max) < TEST_F64_EXACT_ARITHMETIC_TOL);
+            assert!(off(summary.mean_position_error_km, mean) < TEST_F64_EXACT_ARITHMETIC_TOL);
+            assert!(off(summary.rms_position_error_km, rms) < TEST_F64_SQRT_ACCUMULATION_TOL);
+            assert!(off(summary.max_velocity_error_km_s, max_vel) < TEST_F64_EXACT_ARITHMETIC_TOL);
+            assert_eq!(summary.num_points, count);
+        }
     }
 
     /// Empty input produces empty summaries.
@@ -264,7 +234,6 @@ mod tests {
         let summaries = super::compute_leg_summaries(&[vec![]]);
         assert_eq!(summaries.len(), 1);
         assert_eq!(summaries[0].num_points, 0);
-        assert_eq!(summaries[0].num_post_cola_excluded, 0);
         assert_eq!(summaries[0].max_position_error_km.to_bits(), 0_u64);
     }
 }

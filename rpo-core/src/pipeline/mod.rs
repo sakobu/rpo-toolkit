@@ -32,7 +32,7 @@ pub use execute::{
     BuildOutputCtx, compute_formation_report,
     compute_free_drift_analysis, compute_free_drift_poca, compute_mission_covariance,
     compute_poca_analysis, compute_safety_analysis, execute_mission_from_transfer,
-    plan_waypoints_from_transfer, replan_from_transfer, suggest_enrichment,
+    plan_waypoints_from_transfer, replan_from_transfer, resolve_cola_config, suggest_enrichment,
     suggest_enrichment_from_parts,
 };
 pub use projections::{

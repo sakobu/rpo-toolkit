@@ -1,53 +1,36 @@
 //! Post-avoidance verification via re-propagation.
 //!
-//! After an avoidance maneuver is designed analytically, this module
-//! verifies the actual post-maneuver POCA by propagating the corrected
-//! trajectory and finding the minimum distance. This closes the loop on
-//! linearization error in the distance-ratio scaling.
+//! An avoidance burn is designed with near-circular formulas. This module applies
+//! it exactly, so that the closest distance after it is that of the real path.
 
 use nalgebra::Vector3;
 
 use crate::elements::gve::apply_maneuver;
-use crate::mission::coast::Coast;
+use crate::mission::coast::Path;
 use crate::types::DepartureState;
 
 use super::types::AvoidanceError;
 
-/// Closest distance on the rest of the leg after an avoidance burn (km).
-///
-/// Covers the whole path from the burn to the end of the leg, both included. The
-/// caller picks a burn that comes before the first pass it has to prevent.
+/// State just after a burn on a path.
 ///
 /// # Arguments
-/// * `leg`: coast the burn interrupts
-/// * `dv_ric_km_s`: avoidance delta-v in RIC frame (km/s)
-/// * `burn_elapsed_s`: burn time from leg departure (seconds)
-///
-/// # Invariants
-/// - `0 <= burn_elapsed_s <= leg.duration_s`
+/// * `path`: path the burn interrupts
+/// * `dv_ric_km_s`: delta-v in RIC frame (km/s)
+/// * `burn_elapsed_s`: burn time from the start of the path (s)
 ///
 /// # Errors
 /// Returns [`AvoidanceError`] if propagation or the burn fails.
-pub(super) fn verify_avoidance(
-    leg: &Coast,
+pub(super) fn state_after_burn(
+    path: &Path<'_>,
     dv_ric_km_s: &Vector3<f64>,
     burn_elapsed_s: f64,
-) -> Result<f64, AvoidanceError> {
-    let at_burn = leg.state_at(burn_elapsed_s)?;
-    let after_burn = Coast {
-        departure: DepartureState {
-            roe: apply_maneuver(&at_burn.roe, dv_ric_km_s, &at_burn.chief_mean)?,
-            chief: at_burn.chief_mean,
-            epoch: at_burn.epoch,
-        },
-        duration_s: leg.duration_s - burn_elapsed_s,
-        propagator: leg.propagator,
-    };
-    Ok(after_burn
-        .distance_minima()?
-        .iter()
-        .map(|m| m.distance_km)
-        .fold(f64::INFINITY, f64::min))
+) -> Result<DepartureState, AvoidanceError> {
+    let at_burn = path.state_at(burn_elapsed_s)?;
+    Ok(DepartureState {
+        roe: apply_maneuver(&at_burn.roe, dv_ric_km_s, &at_burn.chief_mean)?,
+        chief: at_burn.chief_mean,
+        epoch: at_burn.epoch,
+    })
 }
 
 #[cfg(test)]

@@ -6,9 +6,11 @@
 //! that require nyx-space live in `rpo-nyx`.
 
 use crate::constants::{DEFAULT_COLA_BUDGET_KM_S, DEFAULT_COVARIANCE_SAMPLES_PER_LEG};
-use crate::mission::cola_assessment::{assess_cola, ColaAssessment};
+use crate::mission::cola_assessment::assess_cola;
 use crate::mission::avoidance::ColaConfig;
-use crate::mission::closest_approach::{find_closest_approaches, ClosestApproach};
+use crate::mission::closest_approach::{
+    find_closest_approaches, find_leg_closest_approaches, ClosestApproach,
+};
 use crate::mission::errors::MissionError;
 use crate::elements::roe_to_ric::roe_to_ric;
 use crate::mission::formation::{
@@ -32,7 +34,7 @@ use crate::types::elements::MeanElements;
 use crate::types::roe::QuasiNonsingularROE;
 use crate::types::DepartureState;
 
-use crate::mission::config::SafetyConfig;
+use crate::mission::config::{MissionConfig, SafetyConfig};
 
 use super::convert::{to_propagation_model, to_waypoints};
 use super::delta_v::plan_total_dv_km_s;
@@ -91,7 +93,7 @@ pub fn compute_poca_analysis(
         .iter()
         .enumerate()
         .map(|(leg_index, leg)| {
-            find_closest_approaches(&leg.coast_departure(), leg.tof_s, propagator, leg_index)
+            find_leg_closest_approaches(leg, propagator, leg_index)
                 .map_err(|source| SafetyAnalysisError::ClosestApproach { leg_index, source })
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -240,10 +242,11 @@ pub fn build_output(
 #[must_use]
 pub fn compute_safety_analysis(
     wp_mission: &crate::mission::types::WaypointMission,
-    safety: Option<&SafetyConfig>,
+    config: &MissionConfig,
     cola: Option<&ColaConfig>,
     propagator: &PropagationModel,
 ) -> SafetyAnalysis {
+    let safety = config.safety.as_ref();
     let mut failures = Vec::new();
     let free_drift = safety.and_then(|_| {
         result_or_record(compute_free_drift_analysis(wp_mission, propagator), &mut failures)
@@ -255,49 +258,26 @@ pub fn compute_safety_analysis(
         result_or_record(compute_free_drift_poca(&wp_mission.legs, propagator), &mut failures)
     });
 
-    // COLA: explicit config takes priority; auto-derive from safety thresholds
-    // otherwise. When safety is enabled and POCA detects violations, COLA
-    // auto-computes avoidance using min_distance_3d_km as the target separation.
-    let cola_config = cola.copied().or_else(|| {
+    let cola = resolve_cola_config(cola, safety)
+        .map(|cola| assess_cola(wp_mission, &cola, &config.targeting, propagator));
+
+    SafetyAnalysis { free_drift, poca, free_drift_poca, cola, failures }
+}
+
+/// The COLA settings a mission uses: its own, or else the keep-out distance as
+/// the target with a budget of [`DEFAULT_COLA_BUDGET_KM_S`]. `None` if the
+/// mission has neither COLA settings nor a keep-out distance.
+#[must_use]
+pub fn resolve_cola_config(
+    cola: Option<&ColaConfig>,
+    safety: Option<&SafetyConfig>,
+) -> Option<ColaConfig> {
+    cola.copied().or_else(|| {
         safety.map(|s| ColaConfig {
             target_distance_km: s.min_distance_3d_km,
             max_dv_km_s: DEFAULT_COLA_BUDGET_KM_S,
         })
-    });
-
-    let assessment = cola_config
-        .zip(poca.as_ref())
-        .map_or(ColaAssessment::Nominal, |(config, poca_data)| {
-            assess_cola(wp_mission, poca_data, propagator, &config)
-        });
-    let (cola, secondary_conjunctions, skipped, unverified) = match assessment {
-        ColaAssessment::Nominal => (None, None, Vec::new(), Vec::new()),
-        ColaAssessment::Avoidance { maneuvers, skipped, unverified } => {
-            (Some(maneuvers), None, skipped, unverified)
-        }
-        ColaAssessment::SecondaryConjunction {
-            maneuvers,
-            secondary_violations,
-            skipped,
-            unverified,
-        } => (Some(maneuvers), Some(secondary_violations), skipped, unverified),
-    };
-
-    SafetyAnalysis {
-        free_drift,
-        poca,
-        free_drift_poca,
-        cola,
-        secondary_conjunctions,
-        cola_skipped: some_if_any(skipped),
-        cola_unverified: some_if_any(unverified),
-        failures,
-    }
-}
-
-/// `None` for an empty list, which the output leaves out.
-fn some_if_any<T>(list: Vec<T>) -> Option<Vec<T>> {
-    (!list.is_empty()).then_some(list)
+    })
 }
 
 /// The result of a check, or `None` with the reason added to `failures`.
@@ -694,7 +674,7 @@ pub fn execute_mission_from_transfer(
     let wp_mission = plan_waypoints_from_transfer(transfer, input, &propagator)?;
 
     let safety = compute_safety_analysis(
-        &wp_mission, input.config.safety.as_ref(), input.cola.as_ref(), &propagator,
+        &wp_mission, &input.config, input.cola.as_ref(), &propagator,
     );
 
     build_output(
@@ -770,7 +750,7 @@ pub fn replan_from_transfer(
     )?;
 
     let safety = compute_safety_analysis(
-        &wp_mission, input.config.safety.as_ref(), input.cola.as_ref(), &propagator,
+        &wp_mission, &input.config, input.cola.as_ref(), &propagator,
     );
 
     build_output(
@@ -791,7 +771,7 @@ pub fn replan_from_transfer(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mission::config::MissionConfig;
+    use crate::mission::config::{MissionConfig, SafetyConfig};
     use crate::mission::free_drift::FreeDriftError;
     use crate::mission::types::{Waypoint, WaypointMission};
     use crate::pipeline::types::SafetyCheck;
@@ -805,11 +785,16 @@ mod tests {
 
     const PROPAGATOR: PropagationModel = PropagationModel::J2Stm;
 
+    fn with_safety() -> MissionConfig {
+        MissionConfig { safety: Some(SafetyConfig::default()), ..MissionConfig::default() }
+    }
+
     fn two_leg_mission() -> WaypointMission {
         let waypoints = [4.0, 2.0].map(|in_track_km| Waypoint {
             position_ric_km: Vector3::new(0.0, in_track_km, 0.0),
             velocity_ric_km_s: None,
             tof_s: None,
+            cola: None,
         });
         let departure = DepartureState {
             roe: damico_table21_case1_roe(),
@@ -883,7 +868,7 @@ mod tests {
     fn safety_analysis_reports_failed_checks_and_keeps_the_others() {
         let safety = compute_safety_analysis(
             &with_broken_free_drift(),
-            Some(&SafetyConfig::default()),
+            &with_safety(),
             None,
             &PROPAGATOR,
         );
@@ -904,13 +889,12 @@ mod tests {
     #[test]
     fn safety_analysis_reports_no_failures_when_all_checks_run_or_none_was_asked_for() {
         let mission = two_leg_mission();
-        let run = |config| compute_safety_analysis(&mission, config, None, &PROPAGATOR);
-        let config = SafetyConfig::default();
-        let complete = run(Some(&config));
+        let run = |config: &MissionConfig| compute_safety_analysis(&mission, config, None, &PROPAGATOR);
+        let complete = run(&with_safety());
         assert!(complete.free_drift.is_some() && complete.free_drift_poca.is_some());
         assert!(complete.failures.is_empty());
-        let not_requested = run(None);
-        assert!(not_requested.poca.is_none());
+        let not_requested = run(&MissionConfig::default());
+        assert!(not_requested.poca.is_none() && not_requested.cola.is_none());
         assert!(not_requested.failures.is_empty());
     }
 }

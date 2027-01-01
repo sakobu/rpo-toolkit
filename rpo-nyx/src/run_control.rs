@@ -34,13 +34,6 @@ pub struct RunProgress {
 /// Part of a run that is being flown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RunStage {
-    /// Validation leg without its avoidance burns, for comparison.
-    BaselineLeg {
-        /// Position of the leg in the mission, counted from 1.
-        number: usize,
-        /// Number of legs in the mission.
-        total: usize,
-    },
     /// Validation leg as planned.
     Leg {
         /// Position of the leg in the mission, counted from 1.

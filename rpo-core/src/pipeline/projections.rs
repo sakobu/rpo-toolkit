@@ -8,7 +8,7 @@ use hifitime::Epoch;
 use nalgebra::Vector3;
 use serde::{Deserialize, Serialize};
 
-use crate::mission::types::{ManeuverLeg, Maneuver, MissionPhase, SafetyMetrics};
+use crate::mission::types::{LegCola, ManeuverLeg, Maneuver, MissionPhase, SafetyMetrics};
 use crate::propagation::lambert::TransferDirection;
 use crate::propagation::propagator::PropagatedState;
 use crate::types::roe::QuasiNonsingularROE;
@@ -39,6 +39,9 @@ pub struct LegSummary {
     pub iterations: u32,
     /// Final position error after convergence (km).
     pub position_error_km: f64,
+    /// COLA and rejoin burn, if the leg has them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cola: Option<LegCola>,
     /// Human-readable label for this leg.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
@@ -131,6 +134,7 @@ impl ManeuverLeg {
             target_velocity_ric_km_s: self.target_velocity_ric_km_s,
             iterations: self.iterations,
             position_error_km: self.position_error_km,
+            cola: self.cola,
             label,
         }
     }
@@ -317,6 +321,7 @@ mod tests {
             target_velocity_ric_km_s: Vector3::new(0.001, 0.002, 0.0003),
             iterations: 5,
             position_error_km: 1.2e-6,
+            cola: None,
         }
     }
 
@@ -509,6 +514,7 @@ mod tests {
                 target_velocity_ric_km_s: Vector3::new(0.001, 0.002, 0.0003),
                 iterations: 5,
                 position_error_km: 1.2e-6,
+                cola: None,
                 label: Some("leg-0".to_string()),
             }],
             total_dv_km_s: 0.55,

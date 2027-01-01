@@ -1,6 +1,6 @@
+import { ColaSection } from '@/features/cola/ColaSection';
 import { useAnalysis } from '@/stores/analysis';
 
-import { ColaSection } from './ColaSection';
 import { CovarianceSection } from './CovarianceSection';
 import { EclipseSection } from './EclipseSection';
 import { FreeDriftSection } from './FreeDriftSection';
@@ -19,9 +19,10 @@ export function AnalysisPanel() {
       />
       <FreeDriftSection freeDrift={analysis.freeDrift} keepOutKm={analysis.keepOutKm} />
       <ColaSection
-        avoidance={analysis.avoidance}
+        cola={analysis.cola}
         approaches={analysis.approaches}
         keepOutKm={analysis.keepOutKm}
+        mission={analysis.mission}
       />
       <CovarianceSection uncertainty={analysis.uncertainty} mission={analysis.mission} />
       <EclipseSection eclipse={analysis.eclipse} />

@@ -5,8 +5,8 @@
 //! Used by both terminal and markdown output paths.
 
 use rpo_core::mission::{
-    EnsembleStatistics, LegValidationSummary, MonteCarloMode, MonteCarloReport, SafetyConfig,
-    ValidationReport,
+    ColaEffectivenessEntry, EnsembleStatistics, LegValidationSummary, MonteCarloMode,
+    MonteCarloReport, SafetyConfig, ValidationReport,
 };
 
 use super::fmt::KM_TO_M;
@@ -56,11 +56,7 @@ pub struct Insight {
 /// Each insight message is a complete sentence suitable for display as a
 /// blockquote or colored callout.
 ///
-/// When `report.pre_cola_numerical_safety` is populated, both the
-/// analytical-vs-numerical overestimate comparison AND the downstream
-/// tight-margin warnings use the pre-COLA baseline. The pre-COLA values
-/// are the apples-to-apples comparison because analytical propagation
-/// does not model COLA burns.
+/// Both sides of the comparison describe the plan with the COLAs it contains.
 #[must_use]
 pub fn validation_insights(
     report: &ValidationReport,
@@ -68,22 +64,8 @@ pub fn validation_insights(
 ) -> Vec<Insight> {
     let mut insights = Vec::new();
 
-    // Prefer pre-COLA numerical safety for the analytical comparison — analytical
-    // does not model COLA, so the pre-COLA baseline is the apples-to-apples pair.
-    // When no COLA burn was applied, `pre_cola_numerical_safety` is `None` and we
-    // fall back to the single numerical baseline.
-    let (num_3d, num_ei, nyx_label) = match &report.pre_cola_numerical_safety {
-        Some(pre) => (
-            pre.operational.min_distance_3d_km,
-            pre.passive.min_ei_separation_km,
-            "Nyx pre-COLA trajectory",
-        ),
-        None => (
-            report.numerical_safety.operational.min_distance_3d_km,
-            report.numerical_safety.passive.min_ei_separation_km,
-            "Nyx",
-        ),
-    };
+    let num_3d = report.numerical_safety.operational.min_distance_3d_km;
+    let num_ei = report.numerical_safety.passive.min_ei_separation_km;
 
     // Track whether the 3D overestimate insight already covered e/i margins
     let mut covered_ei = false;
@@ -118,7 +100,7 @@ pub fn validation_insights(
                 severity: Severity::Warning,
                 message: format!(
                     "Analytical overestimates min 3D distance: {:.0} m analytical vs {:.0} m \
-                     {nyx_label} (+{:.0} m, ~{:.1}\u{00d7}). The {:.0} m Nyx value \
+                     Nyx (+{:.0} m, ~{:.1}\u{00d7}). The {:.0} m Nyx value \
                      governs for operations \u{2014} it sits {num_margin_m:.0} m above the \
                      {:.0} m keep-out ({d3d_ratio:.1}\u{00d7} threshold). {ei_part}.",
                     ana_3d * KM_TO_M,
@@ -167,91 +149,46 @@ pub fn validation_insights(
         });
     }
 
-    cola_effectiveness_insights(&report.cola_effectiveness, &mut insights);
+    insights.extend(cola_effectiveness_insights(&report.cola_effectiveness, config));
 
     insights
 }
 
-/// Warn when the analytical COLA solver left any leg's POCA below the
-/// configured target distance.
-///
-/// Distinct from [`cola_effectiveness_insights`], which only fires on
-/// Nyx-confirmed failure (`eff.threshold_met == Some(false)`). This
-/// function emits a WARNING *before* full-physics validation runs, so
-/// mission-tier reports (which never see Nyx output) still surface
-/// analytical-only failures.
-///
-/// Returns a vec of WARNING insights, one per offending leg. Empty when
-/// all analytical POCAs meet or exceed `target_distance_km`, or when
-/// `maneuvers` is empty.
-#[must_use]
-pub fn cola_analytical_miss_insights(
-    maneuvers: &[rpo_core::mission::AvoidanceManeuver],
-    target_distance_km: f64,
-) -> Vec<Insight> {
-    let mut insights = Vec::new();
-    for m in maneuvers {
-        if m.post_avoidance_poca_km < target_distance_km {
-            insights.push(Insight {
-                severity: Severity::Warning,
-                message: format!(
-                    "COLA burn on leg {} analytical POCA {:.0}m below target {:.0}m \
-                     \u{2014} solver failed before full-physics validation.",
-                    m.leg_index + 1,
-                    m.post_avoidance_poca_km * KM_TO_M,
-                    target_distance_km * KM_TO_M,
-                ),
-            });
-        }
-    }
-    insights
-}
-
-/// COLA effectiveness insights: threshold failures (critical) and analytical overestimation (info).
+/// One insight for each COLA that came closer in full physics than it was
+/// planned to: critical if the deputy enters the keep-out distance.
 fn cola_effectiveness_insights(
-    effectiveness: &[rpo_core::mission::ColaEffectivenessEntry],
-    insights: &mut Vec<Insight>,
-) {
-    for eff in effectiveness {
-        // Threshold failure (critical)
-        if eff.threshold_met == Some(false) {
-            let nyx_m = eff.nyx_post_cola_min_distance_km * KM_TO_M;
-            let target_m = eff.target_distance_km.unwrap_or(0.0) * KM_TO_M;
-            insights.push(Insight {
-                severity: Severity::Critical,
+    effectiveness: &[ColaEffectivenessEntry],
+    config: &SafetyConfig,
+) -> Vec<Insight> {
+    effectiveness
+        .iter()
+        .filter(|eff| eff.shortfall_km() > 0.0)
+        .map(|eff| {
+            let (severity, consequence) = if eff.flown_poca_km < config.min_distance_3d_km {
+                (Severity::Critical, "inside the keep-out distance")
+            } else {
+                (Severity::Warning, "still outside the keep-out distance")
+            };
+            Insight {
+                severity,
                 message: format!(
-                    "COLA burn on leg {} did not achieve target separation under full physics: \
-                     nyx min distance {nyx_m:.0}m vs {target_m:.0}m threshold.",
+                    "COLA on leg {} falls {:.1} m short of its {:.0} m target in full physics: \
+                     POCA {:.1} m flown, {:.1} m planned, {consequence} of {:.0} m.",
                     eff.leg_index + 1,
+                    eff.shortfall_km() * KM_TO_M,
+                    eff.target_distance_km * KM_TO_M,
+                    eff.flown_poca_km * KM_TO_M,
+                    eff.planned_poca_km * KM_TO_M,
+                    config.min_distance_3d_km * KM_TO_M,
                 ),
-            });
-        }
-
-        // Analytical overestimation (info)
-        if let Some(ana) = eff.analytical_post_cola_poca_km {
-            let nyx_min = eff.nyx_post_cola_min_distance_km;
-            if let Some(ovr) = analytical_overestimate(ana, nyx_min) {
-                insights.push(Insight {
-                    severity: Severity::Info,
-                    message: format!(
-                        "COLA analytical POCA overestimates Nyx post-COLA minimum: \
-                         {:.0} m analytical vs {:.0} m Nyx (+{:.0} m, ~{:.1}\u{00d7}). \
-                         Analytical COLA effectiveness estimates are non-conservative.",
-                        ana * KM_TO_M,
-                        nyx_min * KM_TO_M,
-                        ovr.delta_m,
-                        ovr.ratio,
-                    ),
-                });
             }
-        }
-    }
+        })
+        .collect()
 }
 
 /// Check per-leg position error growth and produce an extrapolation insight.
 ///
-/// Uses pre-computed [`LegValidationSummary`] to avoid redundant post-COLA
-/// filtering of raw points.
+/// Uses the pre-computed [`LegValidationSummary`] of each leg.
 fn leg_error_growth_insight(
     summaries: &[LegValidationSummary],
 ) -> Option<Insight> {
@@ -512,7 +449,7 @@ mod tests {
     use super::*;
     use nalgebra::Vector3;
     use rpo_core::mission::{
-        AvoidanceManeuver, ColaEffectivenessEntry, CorrectionType, DispersionConfig,
+        DispersionConfig,
         EnsembleStatistics, MonteCarloConfig, MonteCarloReport, OperationalSafety,
         PassiveSafety, PercentileStats, SafetyMetrics, ValidationReport,
     };
@@ -545,86 +482,6 @@ mod tests {
         }
     }
 
-    fn validation_report_with_pre_cola(
-        analytical_3d_km: f64,
-        pre_cola_3d_km: f64,
-        post_cola_3d_km: f64,
-    ) -> ValidationReport {
-        ValidationReport {
-            transfer: None,
-            leg_points: vec![],
-            max_position_error_km: 0.1,
-            mean_position_error_km: 0.05,
-            rms_position_error_km: 0.07,
-            max_velocity_error_km_s: 0.001,
-            analytical_safety: Some(make_safety(analytical_3d_km, 0.170)),
-            numerical_safety: make_safety(post_cola_3d_km, 0.170),
-            pre_cola_numerical_safety: Some(make_safety(pre_cola_3d_km, 0.170)),
-            chief_config: rpo_core::types::SpacecraftConfig::CUBESAT_6U,
-            deputy_config: rpo_core::types::SpacecraftConfig::CUBESAT_6U,
-            eclipse_validation: None,
-            cola_effectiveness: vec![],
-            leg_summaries: vec![],
-        }
-    }
-
-    #[test]
-    fn validation_insights_compares_analytical_against_pre_cola_when_available() {
-        // Numeric values chosen so the two possible baselines give distinct
-        // absolute deltas and ratios:
-        //   pre-COLA  (correct): 200 - 120 =  80 m, 200 / 120 ≈ 1.7×
-        //   post-COLA (wrong):   200 -  80 = 120 m, 200 /  80 = 2.5×
-        // The test asserts the insight uses the pre-COLA numbers, not the
-        // post-COLA ones.
-        let report = validation_report_with_pre_cola(
-            /* analytical_3d_km = */ 0.200,
-            /* pre_cola_3d_km = */ 0.120,
-            /* post_cola_3d_km = */ 0.080,
-        );
-        let config = SafetyConfig {
-            min_distance_3d_km: 0.050,
-            min_ei_separation_km: 0.100,
-        };
-
-        let insights = validation_insights(&report, &config);
-        let overestimate_insight = insights
-            .iter()
-            .find(|i| i.message.contains("overestimates"))
-            .expect("should emit overestimate insight");
-        let msg = &overestimate_insight.message;
-
-        // Primary assertion: the label identifies the pre-COLA comparison baseline.
-        assert!(
-            msg.contains("pre-COLA"),
-            "expected 'pre-COLA' label in insight, got: {msg}",
-        );
-
-        // Absolute delta uses the pre-COLA denominator: 200 − 120 = 80 m.
-        assert!(
-            msg.contains("+80 m"),
-            "expected '+80 m' absolute delta (pre-COLA baseline), got: {msg}",
-        );
-        // Ratio uses the pre-COLA denominator: 200 / 120 ≈ 1.7×.
-        assert!(
-            msg.contains("~1.7"),
-            "expected '~1.7×' ratio (pre-COLA baseline), got: {msg}",
-        );
-        // The wrong (post-COLA) numbers must not appear.
-        assert!(
-            !msg.contains("+120 m"),
-            "must not report +120 m delta (post-COLA baseline), got: {msg}",
-        );
-        assert!(
-            !msg.contains("~2.5"),
-            "must not report 2.5× ratio (post-COLA baseline), got: {msg}",
-        );
-        // Legacy ambiguous "overestimates by N%" phrasing must not reappear.
-        assert!(
-            !msg.contains("overestimates 3D distance by"),
-            "legacy '% by' phrasing must not reappear, got: {msg}",
-        );
-    }
-
     #[test]
     fn validation_nonconservative_3d() {
         let report = ValidationReport {
@@ -636,7 +493,6 @@ mod tests {
             max_velocity_error_km_s: 0.001,
             analytical_safety: Some(make_safety(0.200, 0.170)),
             numerical_safety: make_safety(0.100, 0.170),
-            pre_cola_numerical_safety: None,
             chief_config: rpo_core::types::SpacecraftConfig::CUBESAT_6U,
             deputy_config: rpo_core::types::SpacecraftConfig::CUBESAT_6U,
             eclipse_validation: None,
@@ -651,15 +507,7 @@ mod tests {
             .expect("expected non-conservative 3D insight")
             .message;
 
-        // Fallback label must be plain "Nyx" (not "Nyx pre-COLA trajectory").
-        assert!(
-            msg.contains("vs 100 m Nyx "),
-            "expected plain 'Nyx' label in fallback, got: {msg}"
-        );
-        assert!(
-            !msg.contains("pre-COLA"),
-            "must not mention pre-COLA when not available, got: {msg}"
-        );
+        assert!(msg.contains("vs 100 m Nyx "), "got: {msg}");
         // The rewritten template emits absolute delta + ratio.
         assert!(
             msg.contains("+100 m"),
@@ -827,113 +675,21 @@ mod tests {
     }
 
     #[test]
-    fn cola_overestimation_produces_info_insight() {
-        let report = ValidationReport {
-            transfer: None,
-            leg_points: vec![],
-            leg_summaries: vec![],
-            max_position_error_km: 0.1,
-            mean_position_error_km: 0.05,
-            rms_position_error_km: 0.07,
-            max_velocity_error_km_s: 0.001,
-            analytical_safety: Some(make_safety(0.200, 0.170)),
-            numerical_safety: make_safety(0.200, 0.170),
-            pre_cola_numerical_safety: None,
-            chief_config: rpo_core::types::SpacecraftConfig::CUBESAT_6U,
-            deputy_config: rpo_core::types::SpacecraftConfig::CUBESAT_6U,
-            eclipse_validation: None,
-            cola_effectiveness: vec![ColaEffectivenessEntry {
-                leg_index: 2,
-                analytical_post_cola_poca_km: Some(0.281),
-                nyx_post_cola_min_distance_km: 0.122,
-                target_distance_km: Some(0.100),
-                threshold_met: Some(true),
-            }],
+    fn cola_short_of_its_target_is_critical_only_inside_the_keep_out() {
+        let config = default_config(); // keep-out 50 m
+        let flown = |flown_poca_km: f64| ColaEffectivenessEntry {
+            leg_index: 2,
+            planned_poca_km: 0.1,
+            flown_poca_km,
+            target_distance_km: 0.1,
         };
-
-        let insights = validation_insights(&report, &default_config());
-        assert!(
-            insights.iter().any(|i| matches!(i.severity, Severity::Info)
-                && i.message.contains("overestimates Nyx post-COLA")),
-            "expected COLA overestimation insight, got: {insights:?}"
+        let insights = cola_effectiveness_insights(
+            &[flown(0.102), flown(0.098), flown(0.049)],
+            &config,
         );
-    }
-
-    #[test]
-    fn cola_no_overestimation_when_within_threshold() {
-        let report = ValidationReport {
-            transfer: None,
-            leg_points: vec![],
-            leg_summaries: vec![],
-            max_position_error_km: 0.1,
-            mean_position_error_km: 0.05,
-            rms_position_error_km: 0.07,
-            max_velocity_error_km_s: 0.001,
-            analytical_safety: Some(make_safety(0.200, 0.170)),
-            numerical_safety: make_safety(0.200, 0.170),
-            pre_cola_numerical_safety: None,
-            chief_config: rpo_core::types::SpacecraftConfig::CUBESAT_6U,
-            deputy_config: rpo_core::types::SpacecraftConfig::CUBESAT_6U,
-            eclipse_validation: None,
-            cola_effectiveness: vec![ColaEffectivenessEntry {
-                leg_index: 2,
-                analytical_post_cola_poca_km: Some(0.110),
-                nyx_post_cola_min_distance_km: 0.105, // ~5% overestimate
-                target_distance_km: Some(0.100),
-                threshold_met: Some(true),
-            }],
-        };
-
-        let insights = validation_insights(&report, &default_config());
-        assert!(
-            !insights.iter().any(|i| i.message.contains("overestimates Nyx post-COLA")),
-            "should not produce overestimation insight when within threshold"
-        );
-    }
-
-    fn make_avoidance_maneuver(leg_index: usize, post_poca_km: f64) -> AvoidanceManeuver {
-        AvoidanceManeuver {
-            epoch: hifitime::Epoch::from_gregorian_utc_at_midnight(2026, 1, 1),
-            dv_ric_km_s: Vector3::new(0.0, 0.0001, 0.0),
-            maneuver_location_rad: 0.0,
-            post_avoidance_poca_km: post_poca_km,
-            fuel_cost_km_s: 0.0001,
-            correction_type: CorrectionType::InPlane,
-            leg_index,
-        }
-    }
-
-    #[test]
-    fn cola_analytical_miss_fires_on_under_target() {
-        // 0.281 km post-COLA POCA, 0.300 km target → warning.
-        let maneuvers = vec![make_avoidance_maneuver(2, 0.281)];
-        let insights = cola_analytical_miss_insights(&maneuvers, 0.300);
-        assert_eq!(insights.len(), 1);
-        assert_eq!(insights[0].severity, Severity::Warning);
-        assert!(insights[0].message.contains("leg 3"));
-        assert!(insights[0].message.contains("281m"));
-        assert!(insights[0].message.contains("300m"));
-    }
-
-    #[test]
-    fn cola_analytical_miss_silent_when_above_target() {
-        // 0.305 km post-COLA POCA, 0.300 km target → no insight.
-        let maneuvers = vec![make_avoidance_maneuver(0, 0.305)];
-        let insights = cola_analytical_miss_insights(&maneuvers, 0.300);
-        assert!(insights.is_empty());
-    }
-
-    #[test]
-    fn cola_analytical_miss_fires_on_multiple_legs() {
-        let maneuvers = vec![
-            make_avoidance_maneuver(0, 0.305), // above — ignored
-            make_avoidance_maneuver(1, 0.200), // below
-            make_avoidance_maneuver(3, 0.290), // below
-        ];
-        let insights = cola_analytical_miss_insights(&maneuvers, 0.300);
-        assert_eq!(insights.len(), 2);
-        assert!(insights[0].message.contains("leg 2"));
-        assert!(insights[1].message.contains("leg 4"));
+        let severities: Vec<Severity> = insights.iter().map(|i| i.severity).collect();
+        assert_eq!(severities, [Severity::Warning, Severity::Critical]);
+        assert!(insights[0].message.contains("leg 3 falls 2.0 m short"), "{}", insights[0].message);
     }
 
     #[test]

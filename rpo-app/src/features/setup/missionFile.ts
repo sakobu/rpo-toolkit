@@ -125,13 +125,10 @@ export const toSigmas = ({ navigation_accuracy, maneuver_uncertainty }: MissionF
   dv_pointing_sigma_deg: toShown((maneuver_uncertainty.pointing_sigma_rad * 180) / Math.PI),
 });
 
-export const toAvoidanceSettings = ({ cola }: MissionFile) =>
-  cola
-    ? {
-        avoidance_target_km: cola.target_distance_km,
-        avoidance_budget_m_s: toShown(cola.max_dv_km_s * 1e3),
-      }
-    : {};
+export const toColaSettings = ({ cola }: MissionFile) => ({
+  target_km: cola?.target_distance_km ?? null,
+  budget_m_s: cola ? toShown(cola.max_dv_km_s * 1e3) : null,
+});
 
 export const toWaypoints = ({ waypoints }: MissionFile) =>
   waypoints.map(({ label, position_ric_km, velocity_ric_km_s, tof_s }, index) => ({
@@ -143,6 +140,7 @@ export const toWaypoints = ({ waypoints }: MissionFile) =>
       : { given_velocity_ric_km_s: velocity_ric_km_s },
     tof_s,
     alternative_dismissed: false,
+    cola: false,
   }));
 
 /// Transfer form values that differ from the defaults, `null` without a transfer.

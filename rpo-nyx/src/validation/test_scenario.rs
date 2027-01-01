@@ -29,7 +29,7 @@ use hifitime::Epoch;
 use rpo_core::elements::mean_to_state;
 use rpo_core::mission::config::MissionConfig;
 use rpo_core::mission::types::{
-    ColaEffectivenessEntry, SafetyMetrics, ValidationReport, Waypoint, WaypointMission,
+    SafetyMetrics, ValidationReport, Waypoint, WaypointMission,
 };
 use rpo_core::mission::waypoints::plan_waypoint_mission;
 use rpo_core::propagation::PropagationModel;
@@ -41,7 +41,7 @@ use rpo_core::types::{
 
 use crate::nyx_bridge;
 
-use super::trajectory::{ColaValidationInput, LegPropagationCtx, ValidationConfig};
+use super::trajectory::ValidationConfig;
 
 /// Default nyx sample count per mission leg used by the full-physics
 /// validation tests. 50 samples gives enough resolution to characterize
@@ -150,7 +150,7 @@ impl ValidationContext {
 /// # Field ownership convention
 ///
 /// Large / non-`Copy` inputs are borrowed (`waypoints`, `config`,
-/// `propagator`, `cola_input`). Small `Copy` scalars are owned
+/// `propagator`). Small `Copy` scalars are owned
 /// (`chief_config`, `deputy_config`, `samples_per_leg`). The formation
 /// ROE is deliberately *not* a field here — it lives on
 /// [`ValidationContext`] as the single source of truth (see Phase 1
@@ -173,9 +173,6 @@ pub(super) struct PlanAndValidateInput<'a> {
     pub(super) deputy_config: SpacecraftConfig,
     /// nyx sample count per mission leg.
     pub(super) samples_per_leg: u32,
-    /// COLA validation input (use [`ColaValidationInput::default`] when the
-    /// test does not exercise the collision avoidance path).
-    pub(super) cola_input: &'a ColaValidationInput,
 }
 
 /// Plan a waypoint mission from the given context + input, without running
@@ -239,7 +236,6 @@ pub(super) fn validate_planned(
         chief_initial: &ctx.chief_state,
         deputy_initial: &ctx.deputy_state,
         config: &val_config,
-        cola: input.cola_input,
         almanac: &ctx.almanac,
         dynamics: &dynamics,
         control: None,
@@ -373,60 +369,6 @@ pub(super) fn assert_safety_agreement(
     );
 }
 
-/// Nyx post-COLA minimum distance must exceed this fraction of the target
-/// distance. Set at 50 % to account for discrete sampling resolution
-/// (50 points/leg may miss the true minimum) and f64 floor on the nyx side.
-const COLA_EFFECTIVENESS_THRESHOLD_FRACTION: f64 = 0.50;
-/// Maximum relative difference between analytical and nyx post-COLA minimum
-/// distance. Analytical uses linearized GVE while nyx uses full nonlinear
-/// dynamics with J2, drag, SRP, and third-body perturbations — 50 %
-/// accommodates this fundamental model fidelity gap.
-const COLA_EFFECTIVENESS_RELATIVE_TOL: f64 = 0.50;
-
-/// Per-leg COLA effectiveness assertion: checks that nyx's post-COLA
-/// minimum distance exceeds `COLA_EFFECTIVENESS_THRESHOLD_FRACTION` of
-/// the target, and that the analytical vs nyx relative disagreement is
-/// within `COLA_EFFECTIVENESS_RELATIVE_TOL` when an analytical estimate
-/// is available.
-///
-/// Silent on success. On failure, the `assert!` message contains the full
-/// one-line summary plus the specific tolerance that was violated.
-pub(super) fn assert_cola_effectiveness(eff: &ColaEffectivenessEntry) {
-    let summary = format!(
-        "Leg {}: analytical POCA={:.1}m, nyx min={:.1}m, target={:.1}m, met={:?}",
-        eff.leg_index + 1,
-        eff.analytical_post_cola_poca_km.unwrap_or(0.0) * 1000.0,
-        eff.nyx_post_cola_min_distance_km * 1000.0,
-        eff.target_distance_km.unwrap_or(0.0) * 1000.0,
-        eff.threshold_met,
-    );
-
-    let target = eff.target_distance_km.expect("target should be set");
-    assert!(
-        eff.nyx_post_cola_min_distance_km > target * COLA_EFFECTIVENESS_THRESHOLD_FRACTION,
-        "{summary}\nNyx post-COLA min ({:.1}m) should exceed {:.0}% of target ({:.1}m)",
-        eff.nyx_post_cola_min_distance_km * 1000.0,
-        COLA_EFFECTIVENESS_THRESHOLD_FRACTION * 100.0,
-        target * 1000.0,
-    );
-
-    if let Some(analytical) = eff.analytical_post_cola_poca_km
-        && analytical > 0.0
-    {
-        let relative_diff =
-            (eff.nyx_post_cola_min_distance_km - analytical).abs() / analytical;
-        assert!(
-            relative_diff < COLA_EFFECTIVENESS_RELATIVE_TOL,
-            "{summary}\nAnalytical ({:.1}m) vs nyx ({:.1}m) relative diff {:.0}% \
-             exceeds {:.0}% tolerance",
-            analytical * 1000.0,
-            eff.nyx_post_cola_min_distance_km * 1000.0,
-            relative_diff * 100.0,
-            COLA_EFFECTIVENESS_RELATIVE_TOL * 100.0,
-        );
-    }
-}
-
 /// Assert that the eclipse validation block on a [`ValidationReport`]
 /// sits within the physically justified tolerances defined in
 /// [`rpo_core::constants`] (`SUN_DIRECTION_VALIDATION_TOL_RAD` and
@@ -485,29 +427,4 @@ pub(super) fn assert_eclipse_agreement(report: &ValidationReport) {
         !ev.points.is_empty(),
         "{banner}\neclipse validation should produce at least one sample point"
     );
-}
-
-/// Build a [`LegPropagationCtx`] from a [`ValidationContext`] plus the
-/// chief / deputy configs and the sample count. Collapses the 5-line
-/// struct-literal that every direct `propagate_leg*` test would otherwise
-/// duplicate.
-///
-/// The returned context borrows from `ctx` and the passed configs, so it
-/// must not outlive either. Typically stored in a `let` inside the test
-/// body and used for a single `propagate_leg*` call.
-pub(super) fn leg_propagation_ctx_from_scenario<'a>(
-    ctx: &'a ValidationContext,
-    chief_config: &'a SpacecraftConfig,
-    deputy_config: &'a SpacecraftConfig,
-    samples_per_leg: u32,
-    dynamics: &'a nyx_space::md::prelude::SpacecraftDynamics,
-) -> LegPropagationCtx<'a> {
-    LegPropagationCtx {
-        samples_per_leg,
-        chief_config,
-        deputy_config,
-        almanac: &ctx.almanac,
-        dynamics,
-        meter: &crate::run_control::UNTRACKED,
-    }
 }

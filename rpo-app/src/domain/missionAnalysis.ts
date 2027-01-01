@@ -1,7 +1,6 @@
 import { err, flatMap, map, ok, type Result } from '@railway-ts/pipelines/result';
 
 import type {
-  AvoidanceManeuver,
   ClosestApproach,
   ColaAssessment,
   CovarianceState,
@@ -275,7 +274,9 @@ export function pathBetween(mission: WaypointMission, fromS: number, toS: number
   });
 }
 
-// ─── COLA ─────────────────────────────────────────────────────────────
+// ─── COLA ──────────────────────────────────────────────────────────────────
 
-export const avoidanceManeuvers = (assessment: ColaAssessment): AvoidanceManeuver[] =>
-  assessment.status === 'nominal' ? [] : assessment.maneuvers;
+/// A COLA for every leg that still passes too close. It is solved on the same
+/// closest approaches, so it is missing when they are.
+export const colaAssessment = (safety: SafetyAnalysis): Result<ColaAssessment, CheckFailure> =>
+  checked(safety.cola, safety, 'closest_approach');

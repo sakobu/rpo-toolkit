@@ -18,7 +18,7 @@ import { openMission, type Snapshot } from '@/stores/savedMission';
 import {
   type MissionFile,
   missionFileSchema,
-  toAvoidanceSettings,
+  toColaSettings,
   toSigmas,
   toSpacecraftConfig,
   toTransferForm,
@@ -37,7 +37,7 @@ export const DEMO_MISSIONS: readonly DemoMission[] = [
   {
     file: 'keep-out.json',
     title: 'Keep-out sphere violation',
-    text: 'Every waypoint is outside the 200 m keep-out sphere, but leg 2 is not. One COLA burn would raise its POCA to 250 m. A TOF of 120 minutes on that leg clears it in the plan itself.',
+    text: 'Every waypoint is outside the 200 m keep-out sphere, but leg 2 passes at 149 m. Apply the suggested COLA: it raises the POCA to 250 m for 0.43 m/s, every waypoint is still reached on time, and Validate confirms it in full physics.',
   },
   {
     file: 'drag.json',
@@ -77,6 +77,7 @@ function toSnapshot(mission: MissionFile, { file }: DemoMission): Snapshot {
     planner: {
       proximityConfig: null,
       safetyConfig: mission.config.safety,
+      colaSettings: toColaSettings(mission),
       safetyRequirements: null,
       formationHoldS: DEFAULT_HOLD_S,
       planView: 'baseline',
@@ -90,7 +91,7 @@ function toSnapshot(mission: MissionFile, { file }: DemoMission): Snapshot {
       val: null,
       mc: { ...MONTE_CARLO_REQUEST_DEFAULTS, ...sigmas },
     },
-    analysisSettings: { ...sigmas, ...toAvoidanceSettings(mission) },
+    analysisSettings: sigmas,
   };
 }
 

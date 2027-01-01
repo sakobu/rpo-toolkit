@@ -12,6 +12,7 @@ import type { BurnArrow } from './markers';
 const COLORS: Record<BurnArrow['kind'], string> = {
   planned: PLAN_COLORS.burn,
   cola: PLAN_COLORS.cola,
+  suggested: PLAN_COLORS.colaSuggested,
 };
 
 type Props = { burn: BurnArrow; longestDvKmS: number; sectionM: number };

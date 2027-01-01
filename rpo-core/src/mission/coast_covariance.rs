@@ -39,10 +39,10 @@ use crate::propagation::covariance::propagate::{
 };
 use crate::propagation::covariance::types::CovarianceState;
 use crate::propagation::covariance::CovarianceError;
-use crate::propagation::propagator::PropagatedState;
-use crate::types::Matrix6;
+use crate::propagation::propagator::{PropagatedState, PropagationModel};
+use crate::types::{DepartureState, Matrix6};
 
-use super::coast::{scan_steps, Coast};
+use super::coast::scan_steps;
 
 /// Farthest the chief may travel between two scan points (rad), about 125 points
 /// per orbit. Enough for the 3-sigma bounds and the relative position, which
@@ -60,8 +60,12 @@ const SINGULAR_PIVOT_TOL: f64 = 1.0e-12;
 
 /// A coast and the uncertainty it starts with.
 pub(crate) struct CoastCovariance<'a> {
-    /// Planned path.
-    pub(crate) coast: Coast<'a>,
+    /// Planned state at the start, after any burn there.
+    pub(crate) departure: DepartureState,
+    /// Length of the coast (s), not negative.
+    pub(crate) duration_s: f64,
+    /// Model that defines the path.
+    pub(crate) propagator: &'a PropagationModel,
     /// ROE covariance at the start of the coast, after any burn there.
     pub(crate) departure_covariance_roe: Matrix6,
 }
@@ -131,10 +135,11 @@ impl UncertainState {
 impl CoastCovariance<'_> {
     /// State at a time from the start of the coast (s).
     pub(crate) fn state_at(&self, elapsed_s: f64) -> Result<UncertainState, CovarianceError> {
-        let nominal = self.coast.state_at(elapsed_s)?;
+        let DepartureState { roe, chief, epoch } = &self.departure;
+        let nominal = self.propagator.propagate(roe, chief, *epoch, elapsed_s)?;
         let covariance_roe = propagate_covariance(
             &self.departure_covariance_roe,
-            &self.coast.departure.chief,
+            chief,
             elapsed_s,
         )?;
         let covariance_ric =
@@ -168,9 +173,9 @@ impl CoastCovariance<'_> {
     /// States close enough together to search between them, both ends included,
     /// with their times from the start of the coast (s).
     fn scan(&self) -> Result<(Vec<f64>, Vec<UncertainState>), CovarianceError> {
-        let duration_s = self.coast.duration_s;
+        let duration_s = self.duration_s;
         let fewest_steps =
-            scan_steps(&self.coast.departure.chief, duration_s, MAX_COVARIANCE_SCAN_ARC_RAD)?;
+            scan_steps(&self.departure.chief, duration_s, MAX_COVARIANCE_SCAN_ARC_RAD)?;
         let longest_step_s = duration_s / f64::from(fewest_steps);
 
         let mut times_s = vec![0.0];
@@ -196,9 +201,8 @@ mod tests {
     use crate::elements::roe_to_ric::ric_to_roe;
     use crate::mission::distance_search::MAX_SCAN_ARC_RAD;
     use crate::propagation::covariance::{ric_accuracy_to_roe_covariance, NavigationAccuracy};
-    use crate::propagation::propagator::PropagationModel;
     use crate::test_helpers::{iss_like_elements, test_epoch};
-    use crate::types::{DepartureState, RICState};
+    use crate::types::RICState;
 
     /// Three quarters of an orbit that starts in the orbital plane of the chief,
     /// 5 m ahead, and leaves it at 1 m/s.
@@ -210,11 +214,9 @@ mod tests {
         };
         let roe = ric_to_roe(&ric, &chief).unwrap();
         CoastCovariance {
-            coast: Coast {
-                departure: DepartureState { roe, chief, epoch: test_epoch() },
-                duration_s: 0.75 * chief.period().unwrap(),
-                propagator: &PropagationModel::J2Stm,
-            },
+            departure: DepartureState { roe, chief, epoch: test_epoch() },
+            duration_s: 0.75 * chief.period().unwrap(),
+            propagator: &PropagationModel::J2Stm,
             departure_covariance_roe: ric_accuracy_to_roe_covariance(nav, &roe, &chief).unwrap(),
         }
     }
@@ -233,15 +235,15 @@ mod tests {
     #[test]
     fn finds_a_dip_far_shorter_than_the_orbit() {
         let path = plane_crossing(&accuracy(1.0e-6, 1.0e-5));
-        let duration_s = path.coast.duration_s;
+        let duration_s = path.duration_s;
         let distance = |t: f64| path.state_at(t).unwrap().mahalanobis_distance();
 
-        let steps = scan_steps(&path.coast.departure.chief, duration_s, MAX_SCAN_ARC_RAD).unwrap();
+        let steps = scan_steps(&path.departure.chief, duration_s, MAX_SCAN_ARC_RAD).unwrap();
         let scanned = (0..=steps)
             .map(|k| distance(duration_s * f64::from(k) / f64::from(steps)))
             .fold(f64::INFINITY, f64::min);
 
-        let cross_track_km = |t| path.coast.state_at(t).map(|s| s.ric.position_ric_km.z);
+        let cross_track_km = |t| path.state_at(t).map(|s| s.nominal.ric.position_ric_km.z);
         let crossing_s =
             bisect_sign_change(cross_track_km, 0.3 * duration_s, duration_s, 1.0e-6).unwrap();
         // The distance falls by 1 sigma per mm, so the bottom is within
@@ -280,7 +282,7 @@ mod tests {
     #[test]
     fn a_coast_of_no_length_has_the_values_of_its_start() {
         let mut path = plane_crossing(&accuracy(1.0e-3, 1.0e-6));
-        path.coast.duration_s = 0.0;
+        path.duration_s = 0.0;
         let start = path.state_at(0.0).unwrap();
         let extremes = path.extremes().unwrap();
         assert!((extremes.min_mahalanobis_distance - start.mahalanobis_distance()).abs() < f64::EPSILON);

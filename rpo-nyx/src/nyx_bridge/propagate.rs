@@ -143,34 +143,50 @@ pub(crate) fn propagate_segment_stepwise(
     almanac: &Arc<Almanac>,
     on_step: StepHook<'_>,
 ) -> Result<Vec<TimedState>, NyxBridgeError> {
-    let propagator = Propagator::default(dynamics);
-
-    if n_samples == 0 {
-        let sc = config_to_spacecraft(sv, config);
-        let final_sc = propagator
-            .with(sc, almanac.clone())
-            .for_duration(Duration::from_seconds(duration_s))?;
-        on_step(duration_s)?;
-        Ok(vec![TimedState { elapsed_s: duration_s, state: spacecraft_to_state(&final_sc) }])
+    let times_s: Vec<f64> = if n_samples == 0 {
+        vec![0.0, duration_s]
     } else {
-        let dt = duration_s / f64::from(n_samples);
-        let mut results = Vec::with_capacity(n_samples as usize + 1); // u32 → usize: always safe (usize ≥ 32 bits)
-        results.push(TimedState { elapsed_s: 0.0, state: *sv });
-        let mut current_sv = *sv;
-
-        for i in 1..=n_samples {
-            let sc = config_to_spacecraft(&current_sv, config);
-            let final_sc = propagator
-                .with(sc, almanac.clone())
-                .for_duration(Duration::from_seconds(dt))?;
-            current_sv = spacecraft_to_state(&final_sc);
-            let elapsed = f64::from(i) * dt;
-            results.push(TimedState { elapsed_s: elapsed, state: current_sv });
-            on_step(dt)?;
-        }
-
-        Ok(results)
+        (0..=n_samples).map(|i| duration_s * f64::from(i) / f64::from(n_samples)).collect()
+    };
+    let mut results = propagate_through(sv, &times_s, config, dynamics, almanac, on_step)?;
+    if n_samples == 0 {
+        results.remove(0);
     }
+    Ok(results)
+}
+
+/// Propagate a spacecraft through given times and return its state at each.
+/// Calls `on_step` after each step with its duration.
+///
+/// # Invariants
+/// - `sv` must represent a bound orbit (`e < 1`, `a > 0`)
+/// - `times_s` counts from `sv`, starts at 0 and increases
+///
+/// # Errors
+/// Returns [`NyxBridgeError::Propagation`] if nyx propagation fails, or the
+/// error of `on_step`.
+pub(crate) fn propagate_through(
+    sv: &StateVector,
+    times_s: &[f64],
+    config: &SpacecraftConfig,
+    dynamics: SpacecraftDynamics,
+    almanac: &Arc<Almanac>,
+    on_step: StepHook<'_>,
+) -> Result<Vec<TimedState>, NyxBridgeError> {
+    let propagator = Propagator::default(dynamics);
+    let mut results = Vec::with_capacity(times_s.len());
+    results.push(TimedState { elapsed_s: 0.0, state: *sv });
+    let mut current = *sv;
+    for pair in times_s.windows(2) {
+        let step_s = pair[1] - pair[0];
+        let end = propagator
+            .with(config_to_spacecraft(&current, config), almanac.clone())
+            .for_duration(Duration::from_seconds(step_s))?;
+        current = spacecraft_to_state(&end);
+        results.push(TimedState { elapsed_s: pair[1], state: current });
+        on_step(step_s)?;
+    }
+    Ok(results)
 }
 
 /// Longest arc flown by [`propagate_final_state`] between two calls of its

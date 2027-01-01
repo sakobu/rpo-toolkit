@@ -83,9 +83,6 @@ export type ValidateMsg = {
   propagator: PropagatorChoiceMsg;
   transfer?: TransferLeg;
   samples_per_leg: number;
-  cola_burns?: unknown[];
-  analytical_cola?: unknown[];
-  cola_target_distance_km?: number;
 };
 
 export type RunMcMsg = {

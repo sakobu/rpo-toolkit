@@ -8,9 +8,9 @@ use nalgebra::Vector3;
 use serde::{Deserialize, Serialize};
 
 use super::errors::SafetyAnalysisError;
-use crate::mission::cola_assessment::{SecondaryViolation, SkippedLeg, UnverifiedBurn};
-use crate::mission::avoidance::{AvoidanceManeuver, ColaConfig};
+use crate::mission::avoidance::ColaConfig;
 use crate::mission::closest_approach::ClosestApproach;
+use crate::mission::cola_assessment::ColaAssessment;
 use crate::mission::config::{MissionConfig, ProximityConfig};
 use crate::mission::formation::{FormationDesignReport, SafetyRequirements};
 use crate::mission::free_drift::FreeDriftAnalysis;
@@ -119,6 +119,10 @@ pub struct WaypointInput {
     /// Human-readable label for display.
     #[serde(default)]
     pub label: Option<String>,
+    /// Fly a COLA on the leg to this waypoint if the leg passes closer to the
+    /// chief than its target distance.
+    #[serde(default)]
+    pub cola: Option<ColaConfig>,
 }
 
 // ---- MissionInput ----
@@ -154,7 +158,8 @@ pub struct MissionInput {
     /// Perch geometry for Lambert → proximity handoff (default: V-bar 5 km).
     #[serde(default = "default_perch")]
     pub perch: PerchGeometry,
-    /// Collision avoidance (COLA) configuration.
+    /// Target distance and budget of the COLA suggestions. Without it they come
+    /// from the 3D keep-out distance of the safety configuration.
     #[serde(default)]
     pub cola: Option<ColaConfig>,
     /// Navigation accuracy for covariance propagation.
@@ -404,21 +409,13 @@ pub struct SafetyAnalysis {
     /// Refined closest-approach points for free-drift trajectories per leg.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub free_drift_poca: Option<Vec<Vec<ClosestApproach>>>,
-    /// Collision avoidance maneuvers computed for legs with POCA violations.
+    /// COLA suggestions for the legs that pass too close. They are not part of the
+    /// plan. Set [`WaypointInput::cola`] to fly one. Absent if neither safety nor
+    /// COLA is configured.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub cola: Option<Vec<AvoidanceManeuver>>,
-    /// Secondary conjunction warnings from post-avoidance multi-leg verification.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub secondary_conjunctions: Option<Vec<SecondaryViolation>>,
-    /// Legs where COLA was attempted but failed (budget exceeded, degenerate geometry, etc.).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub cola_skipped: Option<Vec<SkippedLeg>>,
-    /// Avoidance burns whose later legs could not all be checked.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub cola_unverified: Option<Vec<UnverifiedBurn>>,
+    pub cola: Option<ColaAssessment>,
     /// Checks that were requested but could not be completed, so their results
-    /// are absent above. Without `poca`, `cola` is absent too. Empty when every
-    /// requested check ran.
+    /// are absent above. Empty when every requested check ran.
     pub failures: Vec<SafetyCheckFailure>,
 }
 

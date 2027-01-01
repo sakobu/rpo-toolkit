@@ -1,4 +1,4 @@
-import type { Maneuver } from 'rpo-wasm';
+import type { LegCola, Maneuver } from 'rpo-wasm';
 
 type RicVector = [number, number, number];
 
@@ -63,3 +63,43 @@ export function stopBurns({ legs }: { legs: readonly BurnLeg[] }): StopBurn[] {
 }
 
 export const stopName = (stop: number): string => (stop === 0 ? 'Start' : `WP${stop}`);
+
+/// The two burns of a COLA. The second leads back to the waypoint.
+export type ColaBurn = {
+  kind: 'cola' | 'rejoin';
+  legIndex: number;
+  /// From the start of the leg.
+  legS: number;
+  /// From mission start.
+  atS: number;
+  dvRicKmS: RicVector;
+  dvKmS: number;
+  cola: ColaLeg;
+};
+
+type ColaPart = { burn: Pick<Maneuver, 'dv_ric_km_s'>; start_s: number };
+
+/// The COLA fields that describe its burns and what they achieve.
+type ColaLeg = Pick<LegCola, 'poca_km' | 'missed_rejoin_poca_km'> & {
+  avoidance: ColaPart;
+  rejoin: ColaPart;
+};
+
+export const COLA_BURN_NAMES: Record<ColaBurn['kind'], string> = {
+  cola: 'COLA burn',
+  rejoin: 'Rejoin burn',
+};
+
+/// Both burns of a COLA on a leg, in order.
+export function colaBurns(cola: ColaLeg, legIndex: number, legStartS: number): ColaBurn[] {
+  const toBurn = (kind: ColaBurn['kind'], { burn, start_s }: ColaPart): ColaBurn => ({
+    kind,
+    legIndex,
+    legS: start_s,
+    atS: legStartS + start_s,
+    dvRicKmS: burn.dv_ric_km_s,
+    dvKmS: magnitude(burn.dv_ric_km_s),
+    cola,
+  });
+  return [toBurn('cola', cola.avoidance), toBurn('rejoin', cola.rejoin)];
+}

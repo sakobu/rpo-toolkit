@@ -40,7 +40,7 @@ All messages are JSON text frames with a `"type"` discriminator tag (serde inter
 - The server is **stateless**: every client message carries all inputs needed for the operation.
 - Client-assigned `request_id` (u64) correlates requests with responses.
 - Unknown fields in a message are ignored.
-- Field types are defined by the Rust structs they name. The generated `rpo_wasm.d.ts` has the same types for TypeScript, except `ColaBurn` and `TransferLeg`, which are described below.
+- Field types are defined by the Rust structs they name. The generated `rpo_wasm.d.ts` has the same types for TypeScript, except `TransferLeg`, which is described below.
 
 ## Client Messages
 
@@ -62,7 +62,7 @@ Response: `drag_result`
 
 ### validate
 
-Full-physics nyx validation of an analytical mission plan. Background job (seconds to minutes). Streams `progress` messages during execution. Supports optional COLA avoidance burns injected into the nyx propagation.
+Full-physics nyx validation of an analytical mission plan. Background job (seconds to minutes). Streams `progress` messages during execution.
 
 | Field                     | Type                  | Required | Default | Description                                                      |
 | ------------------------- | --------------------- | -------- | ------- | ---------------------------------------------------------------- |
@@ -76,9 +76,6 @@ Full-physics nyx validation of an analytical mission plan. Background job (secon
 | `chief_config`            | `SpacecraftConfig`    | yes      |         | Chief spacecraft physical properties                             |
 | `deputy_config`           | `SpacecraftConfig`    | yes      |         | Deputy spacecraft physical properties                            |
 | `samples_per_leg`         | `u32`                 | yes      |         | Comparison samples per leg. Closest distances are refined between samples |
-| `cola_burns`              | `ColaBurn[]`          | no       | `[]`    | Optional COLA avoidance burns to inject during validation        |
-| `analytical_cola`         | `AvoidanceManeuver[]` | no       | `[]`    | Analytical COLA avoidance maneuvers for effectiveness comparison |
-| `cola_target_distance_km` | `f64 \| null`         | no       | `null`  | Target COLA separation threshold (km) from ColaConfig            |
 
 `TransferLeg` fields:
 
@@ -89,23 +86,14 @@ Full-physics nyx validation of an analytical mission plan. Background job (secon
 
 When `transfer` is given, `report.transfer` says how close the deputy came to the perch in full physics. `status: "flown"` carries the planned and flown positions relative to the chief, and the position and velocity errors. `status: "not_flown"` means the planned arc drops below 100 km, and carries its lowest altitude. Leg results start from the planned perch and do not include the transfer error.
 
-`ColaBurn` fields:
+The mission is flown with the burns it contains, those of a COLA included. `report.cola_effectiveness` has one entry for each leg with a COLA, and is left out if there is none:
 
-| Field         | Type        | Description                                    |
-| ------------- | ----------- | ---------------------------------------------- |
-| `leg_index`   | `usize`     | Index of the mission leg this burn applies to  |
-| `elapsed_s`   | `f64`       | Time from leg departure to COLA burn (seconds) |
-| `dv_ric_km_s` | `[R, I, C]` | Δv in RIC frame (km/s)                         |
-
-When COLA burns were injected, `report.cola_effectiveness` is an array with these fields per entry. Without COLA burns the field is left out:
-
-| Field                           | Type           | Description                                                      |
-| ------------------------------- | -------------- | ---------------------------------------------------------------- |
-| `leg_index`                     | `usize`        | Mission leg index                                                |
-| `analytical_post_cola_poca_km`  | `f64 \| null`  | Analytical post-avoidance POCA (km), from `AvoidanceManeuver`    |
-| `nyx_post_cola_min_distance_km` | `f64`          | Minimum chief-deputy distance in post-COLA segment from nyx (km) |
-| `target_distance_km`            | `f64 \| null`  | Target separation threshold (km), from `ColaConfig`              |
-| `threshold_met`                 | `bool \| null` | Whether nyx min distance meets the target (`null` if no target)  |
+| Field                | Type    | Description                                                             |
+| -------------------- | ------- | ----------------------------------------------------------------------- |
+| `leg_index`          | `usize` | Mission leg index                                                       |
+| `planned_poca_km`    | `f64`   | Closest approach from the COLA burn to the waypoint in the plan (km)    |
+| `flown_poca_km`      | `f64`   | The same as flown in full physics (km)                                  |
+| `target_distance_km` | `f64`   | Distance the COLA was planned to keep (km)                              |
 
 Response: `progress` (0 or more), then `validation_result`
 
@@ -133,15 +121,15 @@ Monte Carlo ensemble with nyx full-physics propagation. Background job (minutes 
 Every sample flies chief and deputy in full physics. `monte_carlo.mode` decides which burns it flies:
 
 - `open_loop`: the burns of `mission`, without corrections. The errors of every leg add up. Only this mode can be compared with `covariance_report`.
-- `closed_loop`: re-plans at mission start and at every waypoint. The deputy gets its true relative state plus a new random error from `dispersions.navigation`, and computes the arrival burn and the burn to the next waypoint from it.
+- `closed_loop`: re-plans at mission start and at every waypoint. The deputy gets its true relative state plus a new random error from `dispersions.navigation`, and computes the arrival burn and the burn to the next waypoint from it. A leg with a COLA gets one more fix before its rejoin burn.
 
 Assumptions of `closed_loop`:
 
 - Navigation errors are independent between fixes and between RIC axes. Velocity is the rate in the rotating RIC frame, as in `NavigationAccuracy`.
 - The orbit of the chief is known exactly.
 - Re-plans use `propagator`, the waypoints and the flight times of `mission`. They do not know the dispersed spacecraft properties or the burn errors.
-- There are no corrections between waypoints.
-- If a re-plan finds no burn, the sample flies the nominal departure burn of that leg and has `converged: false`.
+- There are no corrections between waypoints, except at the rejoin burn of a COLA.
+- If a re-plan finds no burn, the sample flies the planned burns instead (for a leg, its departure burn and its COLA) and has `converged: false`.
 
 Response: `progress` (0 or more), then `monte_carlo_result`
 
@@ -378,10 +366,7 @@ Request:
   "chief_config": { "...": "SpacecraftConfig" },
   "deputy_config": { "...": "SpacecraftConfig" },
   "propagator": "j2",
-  "samples_per_leg": 50,
-  "cola_burns": [],
-  "analytical_cola": [],
-  "cola_target_distance_km": null
+  "samples_per_leg": 50
 }
 ```
 

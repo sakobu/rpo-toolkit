@@ -28,6 +28,7 @@ pub fn to_waypoints(inputs: &[super::types::WaypointInput]) -> Vec<Waypoint> {
             position_ric_km: Vector3::from(wp.position_ric_km),
             velocity_ric_km_s: wp.velocity_ric_km_s.map(Vector3::from),
             tof_s: wp.tof_s,
+            cola: wp.cola,
         })
         .collect()
 }
@@ -61,12 +62,14 @@ mod tests {
                 velocity_ric_km_s: None,
                 tof_s: Some(3600.0),
                 label: None,
+                cola: None,
             },
             WaypointInput {
                 position_ric_km: [0.0, 1.0, 0.0],
                 velocity_ric_km_s: Some([0.1, 0.0, 0.0]),
                 tof_s: Some(3600.0),
                 label: None,
+                cola: None,
             },
         ];
         let waypoints = to_waypoints(&inputs);
@@ -90,12 +93,14 @@ mod tests {
                 velocity_ric_km_s: Some([0.1, 0.2, 0.3]),
                 tof_s: Some(100.0),
                 label: None,
+                cola: None,
             },
             WaypointInput {
                 position_ric_km: [4.0, 5.0, 6.0],
                 velocity_ric_km_s: None,
                 tof_s: None,
                 label: None,
+                cola: None,
             },
         ];
 

@@ -10,8 +10,7 @@ use rpo_core::types::state::StateVector;
 use rpo_nyx::nyx_bridge::build_full_physics_dynamics;
 use rpo_nyx::run_control::RunControl;
 use rpo_nyx::validation::{
-    ColaBurn, ColaValidationInput, TransferLeg, ValidationConfig, ValidationPipelineCtx,
-    validate_mission_nyx,
+    TransferLeg, ValidationConfig, ValidationPipelineCtx, validate_mission_nyx,
 };
 use std::sync::Arc;
 
@@ -36,12 +35,6 @@ pub(crate) struct ValidateJobInput {
     pub deputy_config: SpacecraftConfig,
     /// Intermediate comparison samples per leg.
     pub samples_per_leg: u32,
-    /// Optional COLA avoidance burns to inject during nyx propagation.
-    pub cola_burns: Vec<ColaBurn>,
-    /// Analytical COLA avoidance maneuvers for effectiveness comparison.
-    pub analytical_cola: Vec<rpo_core::mission::AvoidanceManeuver>,
-    /// Target COLA separation threshold (km) from `ColaConfig`.
-    pub cola_target_distance_km: Option<f64>,
 }
 
 /// Handle a `Validate` message on a blocking thread.
@@ -53,18 +46,12 @@ pub(crate) struct ValidateJobInput {
 ///
 /// - [`ServerError::Cancelled`] if the run is cancelled.
 /// - [`ServerError::Validation`] if nyx full-physics validation fails (empty trajectory,
-///   nyx bridge error, frame conversion failure, COLA epoch out of bounds).
+///   nyx bridge error, frame conversion failure).
 pub(crate) fn handle_validate(
-    input: ValidateJobInput,
+    input: &ValidateJobInput,
     almanac: &Arc<Almanac>,
     control: &RunControl<'_>,
 ) -> Result<ValidationReport, ServerError> {
-    let cola_input = ColaValidationInput {
-        burns: input.cola_burns,
-        analytical_maneuvers: input.analytical_cola,
-        target_distance_km: input.cola_target_distance_km,
-    };
-
     let config = ValidationConfig {
         samples_per_leg: input.samples_per_leg,
         chief_config: input.chief_config,
@@ -80,7 +67,6 @@ pub(crate) fn handle_validate(
         chief_initial: &input.chief_eci,
         deputy_initial: &input.deputy_eci,
         config: &config,
-        cola: &cola_input,
         almanac,
         dynamics: &dynamics,
         control: Some(control),
