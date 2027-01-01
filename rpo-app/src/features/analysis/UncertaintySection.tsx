@@ -9,10 +9,11 @@ import { useUI } from '@/stores/ui';
 import { KV } from '@/ui/KV';
 import { LineChart } from '@/ui/LineChart';
 import { NumberField } from '@/ui/NumberField';
+import { OverlayToggle } from '@/ui/OverlayToggle';
 import { formatDistanceKm, formatDurationShort, formatNumber } from '@/utils/format';
 import { getEngineConstants } from '@/wasm/constants';
 
-import { AnalysisSection, Note, OverlayToggle } from './AnalysisSection';
+import { AnalysisSection, Note } from './AnalysisSection';
 import {
   resolveSettings,
   UNCERTAINTY_FIELDS,

@@ -2,10 +2,8 @@ import type { ReactNode } from 'react';
 import { ChevronRight, Info } from 'lucide-react';
 
 import type { Level } from '@/domain/verdict';
-import { Label } from '@/ui/Label';
 import { LevelIcon } from '@/ui/LevelIcon';
 import { LEVEL_TEXT } from '@/ui/levelText';
-import { SegControl } from '@/ui/SegControl';
 
 type AnalysisSectionProps = {
   title: string;
@@ -46,27 +44,6 @@ export function AnalysisSection({ title, headline, limit, level, children }: Ana
       </summary>
       <div className="flex flex-col gap-2 border-t border-border px-2.5 py-2">{children}</div>
     </details>
-  );
-}
-
-export function OverlayToggle({
-  label,
-  shown,
-  onToggle,
-}: {
-  label: string;
-  shown: boolean;
-  onToggle: () => void;
-}) {
-  return (
-    <div className="flex items-center justify-between">
-      <Label>{label}</Label>
-      <div className="text-xs">
-        <SegControl active={shown} onClick={onToggle}>
-          {shown ? 'Shown' : 'Hidden'}
-        </SegControl>
-      </div>
-    </div>
   );
 }
 

@@ -2,9 +2,10 @@ import type { MissionAnalysis } from '@/stores/analysis';
 import { useUI } from '@/stores/ui';
 import { InlineActionButton } from '@/ui/InlineActionButton';
 import { KV } from '@/ui/KV';
+import { OverlayToggle } from '@/ui/OverlayToggle';
 import { formatDurationShort, formatPercent } from '@/utils/format';
 
-import { AnalysisSection, Note, OverlayToggle } from './AnalysisSection';
+import { AnalysisSection, Note } from './AnalysisSection';
 
 type Props = Pick<MissionAnalysis, 'eclipse'>;
 

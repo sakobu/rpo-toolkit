@@ -17,6 +17,7 @@ type UIState = {
   showAbortPaths: boolean;
   showUncertainty: boolean;
   showShadow: boolean;
+  showFlownPath: boolean;
   togglePanels: () => void;
   toggleTimeline: () => void;
   openTimeline: () => void;
@@ -25,6 +26,7 @@ type UIState = {
   toggleAbortPaths: () => void;
   toggleUncertainty: () => void;
   toggleShadow: () => void;
+  toggleFlownPath: () => void;
 };
 
 export const useUI = create<UIState>()(
@@ -37,6 +39,7 @@ export const useUI = create<UIState>()(
       showAbortPaths: false,
       showUncertainty: false,
       showShadow: true,
+      showFlownPath: true,
       togglePanels: () => set((s) => ({ panelsShown: !s.panelsShown }), false, 'togglePanels'),
       toggleTimeline: () =>
         set((s) => ({ timelineOpen: !s.timelineOpen }), false, 'toggleTimeline'),
@@ -48,6 +51,8 @@ export const useUI = create<UIState>()(
       toggleUncertainty: () =>
         set((s) => ({ showUncertainty: !s.showUncertainty }), false, 'toggleUncertainty'),
       toggleShadow: () => set((s) => ({ showShadow: !s.showShadow }), false, 'toggleShadow'),
+      toggleFlownPath: () =>
+        set((s) => ({ showFlownPath: !s.showFlownPath }), false, 'toggleFlownPath'),
     }),
     { name: 'ui', enabled: import.meta.env.DEV },
   ),
