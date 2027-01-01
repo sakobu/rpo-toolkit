@@ -5,6 +5,10 @@ use tsify_next::Tsify;
 use wasm_bindgen::prelude::*;
 
 use rpo_core::mission::closest_approach::ClosestApproach;
+use rpo_core::mission::formation::transit::assess_transit_safety;
+use rpo_core::mission::formation::{
+    FormationDesignError, SafetyRequirements, TransitSafetyReport,
+};
 use rpo_core::mission::free_drift::FreeDriftAnalysis;
 use rpo_core::mission::types::{ManeuverLeg, WaypointMission};
 use rpo_core::pipeline::types::PropagatorChoice;
@@ -12,7 +16,7 @@ use rpo_core::pipeline::to_propagation_model;
 use rpo_core::propagation::covariance::types::{
     ManeuverUncertainty, MissionCovarianceReport, NavigationAccuracy,
 };
-use rpo_core::propagation::PropagatedState;
+use rpo_core::propagation::{PropagatedState, PropagationModel};
 use rpo_core::types::KeplerianElements;
 
 use crate::error::WasmError;
@@ -39,6 +43,66 @@ pub struct PocaResult {
 pub struct ResampledTrajectory {
     /// Resampled propagated states along the leg.
     pub states: Vec<PropagatedState>,
+}
+
+/// Longest leg, in orbits, that the transit assessment resamples.
+const MAX_RESAMPLED_ORBITS: u32 = 1000;
+
+/// Wrapper for per-leg transit safety reports (wasm-bindgen compatibility).
+#[derive(Debug, Serialize, Tsify)]
+#[tsify(into_wasm_abi)]
+pub struct TransitSafetyResult {
+    /// Per-leg e/i separation profiles. `None` where the assessment failed.
+    pub legs: Vec<Option<TransitSafetyReport>>,
+}
+
+/// Assess e/i separation along every coast arc of a planned mission.
+///
+/// Gives the same per-leg profiles as `FormationDesignReport.transit_safety`,
+/// for plans that did not come from a transfer. A leg that spans too many
+/// orbits for its planned step count is resampled first.
+///
+/// # Arguments
+///
+/// * `mission` — Planned waypoint mission with per-leg trajectories.
+/// * `requirements` — Formation safety requirements (separation threshold).
+/// * `propagator` — Propagation model choice (J2 or J2+drag), for resampling.
+#[must_use]
+#[wasm_bindgen]
+pub fn compute_transit_safety(
+    mission: WaypointMission,
+    requirements: SafetyRequirements,
+    propagator: PropagatorChoice,
+) -> TransitSafetyResult {
+    let model = to_propagation_model(&propagator);
+    TransitSafetyResult {
+        legs: mission
+            .legs
+            .iter()
+            .map(|leg| assess_leg_transit(leg, &requirements, &model))
+            .collect(),
+    }
+}
+
+fn assess_leg_transit(
+    leg: &ManeuverLeg,
+    requirements: &SafetyRequirements,
+    model: &PropagationModel,
+) -> Option<TransitSafetyReport> {
+    match assess_transit_safety(&leg.trajectory, requirements) {
+        Ok(report) => Some(report),
+        Err(FormationDesignError::InsufficientSampling {
+            required_per_orbit, ..
+        }) => {
+            let period_s = leg.departure_chief_mean.period().ok()?;
+            let orbits = (1..=MAX_RESAMPLED_ORBITS).find(|&n| f64::from(n) * period_s >= leg.tof_s)?;
+            let steps = usize::try_from(required_per_orbit.checked_mul(orbits)?).ok()?;
+            let states =
+                rpo_core::mission::waypoints::resample_leg_trajectory(leg, steps, model).ok()?;
+            assess_transit_safety(&states, requirements).ok()
+        }
+        Err(_) => None,
+    }
 }
 
 /// Compute mission-level covariance propagation.

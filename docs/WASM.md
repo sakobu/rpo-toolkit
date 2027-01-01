@@ -47,6 +47,7 @@ replan_from_transfer()
 compute_mission_covariance()
 compute_free_drift_analysis()
 compute_poca_analysis()
+compute_transit_safety()
 resample_leg_trajectory()
 compute_safety_analysis()
 assess_cola()
@@ -117,7 +118,7 @@ try {
 }
 ```
 
-**Infallible functions.** `compute_safety_analysis` never throws. Two functions (`compute_free_drift_analysis`, `compute_poca_analysis`) return `undefined` on failure instead of throwing, providing graceful degradation.
+**Infallible functions.** `compute_safety_analysis` and `compute_transit_safety` never throw. Two functions (`compute_free_drift_analysis`, `compute_poca_analysis`) return `undefined` on failure instead of throwing, providing graceful degradation.
 
 ## Module Reference
 
@@ -245,18 +246,22 @@ Covariance propagation, free-drift analysis, POCA (Point of Closest Approach) re
 | `compute_mission_covariance`  | `MissionCovarianceReport` | yes      |
 | `compute_free_drift_analysis` | `FreeDriftResult?`        | no       |
 | `compute_poca_analysis`       | `PocaResult?`             | no       |
+| `compute_transit_safety`      | `TransitSafetyResult`     | no       |
 | `resample_leg_trajectory`     | `ResampledTrajectory`     | yes      |
 
 ```typescript
 compute_mission_covariance(mission: WaypointMission, chief_at_arrival: KeplerianElements, navigation_accuracy: NavigationAccuracy, maneuver_uncertainty: ManeuverUncertainty | null | undefined, propagator: PropagatorChoice): MissionCovarianceReport
 compute_free_drift_analysis(mission: WaypointMission, propagator: PropagatorChoice): FreeDriftResult | undefined
 compute_poca_analysis(mission: WaypointMission, propagator: PropagatorChoice): PocaResult | undefined
+compute_transit_safety(mission: WaypointMission, requirements: SafetyRequirements, propagator: PropagatorChoice): TransitSafetyResult
 resample_leg_trajectory(leg: ManeuverLeg, n_steps: number, propagator: PropagatorChoice): ResampledTrajectory
 ```
 
 `compute_mission_covariance` propagates position/velocity uncertainty through the mission. When `maneuver_uncertainty` is `null`/`undefined`, perfect maneuver execution is assumed (no covariance injection at burn epochs).
 
 `compute_free_drift_analysis` evaluates abort-case safety for all legs (what happens if maneuvers are not executed). Returns `undefined` if any leg computation fails.
+
+`compute_transit_safety` returns the e/i separation profile along every coast arc, resampling legs that span too many orbits for their step count. A leg that cannot be assessed is `null`.
 
 `compute_poca_analysis` refines closest-approach distances for all legs using Brent's method. Returns `undefined` if any leg computation fails.
 

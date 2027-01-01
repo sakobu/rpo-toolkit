@@ -71,6 +71,8 @@ export const CELESTIAL_INDICATOR = {
 //   WAYPOINT_ACTIVE → --color-text
 //   CLOSEST  → --color-signal-hold
 //   KEEP_OUT → --color-signal-abort
+//   AVOIDANCE → --color-signal-go
+//   SHADOW   → --color-viz-shadow
 export const PLAN_COLORS = {
   path: '#60a5fa',
   abort: '#f43f5e',
@@ -79,6 +81,8 @@ export const PLAN_COLORS = {
   waypointActive: '#e6e9ef',
   closest: '#f5a524',
   keepOut: '#f43f5e',
+  avoidance: '#4ade80',
+  shadow: '#8b5cf6',
 } as const;
 
 export const PLAN_LINE_WIDTH_PX = 2;
@@ -88,12 +92,21 @@ export const KEEP_OUT_OPACITY = 0.12;
 export const KEEP_OUT_VIOLATED_OPACITY = 0.3;
 export const KEEP_OUT_SEGMENTS = 16;
 
+// Drawn as a halo around the path, so the path color stays readable.
+export const SHADOW_LINE_WIDTH_PX = 7;
+export const SHADOW_LINE_OPACITY = 0.45;
+
+export const ELLIPSOIDS_PER_LEG = 4;
+export const ELLIPSOID_SEGMENTS = 32;
+export const ELLIPSOID_OPACITY = 0.1;
+
 // Marker sizes as fractions of one grid section, so they hold their on-screen
 // size as the grid scales.
 export const PLAN_MARKER_RATIOS = {
   waypointRadius: 0.06,
   waypointGrabRadius: 0.14,
   closestRadius: 0.045,
+  legClosestRadius: 0.03,
   burnLength: 0.6,
   burnHeadLength: 0.14,
   burnHeadWidth: 0.08,

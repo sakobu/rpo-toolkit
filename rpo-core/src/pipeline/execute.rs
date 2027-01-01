@@ -5,7 +5,7 @@
 //! Server-only wrappers (`compute_transfer`, `execute_mission`)
 //! that require nyx-space live in `rpo-nyx`.
 
-use crate::constants::DEFAULT_COVARIANCE_SAMPLES_PER_LEG;
+use crate::constants::{DEFAULT_COLA_BUDGET_KM_S, DEFAULT_COVARIANCE_SAMPLES_PER_LEG};
 use crate::mission::cola_assessment::{assess_cola, ColaAssessment};
 use crate::mission::avoidance::ColaConfig;
 use crate::mission::closest_approach::{find_closest_approaches, ClosestApproach};
@@ -44,11 +44,6 @@ use super::types::{MissionInput, PipelineOutput, SafetyAnalysis, TransferResult,
 
 /// Number of eclipse evaluation points along the Lambert transfer arc.
 const DEFAULT_TRANSFER_ECLIPSE_SAMPLES: u32 = 200;
-
-/// Default delta-v budget for auto-triggered COLA (km/s).
-/// 10 m/s = 0.01 km/s — matches CLI default, sufficient for typical
-/// proximity-phase collision avoidance maneuvers.
-const AUTO_COLA_BUDGET_KM_S: f64 = 0.01;
 
 /// Compute free-drift analysis for each leg of a waypoint mission.
 ///
@@ -266,7 +261,7 @@ pub fn compute_safety_analysis(
     let cola_config = cola.copied().or_else(|| {
         safety.map(|s| ColaConfig {
             target_distance_km: s.min_distance_3d_km,
-            max_dv_km_s: AUTO_COLA_BUDGET_KM_S,
+            max_dv_km_s: DEFAULT_COLA_BUDGET_KM_S,
         })
     });
 

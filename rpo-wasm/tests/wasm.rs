@@ -468,6 +468,30 @@ fn compute_poca_analysis_nominal() {
 }
 
 #[test]
+fn compute_transit_safety_covers_every_leg() {
+    let requirements = rpo_core::mission::formation::SafetyRequirements {
+        min_separation_km: 0.1,
+        alignment: rpo_core::mission::formation::EiAlignment::default(),
+    };
+    let planned = test_mission();
+    // Too few points for the assessment, as on a leg that spans many orbits.
+    let mut sparse = test_mission();
+    for leg in &mut sparse.legs {
+        leg.trajectory.truncate(2);
+        leg.tof_s *= 3.0;
+    }
+    for mission in [planned, sparse] {
+        let legs = mission.legs.len();
+        let result = rpo_wasm::analysis::compute_transit_safety(
+            mission,
+            requirements,
+            PropagatorChoice::J2,
+        );
+        assert_eq!(result.legs.iter().flatten().count(), legs);
+    }
+}
+
+#[test]
 fn compute_poca_analysis_empty_legs() {
     let mut mission = test_mission();
     mission.legs.clear();

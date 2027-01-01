@@ -23,6 +23,8 @@ type UIState = {
   dockHeight: number;
   hudReadoutFrame: HudReadoutFrame;
   showAbortPaths: boolean;
+  showUncertainty: boolean;
+  showShadow: boolean;
   cycleSidebar: () => void;
   cycleHud: () => void;
   cycleDock: () => void;
@@ -32,6 +34,8 @@ type UIState = {
   setDockHeight: (height: number) => void;
   setHudReadoutFrame: (frame: HudReadoutFrame) => void;
   toggleAbortPaths: () => void;
+  toggleUncertainty: () => void;
+  toggleShadow: () => void;
 };
 
 const NEXT_STATE: Record<ChromeState, ChromeState> = {
@@ -56,6 +60,8 @@ export const useUI = create<UIState>()(
       dockHeight: DOCK_DEFAULT_HEIGHT_PX,
       hudReadoutFrame: 'ric',
       showAbortPaths: false,
+      showUncertainty: false,
+      showShadow: true,
       cycleSidebar: () => set((s) => ({ sidebar: NEXT_STATE[s.sidebar] }), false, 'cycleSidebar'),
       cycleHud: () => set((s) => ({ hud: NEXT_STATE[s.hud] }), false, 'cycleHud'),
       cycleDock: () => set((s) => ({ dock: NEXT_STATE[s.dock] }), false, 'cycleDock'),
@@ -98,6 +104,9 @@ export const useUI = create<UIState>()(
       setHudReadoutFrame: (frame) => set({ hudReadoutFrame: frame }, false, 'setHudReadoutFrame'),
       toggleAbortPaths: () =>
         set((s) => ({ showAbortPaths: !s.showAbortPaths }), false, 'toggleAbortPaths'),
+      toggleUncertainty: () =>
+        set((s) => ({ showUncertainty: !s.showUncertainty }), false, 'toggleUncertainty'),
+      toggleShadow: () => set((s) => ({ showShadow: !s.showShadow }), false, 'toggleShadow'),
     }),
     { name: 'ui', enabled: import.meta.env.DEV },
   ),

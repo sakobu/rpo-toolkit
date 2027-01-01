@@ -1,10 +1,10 @@
 import { useMemo } from 'react';
 import { Line, Sphere } from '@react-three/drei';
-import { Vector3 } from 'three';
 
 import type { ClosestPoint } from '@/domain/missionPlan';
 import { useUI } from '@/stores/ui';
 
+import BurnMarker from './BurnMarker';
 import {
   ABORT_LINE_OPACITY,
   ABORT_LINE_WIDTH_PX,
@@ -13,7 +13,7 @@ import {
   PLAN_MARKER_RATIOS,
 } from './constants';
 import { ricToPosition } from './coordinates';
-import { type BurnArrow, type PlanGeometry, ricKmToM } from './scene';
+import { type PlanGeometry, ricKmToM } from './scene';
 
 type Props = {
   geometry: PlanGeometry;
@@ -60,7 +60,12 @@ export default function PlannedTrajectory({ geometry, closest, sectionM }: Props
           />
         ))}
       {geometry.burns.map((burn, index) => (
-        <BurnMarker key={`burn-${index}`} burn={burn} sectionM={sectionM} />
+        <BurnMarker
+          key={`burn-${index}`}
+          burn={burn}
+          sectionM={sectionM}
+          color={PLAN_COLORS.burn}
+        />
       ))}
       {closestPosition && (
         <group>
@@ -75,20 +80,4 @@ export default function PlannedTrajectory({ geometry, closest, sectionM }: Props
       )}
     </group>
   );
-}
-
-function BurnMarker({ burn, sectionM }: { burn: BurnArrow; sectionM: number }) {
-  const args = useMemo(
-    () =>
-      [
-        new Vector3(...ricToPosition(burn.directionRic)),
-        new Vector3(...ricToPosition(burn.positionRicM)),
-        PLAN_MARKER_RATIOS.burnLength * sectionM,
-        PLAN_COLORS.burn,
-        PLAN_MARKER_RATIOS.burnHeadLength * sectionM,
-        PLAN_MARKER_RATIOS.burnHeadWidth * sectionM,
-      ] as const,
-    [burn, sectionM],
-  );
-  return <arrowHelper args={[...args]} />;
 }

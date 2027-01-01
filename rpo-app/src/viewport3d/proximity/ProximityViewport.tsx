@@ -8,6 +8,7 @@ import { loadedVector, useConfig } from '@/stores/configuration';
 import { planVerdict, selectTransfer, usePlanner } from '@/stores/planner';
 import type { Vec3 } from '@/viewport3d/types';
 
+import AnalysisOverlay from './AnalysisOverlay';
 import CelestialIndicator from './CelestialIndicator';
 import { CELESTIAL_TINTS, ORBIT_CONTROLS } from './constants';
 import Grid from './Grid';
@@ -131,6 +132,7 @@ export default function ProximityViewport() {
           closest={verdict?.closest ?? null}
           sectionM={scale.sectionM}
         />
+        <AnalysisOverlay sectionM={scale.sectionM} />
         <WaypointMarkers
           waypoints={waypointsRicM}
           sectionM={scale.sectionM}
