@@ -53,6 +53,10 @@ function setRun<K extends RunKey>(key: K, run: Runs[K], action: string): void {
 export const selectIsAnyRunning = (s: Runs): boolean =>
   s.val.status === 'running' || s.mc.status === 'running';
 
+/// True while the current plan has a validation report. Runs reset when the plan
+/// or a spacecraft changes, so a report never outlives the plan it describes.
+export const selectIsValidated = (s: Runs): boolean => s.val.status === 'done';
+
 // ─── Transitions ───────────────────────────────────────────────────────────
 
 function isCurrent(key: RunKey, requestId: number): boolean {

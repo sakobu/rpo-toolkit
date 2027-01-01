@@ -29,7 +29,7 @@ import {
 
 export function MonteCarloPanel() {
   const run = useRuns((s) => s.mc);
-  const readiness = useRunReadiness();
+  const readiness = useRunReadiness('mc');
   const running = run.status === 'running';
   // Runs reset whenever the plan changes, so the current plan is the one flown.
   const slot = usePlanner(selectMissionSlot);
