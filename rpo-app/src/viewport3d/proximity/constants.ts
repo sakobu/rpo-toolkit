@@ -68,6 +68,7 @@ export const CELESTIAL_INDICATOR = {
 //   ABORT    → --color-viz-free-drift
 //   BURN     → --color-viz-numerical
 //   WAYPOINT → --color-accent
+//   WAYPOINT_ACTIVE → --color-text
 //   CLOSEST  → --color-signal-hold
 //   KEEP_OUT → --color-signal-abort
 export const PLAN_COLORS = {
@@ -75,6 +76,7 @@ export const PLAN_COLORS = {
   abort: '#f43f5e',
   burn: '#fb923c',
   waypoint: '#4fd1c5',
+  waypointActive: '#e6e9ef',
   closest: '#f5a524',
   keepOut: '#f43f5e',
 } as const;
@@ -90,6 +92,7 @@ export const KEEP_OUT_SEGMENTS = 16;
 // size as the grid scales.
 export const PLAN_MARKER_RATIOS = {
   waypointRadius: 0.06,
+  waypointGrabRadius: 0.14,
   closestRadius: 0.045,
   burnLength: 0.6,
   burnHeadLength: 0.14,
@@ -97,7 +100,8 @@ export const PLAN_MARKER_RATIOS = {
   labelOffset: 0.16,
 } as const;
 
-// A shift-click that travels further than this is a pan, not a placement.
+// A shift-click that travels further than this is a pan, not a placement. A
+// waypoint has to be dragged further than this before it moves.
 export const PLACEMENT_MAX_DRAG_PX = 4;
-// Placed waypoints snap to this fraction of a grid section.
+// Placed and dragged waypoints snap to this fraction of a grid section.
 export const PLACEMENT_SNAP_RATIO = 0.05;
