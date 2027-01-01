@@ -12,7 +12,7 @@ type FormDrafts = {
 };
 
 /// Last values of each step's form, so that they survive leaving the step.
-const useFormDrafts = create<FormDrafts>()(() => ({ xfr: null, val: null, mc: null }));
+export const useFormDrafts = create<FormDrafts>()(() => ({ xfr: null, val: null, mc: null }));
 
 /** Values to open a form with: the last ones entered, or the defaults. */
 export function readFormDraft<K extends keyof FormDrafts>(

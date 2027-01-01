@@ -5,7 +5,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { match } from '@railway-ts/pipelines/result';
 import { useForm } from '@railway-ts/use-form';
 
-import type { LambertConfig, PerchGeometry, TransferResult } from 'rpo-wasm';
+import type { PerchGeometry, TransferResult } from 'rpo-wasm';
 
 import { SidePanel } from '@/chrome/SidePanel';
 import { PlanViewSwitch } from '@/features/safety/PlanViewSwitch';
@@ -42,27 +42,8 @@ import { formatDurationShort } from '@/utils/format';
 import { computeTransfer } from '@/wasm/transfer';
 
 import { CostCurve } from './CostCurve';
+import { buildPerch, toTransferInput } from './transferInput';
 import { useCostSweep } from './useCostSweep';
-
-function buildPerch(values: LambertFormValues): PerchGeometry {
-  switch (values.perch_mode) {
-    case 'v_bar':
-      return { v_bar: { along_track_km: values.perch_offset_km } };
-    case 'r_bar':
-      return { r_bar: { radial_km: values.perch_offset_km } };
-    case 'custom':
-      return {
-        custom: {
-          da: values.perch_da,
-          dlambda: values.perch_dlambda,
-          dex: values.perch_dex,
-          dey: values.perch_dey,
-          dix: values.perch_dix,
-          diy: values.perch_diy,
-        },
-      };
-  }
-}
 
 type ComputedTransfer =
   | { kind: 'idle' }
@@ -98,20 +79,14 @@ export function TransferPanel() {
       return { kind: 'error', message: 'Chief and deputy must be loaded' };
     }
 
-    const lambertConfig: LambertConfig = {
-      direction: form.values.direction,
-      revolutions: form.values.revolutions,
-    };
-
-    const perch = buildPerch(form.values);
-    const result = computeTransfer({
-      chief_eci: chiefState.vector,
-      deputy_eci: deputyState.vector,
-      perch,
-      proximity: selectProximityConfig(proximityConfigRaw),
-      lambert_tof_s: form.values.lambert_tof_s,
-      lambert_config: lambertConfig,
-    });
+    const input = toTransferInput(
+      form.values,
+      chiefState.vector,
+      deputyState.vector,
+      selectProximityConfig(proximityConfigRaw),
+    );
+    const { perch } = input;
+    const result = computeTransfer(input);
 
     return match(result, {
       ok: (transfer): ComputedTransfer => ({ kind: 'ok', transfer, perch }),
