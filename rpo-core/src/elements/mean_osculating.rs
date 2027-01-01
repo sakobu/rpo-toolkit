@@ -87,8 +87,8 @@ pub fn state_to_mean(state: &StateVector) -> Result<MeanElements, ConversionErro
     for _ in 0..MEAN_STATE_MAX_ITER {
         let shift = short_period_shift(&mean);
         let next = StateVector {
-            position_eci_km: state.position_eci_km - shift.position_km,
-            velocity_eci_km_s: state.velocity_eci_km_s - shift.velocity_km_s,
+            position_eci_km: state.position_eci_km - shift.position_eci_km,
+            velocity_eci_km_s: state.velocity_eci_km_s - shift.velocity_eci_km_s,
             ..*state
         };
         let position_change_km = (next.position_eci_km - mean.position_eci_km).norm();
@@ -114,8 +114,8 @@ pub fn mean_to_state(mean: &MeanElements, epoch: Epoch) -> Result<StateVector, C
     let image = keplerian_to_state(&image_from_mean(mean), epoch)?;
     let shift = short_period_shift(&image);
     Ok(StateVector {
-        position_eci_km: image.position_eci_km + shift.position_km,
-        velocity_eci_km_s: image.velocity_eci_km_s + shift.velocity_km_s,
+        position_eci_km: image.position_eci_km + shift.position_eci_km,
+        velocity_eci_km_s: image.velocity_eci_km_s + shift.velocity_eci_km_s,
         ..image
     })
 }
@@ -146,8 +146,8 @@ fn mean_from_image(image: KeplerianElements) -> MeanElements {
 /// Osculating minus mean state.
 #[derive(Debug, Clone, Copy)]
 struct ShortPeriodShift {
-    position_km: Vector3<f64>,
-    velocity_km_s: Vector3<f64>,
+    position_eci_km: Vector3<f64>,
+    velocity_eci_km_s: Vector3<f64>,
 }
 
 /// Short-period J2 displacement `(dW/dv, -dW/dr)` at a mean state.
@@ -210,8 +210,8 @@ fn short_period_shift(mean: &StateVector) -> ShortPeriodShift {
 
     let axes = Matrix3::from_columns(&[radial, transverse, normal]);
     ShortPeriodShift {
-        position_km: axes * grad_velocity,
-        velocity_km_s: -(axes * grad_position),
+        position_eci_km: axes * grad_velocity,
+        velocity_eci_km_s: -(axes * grad_position),
     }
 }
 
@@ -265,11 +265,20 @@ mod tests {
     /// Largest ratio of the swing left in the mean semi-major axis to the swing
     /// of the osculating one. Expected to be of order J2 times a small factor.
     const RESIDUAL_SWING_RATIO: f64 = 5e-3;
+    /// Least swing of the osculating semi-major axis over one orbit (km), so that
+    /// the ratio above is taken against a real oscillation.
+    const OSCULATING_SWING_MIN_KM: f64 = 1.0;
     /// Error of mean angles carried one day at the secular rates (rad). Secular
     /// terms of order J2^2 grow to about 6e-5 rad over 16 revolutions.
     const SECULAR_ANGLE_TOL_RAD: f64 = 3e-4;
     /// Largest drift of a 5 km hold over one orbit under J2 (km).
     const HOLD_DRIFT_TOL_KM: f64 = 2e-4;
+    /// Least worst-case drift of the same hold when mean elements are read as
+    /// osculating (km). Shows that the test can see the error it guards against.
+    const MISREAD_DRIFT_MIN_KM: f64 = 0.05;
+    /// Relative error of the mean semi-major axis, in units of `J2^2`, that the
+    /// phase may show after a day. First-order theory leaves a few units.
+    const SECOND_ORDER_SMA_FACTOR: f64 = 10.0;
     /// Seconds in a day.
     const DAY_S: f64 = 86_400.0;
 
@@ -340,8 +349,8 @@ mod tests {
                 };
                 let by_position = gradient(1.0, |s, axis, d| s.position_eci_km[axis] += d);
                 let by_velocity = gradient(1e-3, |s, axis, d| s.velocity_eci_km_s[axis] += d);
-                let position_error = (shift.position_km - by_velocity).norm() / by_velocity.norm();
-                let velocity_error = (shift.velocity_km_s + by_position).norm() / by_position.norm();
+                let position_error = (shift.position_eci_km - by_velocity).norm() / by_velocity.norm();
+                let velocity_error = (shift.velocity_eci_km_s + by_position).norm() / by_position.norm();
                 assert!(position_error < GRADIENT_RELATIVE_TOL, "{mean:?}: {position_error:e}");
                 assert!(velocity_error < GRADIENT_RELATIVE_TOL, "{mean:?}: {velocity_error:e}");
             }
@@ -371,7 +380,7 @@ mod tests {
                 states.iter().map(|s| state_to_keplerian(s).unwrap().a_km).collect();
             let mean: Vec<f64> = states.iter().map(|s| state_to_mean(s).unwrap().a_km).collect();
             let ratio = swing(&mean) / swing(&osculating);
-            assert!(swing(&osculating) > 1.0, "{orbit:?}");
+            assert!(swing(&osculating) > OSCULATING_SWING_MIN_KM, "{orbit:?}");
             assert!(ratio < RESIDUAL_SWING_RATIO, "{orbit:?}: {ratio:e}");
         }
     }
@@ -391,7 +400,7 @@ mod tests {
             // Initial minus flown semi-major axis is of order J2^2, which shows
             // up as a phase error growing with time.
             let phase_error = wrap_angle(flown.mean_arg_of_lat() - predicted.mean_arg_of_lat());
-            let phase_tol = 1.5 * rates.n_rad_s * DAY_S * J2 * J2 * 10.0;
+            let phase_tol = 1.5 * rates.n_rad_s * DAY_S * J2 * J2 * SECOND_ORDER_SMA_FACTOR;
             assert!(phase_error.abs() < phase_tol, "{orbit:?}: phase {phase_error:e}");
         }
     }
@@ -425,7 +434,7 @@ mod tests {
             worst_if_osculating_km = worst_if_osculating_km
                 .max(in_track_drift_km(&misread(&chief), &misread(&deputy), period_s));
         }
-        assert!(worst_if_osculating_km > 0.05, "{worst_if_osculating_km} km");
+        assert!(worst_if_osculating_km > MISREAD_DRIFT_MIN_KM, "{worst_if_osculating_km} km");
     }
 
     #[test]
