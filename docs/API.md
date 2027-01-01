@@ -48,14 +48,13 @@ The server exposes 4 client messages: `extract_drag`, `validate`, `run_mc`, and 
 
 ### extract_drag
 
-Extract differential drag rates via nyx full-physics propagation. Background job (~3 seconds). Short-circuits to zero-rate `DragConfig` when spacecraft configs are identical (no differential drag).
+Extract differential drag rates via nyx full-physics propagation. The server flies both spacecraft properties from the chief state for two revolutions, so the deputy state is not needed. Background job (a few seconds at most). Short-circuits to zero-rate `DragConfig` when spacecraft configs are identical (no differential drag).
 
 | Field           | Type               | Required | Description                           |
 | --------------- | ------------------ | -------- | ------------------------------------- |
 | `type`          | `"extract_drag"`   | yes      | Message discriminator                 |
 | `request_id`    | `u64`              | yes      | Client-assigned correlation ID        |
 | `chief_eci`     | `StateVector`      | yes      | Chief ECI state vector                |
-| `deputy_eci`    | `StateVector`      | yes      | Deputy ECI state vector               |
 | `chief_config`  | `SpacecraftConfig` | yes      | Chief spacecraft physical properties  |
 | `deputy_config` | `SpacecraftConfig` | yes      | Deputy spacecraft physical properties |
 
@@ -156,7 +155,9 @@ Extracted differential drag configuration. Response to `extract_drag`.
 | ------------ | --------------- | -------------------------------------- |
 | `type`       | `"drag_result"` | Message discriminator                  |
 | `request_id` | `u64`           | Correlation ID from the client request |
-| `drag`       | `DragConfig`    | DMF differential drag rates            |
+| `drag`       | `DragConfig`    | Mean rates and 8 harmonics, see below  |
+
+`DragConfig` holds the rates of the relative orbital elements (1/s, normalized by the chief semi-major axis): `mean` over a revolution, and `harmonics` for the variation along the orbit. Entry `k` of `harmonics`, counted from 1, adds `cos * cos(k M) + sin * sin(k M)` with `M` the mean anomaly of the chief. `dex_dot` points to the perigee of the chief and `dey_dot` 90 degrees ahead of it. Pass the object on to planning and `run_mc` unchanged.
 
 ### validation_result
 
@@ -306,11 +307,6 @@ Request:
     "position_eci_km": [5876.261, 3392.661, 0.0],
     "velocity_eci_km_s": [-2.380512, 4.123167, 6.006917]
   },
-  "deputy_eci": {
-    "epoch": "2024-01-01T00:00:00 UTC",
-    "position_eci_km": [5876.561, 3392.261, 0.3],
-    "velocity_eci_km_s": [-2.380612, 4.123067, 6.006817]
-  },
   "chief_config": {
     "dry_mass_kg": 500.0,
     "drag_area_m2": 1.0,
@@ -335,9 +331,22 @@ Response:
   "type": "drag_result",
   "request_id": 2,
   "drag": {
-    "da_dot": -1.23e-10,
-    "dex_dot": 4.56e-12,
-    "dey_dot": -7.89e-13
+    "mean": {
+      "da_dot": -1.23e-10, "dlambda_dot": 1.2e-15, "dex_dot": -8.49e-12,
+      "dey_dot": 9.89e-13, "dix_dot": -1.5e-12, "diy_dot": 2.1e-13
+    },
+    "harmonics": [
+      {
+        "cos": {
+          "da_dot": -8.1e-12, "dlambda_dot": 3.4e-13, "dex_dot": -1.22e-10,
+          "dey_dot": 1.1e-12, "dix_dot": -4.2e-13, "diy_dot": 1.9e-13
+        },
+        "sin": {
+          "da_dot": 9.0e-13, "dlambda_dot": -2.2e-13, "dex_dot": 1.3e-12,
+          "dey_dot": -1.21e-10, "dix_dot": 2.0e-13, "diy_dot": 3.1e-13
+        }
+      }
+    ]
   }
 }
 ```

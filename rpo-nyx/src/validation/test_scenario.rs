@@ -419,20 +419,20 @@ pub(super) fn assert_cola_effectiveness(eff: &ColaEffectivenessEntry) {
         target * 1000.0,
     );
 
-    if let Some(analytical) = eff.analytical_post_cola_poca_km {
-        if analytical > 0.0 {
-            let relative_diff =
-                (eff.nyx_post_cola_min_distance_km - analytical).abs() / analytical;
-            assert!(
-                relative_diff < COLA_EFFECTIVENESS_RELATIVE_TOL,
-                "{summary}\nAnalytical ({:.1}m) vs nyx ({:.1}m) relative diff {:.0}% \
-                 exceeds {:.0}% tolerance",
-                analytical * 1000.0,
-                eff.nyx_post_cola_min_distance_km * 1000.0,
-                relative_diff * 100.0,
-                COLA_EFFECTIVENESS_RELATIVE_TOL * 100.0,
-            );
-        }
+    if let Some(analytical) = eff.analytical_post_cola_poca_km
+        && analytical > 0.0
+    {
+        let relative_diff =
+            (eff.nyx_post_cola_min_distance_km - analytical).abs() / analytical;
+        assert!(
+            relative_diff < COLA_EFFECTIVENESS_RELATIVE_TOL,
+            "{summary}\nAnalytical ({:.1}m) vs nyx ({:.1}m) relative diff {:.0}% \
+             exceeds {:.0}% tolerance",
+            analytical * 1000.0,
+            eff.nyx_post_cola_min_distance_km * 1000.0,
+            relative_diff * 100.0,
+            COLA_EFFECTIVENESS_RELATIVE_TOL * 100.0,
+        );
     }
 }
 

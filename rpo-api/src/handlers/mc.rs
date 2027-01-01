@@ -8,7 +8,7 @@ use rpo_core::mission::types::WaypointMission;
 use rpo_core::pipeline::convert::to_propagation_model;
 use rpo_core::pipeline::types::PropagatorChoice;
 use rpo_core::propagation::covariance::types::MissionCovarianceReport;
-use rpo_core::propagation::propagator::{DragConfig, PropagationModel};
+use rpo_core::propagation::{DragConfig, PropagationModel};
 use rpo_core::types::spacecraft::SpacecraftConfig;
 use rpo_core::types::state::StateVector;
 use rpo_nyx::monte_carlo::{run_monte_carlo, MonteCarloInput};
@@ -62,7 +62,7 @@ pub(crate) fn handle_mc(
     control: &RunControl<'_>,
 ) -> Result<MonteCarloReport, ServerError> {
     // Resolve PropagatorChoice → PropagationModel, applying drag override if present.
-    let propagator = resolve_propagation_model(input.propagator_choice, input.drag_config);
+    let propagator = resolve_propagation_model(&input.propagator_choice, input.drag_config.as_ref());
 
     let mc_input = MonteCarloInput {
         nominal_mission: input.mission,
@@ -87,13 +87,13 @@ pub(crate) fn handle_mc(
 /// then replaces the drag config when `drag_override` is `Some` (e.g., freshly
 /// extracted via `ExtractDrag`).
 fn resolve_propagation_model(
-    choice: PropagatorChoice,
-    drag_override: Option<DragConfig>,
+    choice: &PropagatorChoice,
+    drag_override: Option<&DragConfig>,
 ) -> PropagationModel {
-    let base = to_propagation_model(&choice);
+    let base = to_propagation_model(choice);
     match (base, drag_override) {
         (PropagationModel::J2DragStm { .. }, Some(drag)) => {
-            PropagationModel::J2DragStm { drag }
+            PropagationModel::J2DragStm { drag: drag.clone() }
         }
         (model, _) => model,
     }

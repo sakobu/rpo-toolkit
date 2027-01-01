@@ -7,6 +7,7 @@ use nyx_space::propagators::PropagationError as NyxPropagationError;
 
 use rpo_core::elements::keplerian_conversions::ConversionError;
 use rpo_core::elements::eci_ric_dcm::DcmError;
+use rpo_core::propagation::{DragFitError, PropagationError};
 use rpo_core::types::KeplerError;
 
 /// Errors from the nyx-space integration bridge.
@@ -50,6 +51,9 @@ pub enum NyxBridgeError {
         #[source]
         source: ConversionError,
     },
+    /// The drag rates could not be fitted to the propagated arc.
+    #[error("drag fit failed: {0}")]
+    DragFit(#[from] DragFitError),
     /// Nyx propagation returned no data points.
     #[error("nyx propagation returned no data points")]
     EmptyResult,
@@ -78,6 +82,12 @@ impl From<KeplerError> for NyxBridgeError {
 impl From<ConversionError> for NyxBridgeError {
     fn from(e: ConversionError) -> Self {
         Self::Conversion { source: e }
+    }
+}
+
+impl From<PropagationError> for NyxBridgeError {
+    fn from(e: PropagationError) -> Self {
+        Self::DragFit(e.into())
     }
 }
 

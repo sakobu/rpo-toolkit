@@ -14,7 +14,7 @@ use hifitime::Epoch;
 use nalgebra::Vector3;
 
 use crate::constants::{J2, MU_EARTH, R_EARTH};
-use crate::propagation::propagator::DragConfig;
+use crate::propagation::differential_drag::{DragConfig, RoeRateHarmonic, RoeRates};
 use crate::types::{KeplerianElements, MeanElements, QuasiNonsingularROE, StateVector};
 
 /// Standard test epoch: 2024-01-01 00:00:00 UTC.
@@ -151,12 +151,29 @@ pub fn far_field_deputy() -> StateVector {
     }
 }
 
-/// Test drag configuration with small nonzero rates.
+/// Drag rates with two harmonics and every element nonzero. The mean semi-major
+/// axis rate is that of a 6U cubesat next to a 500 kg servicer at 400 km.
 pub fn test_drag_config() -> DragConfig {
+    let rates = |da_dot, dlambda_dot, dex_dot, dey_dot, dix_dot, diy_dot| RoeRates {
+        da_dot,
+        dlambda_dot,
+        dex_dot,
+        dey_dot,
+        dix_dot,
+        diy_dot,
+    };
     DragConfig {
-        da_dot: -1e-10,
-        dex_dot: 1e-11,
-        dey_dot: -1e-11,
+        mean: rates(-1e-10, 1e-13, -1e-11, 2e-12, -2e-12, 1e-12),
+        harmonics: vec![
+            RoeRateHarmonic {
+                cos: rates(-4e-11, 1e-12, -1e-10, 1e-12, 1e-12, 2e-12),
+                sin: rates(3e-12, -2e-12, 2e-12, -1e-10, 1e-13, 3e-13),
+            },
+            RoeRateHarmonic {
+                cos: rates(-8e-12, 2e-13, -2e-11, 1e-13, -2e-12, 1e-12),
+                sin: rates(1e-12, 3e-13, 1e-12, -2e-11, 1e-12, 2e-12),
+            },
+        ],
     }
 }
 
@@ -267,16 +284,6 @@ pub fn koenig_table2_case3_roe() -> QuasiNonsingularROE {
         diy: 20.000 / a_km,
     }
 }
-
-/// Lower bound for DMF differential drag rate (nonzero sanity check).
-/// Any physically meaningful differential drag rate should exceed this
-/// threshold; values below indicate extraction failure or zero B* difference.
-pub const DMF_RATE_NONZERO_LOWER_BOUND: f64 = 1e-16;
-
-/// Upper bound for DMF differential drag rate (reasonableness check).
-/// Differential semi-major axis decay of ~1e-6 km/s (~86 m/day) already
-/// exceeds any LEO scenario; values above indicate extraction errors.
-pub const DMF_RATE_UPPER_BOUND: f64 = 1e-6;
 
 // =========================================================================
 // Trajectory propagation helper

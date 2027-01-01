@@ -6,8 +6,6 @@ use std::sync::Arc;
 
 use anise::constants::frames::{EARTH_J2000, IAU_EARTH_FRAME};
 use anise::prelude::{Almanac, Frame};
-use nyx_space::dynamics::Harmonics;
-use nyx_space::io::gravity::HarmonicsMem;
 use nyx_space::md::prelude::{OrbitalDynamics, SpacecraftDynamics};
 
 use rpo_core::elements::eci_ric_dcm::eci_to_ric_relative;
@@ -17,7 +15,7 @@ use rpo_core::pipeline::{compute_transfer, TransferComputationInput, TransferRes
 use rpo_core::propagation::lambert::{LambertConfig, TransferDirection};
 use rpo_core::test_helpers::{far_field_chief, far_field_deputy};
 use rpo_core::types::{SpacecraftConfig, StateVector};
-use rpo_nyx::nyx_bridge::{build_full_physics_dynamics, nyx_propagate_segment, shared_almanac_for_tests};
+use rpo_nyx::nyx_bridge::{build_full_physics_dynamics, j2_gravity, nyx_propagate_segment, shared_almanac_for_tests};
 
 /// Largest arrival miss when nyx applies J2 about the same axis as the planner,
 /// the J2000 pole (km). Both then solve the same problem, so 1 m covers only the
@@ -51,10 +49,7 @@ fn sample_input(tof_s: f64, direction: TransferDirection, revolutions: u8) -> Tr
 /// Two-body gravity plus J2, symmetric about the `+Z` axis of `frame`.
 fn j2_dynamics(almanac: &Arc<Almanac>, frame: Frame) -> SpacecraftDynamics {
     let earth = almanac.frame_info(frame).expect("Earth frame");
-    SpacecraftDynamics::new(OrbitalDynamics::new(vec![Harmonics::from_stor(
-        earth,
-        HarmonicsMem::j2_jgm3(),
-    )]))
+    SpacecraftDynamics::new(OrbitalDynamics::new(vec![j2_gravity(earth)]))
 }
 
 fn fly(state: &StateVector, tof_s: f64, dynamics: &SpacecraftDynamics, almanac: &Arc<Almanac>) -> StateVector {

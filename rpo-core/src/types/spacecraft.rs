@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 /// Entry point for the entire tool: user defines spacecraft properties,
 /// and everything downstream derives from them:
 /// - nyx full-physics propagation (via `config_to_spacecraft()`)
-/// - Analytical DMF drag rates (via `extract_dmf_rates()` → `DragConfig`)
+/// - Analytical drag rates (via `extract_drag_rates()` → `DragConfig`)
 /// - Mission validation (via `validate_mission_nyx()`)
 #[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
 #[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]

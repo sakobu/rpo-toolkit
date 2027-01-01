@@ -401,20 +401,67 @@
     },
     "DragConfig": {
       "type": "object",
-      "description": "Density-model-free (DMF) differential drag configuration (Koenig Sec. VIII). Time derivatives of relative orbital elements due to differential drag.",
-      "required": ["da_dot", "dex_dot", "dey_dot"],
+      "description": "Differential drag as rates of the relative orbital elements (Koenig Sec. VIII): a mean over the orbit plus harmonics in the mean anomaly of the chief.",
+      "required": ["mean", "harmonics"],
+      "properties": {
+        "mean": {
+          "$ref": "#/$defs/RoeRates",
+          "description": "Rates averaged over a revolution."
+        },
+        "harmonics": {
+          "type": "array",
+          "description": "Variation along the orbit. Entry k, counted from 1, repeats k times per revolution. An empty list means constant rates.",
+          "items": {
+            "$ref": "#/$defs/RoeRateHarmonic"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "RoeRateHarmonic": {
+      "type": "object",
+      "description": "One harmonic of the drag rates: cos * cos(k M) + sin * sin(k M), with M the mean anomaly of the chief.",
+      "required": ["cos", "sin"],
+      "properties": {
+        "cos": {
+          "$ref": "#/$defs/RoeRates",
+          "description": "Amplitude of cos(k M)."
+        },
+        "sin": {
+          "$ref": "#/$defs/RoeRates",
+          "description": "Amplitude of sin(k M)."
+        }
+      },
+      "additionalProperties": false
+    },
+    "RoeRates": {
+      "type": "object",
+      "description": "Time derivatives of the quasi-nonsingular relative orbital elements (1/s, normalized by the chief semi-major axis).",
+      "required": ["da_dot", "dlambda_dot", "dex_dot", "dey_dot", "dix_dot", "diy_dot"],
       "properties": {
         "da_dot": {
           "type": "number",
-          "description": "Time derivative of relative SMA due to drag (1/s, normalized by chief SMA)."
+          "description": "Relative semi-major axis rate (1/s)."
+        },
+        "dlambda_dot": {
+          "type": "number",
+          "description": "Relative mean longitude rate (1/s), without the drift that follows from the semi-major axis."
         },
         "dex_dot": {
           "type": "number",
-          "description": "Time derivative of relative eccentricity x-component due to drag (1/s)."
+          "description": "Relative eccentricity rate toward the perigee of the chief (1/s)."
         },
         "dey_dot": {
           "type": "number",
-          "description": "Time derivative of relative eccentricity y-component due to drag (1/s)."
+          "description": "Relative eccentricity rate 90 degrees ahead of the perigee (1/s)."
+        },
+        "dix_dot": {
+          "type": "number",
+          "description": "Relative inclination vector rate, x-component (1/s)."
+        },
+        "diy_dot": {
+          "type": "number",
+          "description": "Relative inclination vector rate, y-component (1/s)."
         }
       },
       "additionalProperties": false

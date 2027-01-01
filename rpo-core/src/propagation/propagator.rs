@@ -4,39 +4,10 @@ use hifitime::{Duration, Epoch};
 use serde::{Deserialize, Serialize};
 
 use crate::elements::keplerian_conversions::ConversionError;
-use crate::propagation::drag_stm::propagate_roe_j2_drag;
+use crate::propagation::differential_drag::{propagate_roe_j2_drag, DragConfig};
 use crate::elements::roe_to_ric::roe_to_ric;
 use crate::propagation::secular::propagate_roe_j2;
 use crate::types::{KeplerError, MeanElements, QuasiNonsingularROE, RICState};
-
-/// Density-model-free (DMF) differential drag configuration (Koenig Sec. VIII).
-///
-/// Specifies the time derivatives of relative orbital elements due to
-/// differential drag, normalized by chief semi-major axis. These rates
-/// are treated as constant over the propagation interval.
-#[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
-#[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
-pub struct DragConfig {
-    /// Time derivative of relative SMA due to drag: `δȧ_drag` (1/s, normalized by `a_c`)
-    pub da_dot: f64,
-    /// Time derivative of relative eccentricity x-component due to drag: `δėx_drag` (1/s)
-    pub dex_dot: f64,
-    /// Time derivative of relative eccentricity y-component due to drag: `δėy_drag` (1/s)
-    pub dey_dot: f64,
-}
-
-impl DragConfig {
-    /// Zero drag configuration (no differential drag).
-    #[must_use]
-    pub fn zero() -> Self {
-        Self {
-            da_dot: 0.0,
-            dex_dot: 0.0,
-            dey_dot: 0.0,
-        }
-    }
-}
 
 /// Result of a single propagation step.
 #[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
@@ -87,15 +58,14 @@ pub enum PropagationError {
 ///
 /// Closed form at each call: no numerical integration.
 /// Use [`PropagationModel::J2Stm`] for J2-only and
-/// [`PropagationModel::J2DragStm`] to include density-model-free
-/// differential drag (Koenig Sec. VIII).
+/// [`PropagationModel::J2DragStm`] to include differential drag (Koenig Sec. VIII).
 #[derive(Debug, Clone)]
 pub enum PropagationModel {
     /// Secular J2 motion of both spacecraft (Koenig Eq. 13).
     J2Stm,
     /// Secular J2 motion plus differential drag (Koenig Sec. VIII / Appendix D).
     J2DragStm {
-        /// DMF differential drag configuration.
+        /// Differential drag rates.
         drag: DragConfig,
     },
 }
@@ -415,15 +385,11 @@ mod tests {
 
         assert_eq!(states.len(), 31);
 
-        // Along-track drift should grow monotonically (drag causes secular drift)
-        let mut prev_abs = 0.0_f64;
-        for state in &states[1..] {
-            let curr_abs = state.ric.position_ric_km.y.abs();
-            assert!(
-                curr_abs >= prev_abs * 0.9, // allow small oscillations
-                "Along-track drift should generally grow: {curr_abs} vs {prev_abs}"
-            );
-            prev_abs = prev_abs.max(curr_abs);
-        }
+        // Drag lowers the deputy, which then pulls ahead faster every revolution.
+        // States are 10 per revolution, so compare the same point of the orbit.
+        let gained = |revolution: usize| {
+            states[10 * revolution].roe.dlambda - states[10 * (revolution - 1)].roe.dlambda
+        };
+        assert!(gained(1) > 0.0 && gained(2) > gained(1) && gained(3) > gained(2));
     }
 }

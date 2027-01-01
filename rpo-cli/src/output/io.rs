@@ -45,10 +45,10 @@ pub fn create_spinner() -> Option<ProgressBar> {
 /// Create the output sink: a buffered file writer, or locked stdout.
 fn open_output(path: Option<&Path>) -> Result<Box<dyn std::io::Write>, CliError> {
     if let Some(p) = path {
-        if let Some(parent) = p.parent() {
-            if !parent.as_os_str().is_empty() {
-                std::fs::create_dir_all(parent).map_err(|e| CliError::io(parent, e))?;
-            }
+        if let Some(parent) = p.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent).map_err(|e| CliError::io(parent, e))?;
         }
         let file = std::fs::File::create(p).map_err(|e| CliError::io(p, e))?;
         Ok(Box::new(std::io::BufWriter::new(file)))

@@ -36,8 +36,8 @@ pub(crate) fn write_configuration_section(
     if let Some(ref drag) = output.auto_drag_config {
         let _ = writeln!(
             out,
-            "| Drag | da_dot={:+.3e}, dex_dot={:+.3e}, dey_dot={:+.3e} |",
-            drag.da_dot, drag.dex_dot, drag.dey_dot,
+            "| Drag (mean rates, 1/s) | da_dot={:+.3e}, dex_dot={:+.3e}, dey_dot={:+.3e} |",
+            drag.mean.da_dot, drag.mean.dex_dot, drag.mean.dey_dot,
         );
     } else {
         let _ = writeln!(out, "| Drag | None |");

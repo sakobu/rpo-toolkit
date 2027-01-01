@@ -181,10 +181,10 @@ pub(crate) fn closest_distances(
     let mut closest_rc: Option<(usize, Minimum)> = None;
     let replace_if_closer =
         |best: &mut Option<(usize, Minimum)>, leg_index: usize, found: Option<Minimum>| {
-            if let Some(m) = found {
-                if best.as_ref().is_none_or(|(_, b)| m.distance_km < b.distance_km) {
-                    *best = Some((leg_index, m));
-                }
+            if let Some(m) = found
+                && best.as_ref().is_none_or(|(_, b)| m.distance_km < b.distance_km)
+            {
+                *best = Some((leg_index, m));
             }
         };
 

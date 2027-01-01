@@ -53,13 +53,13 @@ pub(crate) fn write_mission_recommendations(
     }
 
     // Eclipse overlap with burns
-    if let Some(ref eclipse) = output.mission.eclipse {
-        if !eclipse.summary.intervals.is_empty() {
-            items.push(
-                "Check \"Burns in Shadow\" under Eclipse \u{2014} burns firing in umbra may \
-                 have thermal/attitude implications.".to_string(),
-            );
-        }
+    if let Some(ref eclipse) = output.mission.eclipse
+        && !eclipse.summary.intervals.is_empty()
+    {
+        items.push(
+            "Check \"Burns in Shadow\" under Eclipse \u{2014} burns firing in umbra may \
+             have thermal/attitude implications.".to_string(),
+        );
     }
 
     items.push(
@@ -103,13 +103,13 @@ pub(crate) fn write_validate_recommendations(
     );
 
     // Eclipse overlap reminder (same as mission)
-    if let Some(ref eclipse) = output.mission.eclipse {
-        if !eclipse.summary.intervals.is_empty() {
-            items.push(
-                "Re-verify burn-in-shadow overlaps against the post-COLA schedule \
-                 under Eclipse.".to_string(),
-            );
-        }
+    if let Some(ref eclipse) = output.mission.eclipse
+        && !eclipse.summary.intervals.is_empty()
+    {
+        items.push(
+            "Re-verify burn-in-shadow overlaps against the post-COLA schedule \
+             under Eclipse.".to_string(),
+        );
     }
 
     emit_recommendations(out, &items);

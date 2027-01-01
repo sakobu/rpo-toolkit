@@ -1,6 +1,6 @@
 # RPO Toolkit
 
-RPO Toolkit is a paper-traceable implementation of spacecraft rendezvous and proximity-operations mission design in Rust. Every algorithm — quasi-nonsingular ROE, J2 and DMF-drag analytical STMs, e/i-separation passive safety, null-space-projected formation design, closest approach — cites its source equation (Koenig 2017, D'Amico 2010, Meeus) and is validated against nyx-space full-physics propagation to the meter.
+RPO Toolkit is a paper-traceable implementation of spacecraft rendezvous and proximity-operations mission design in Rust. Every algorithm — quasi-nonsingular ROE, J2 and differential-drag analytical propagation, e/i-separation passive safety, null-space-projected formation design, closest approach — cites its source equation (Koenig 2017, D'Amico 2010, Meeus) and is validated against nyx-space full-physics propagation to the meter.
 
 The workspace is split into two engines: a fast, browser-deployable analytical core (MIT/Apache) and a full-physics numerical engine (AGPL, via nyx-space) for drag extraction, validation, and Monte Carlo. The same mission designer that plans a formation in a browser tab runs Monte Carlo on a server.
 
@@ -28,13 +28,13 @@ rpo-nyx (AGPL-3.0)  <--  rpo-cli (AGPL-3.0)
 | **License**       | MIT OR Apache-2.0                                       | AGPL-3.0-or-later (nyx-space)              |
 | **WASM**          | Yes (`wasm32-unknown-unknown`)                          | No (requires nyx/anise/rayon)              |
 | **Speed**         | Microseconds to milliseconds                            | Seconds to minutes                         |
-| **Perturbations** | J2 + differential drag (DMF)                            | Full: gravity field, drag, SRP, 3rd-body   |
+| **Perturbations** | J2 + differential drag, varying along the orbit         | Full: gravity field, drag, SRP, 3rd-body   |
 | **Use cases**     | Lambert transfers, formation design, targeting, covariance, interactive UI | Drag extraction, validation, Monte Carlo |
 | **Valid regime**  | Relative motion: delta-r/r < 0.5%                       | Any separation                             |
 
 ## Quick Start
 
-**Prerequisites:** Rust `1.88.0` (pinned via `rust-toolchain.toml`, edition 2024). For the WASM crate, install `wasm-pack` with `cargo +stable install wasm-pack --locked`; it needs a newer compiler than the pinned one.
+**Prerequisites:** Rust `1.90.0` (pinned via `rust-toolchain.toml`, edition 2024). For the WASM crate, install `wasm-pack` with `cargo +stable install wasm-pack --locked`; it needs a newer compiler than the pinned one.
 
 ```bash
 cargo build                     # build workspace
@@ -125,7 +125,7 @@ flowchart TD
 | Classify separation          | `classify_separation()`                                                                | Analytical | microseconds |
 | Lambert transfer (two-body)  | `solve_lambert()`                                                                      | Analytical | microseconds |
 | Transfer to perch (J2)       | `compute_transfer()`                                                                   | Numerical  | milliseconds |
-| Drag estimation              | `extract_dmf_rates()`                                                                  | nyx-space  | ~3 s         |
+| Drag estimation              | `extract_drag_rates()`                                                                 | nyx-space  | ~3 s         |
 | Waypoint targeting + eclipse | `plan_waypoint_mission()`                                                              | Analytical | milliseconds |
 | Formation design             | `suggest_enrichment_from_parts()`, `enrich_waypoint()`, `accept_waypoint_enrichment()` | Analytical | microseconds |
 | Safety analysis              | `assess_safety()`                                                                      | Analytical | microseconds |
@@ -161,7 +161,7 @@ Analytical engine benchmarks (x86-64 cloud VM, single core, `cargo bench -p rpo-
 | ------------------------- | ------- | -------------------------------------------- |
 | `analyze_safety`          | 44 ns   | passive safety analysis                      |
 | `roe_to_ric`              | 0.78 us | ROE -> RIC through both spacecraft states    |
-| `propagate_j2_drag_stm`   | 1.4 us  | J2+drag propagation (1 orbit)                |
+| `propagate_j2_drag_stm`   | 1.3 us  | J2+drag propagation (1 orbit)                |
 | `classify_separation`     | 2.0 us  | ECI -> mean elements -> ROE -> classify      |
 | `find_closest_approaches` | 451 us  | all closest points, ends included (1 leg)    |
 | `solve_leg`               | 285 us  | Newton-Raphson dv targeting (1 leg)          |
@@ -178,20 +178,20 @@ The table below shows **actual observed errors** from running the bundled valida
 
 ```bash
 cargo run -p rpo-cli -- validate --input examples/validate.json              # J2
-cargo run -p rpo-cli -- validate --input examples/validate.json --auto-drag  # J2 + DMF drag
+cargo run -p rpo-cli -- validate --input examples/validate.json --auto-drag  # J2 + drag
 ```
 
 | Scenario                                      | Max        | Mean   | RMS  |
 | --------------------------------------------- | ---------- | ------ | ---- |
-| J2, 3 legs, ~4.5 orbits (no drag)             | 215 m      | 68 m   | 93 m |
-| J2 + DMF drag, 3 legs (auto-drag)             | **18 m**   | 11 m   | 12 m |
-| J2, same legs, same spacecraft on both sides  | **0.3 m**  | 0.1 m  | 0.2 m |
+| J2, 3 legs, ~4.5 orbits (no drag)             | 114 m      | 37 m   | 51 m |
+| J2 + drag, 3 legs (auto-drag)                 | **0.3 m**  | 0.1 m  | 0.2 m |
+| J2, same legs, same spacecraft on both sides  | **0.3 m**  | 0.2 m  | 0.2 m |
 | Eclipse Sun direction (Meeus vs ANISE DE440s) | **0.005°** | 0.005° | —    |
 | Eclipse entry/exit timing                     | **0.08 s** | 0.08 s | —    |
 
-Velocity error stays under 40 mm/s (no-drag) and 10 mm/s (auto-drag) across the same run. The no-drag error is the differential drag that model leaves out: the two example spacecraft have different ballistic coefficients. With the same spacecraft on both sides the maximum is 0.3 m, so what remains in the auto-drag row is the drag model too, not the relative motion or the burns.
+Velocity error stays under 20 mm/s (no drag) and 0.2 mm/s (auto-drag) across the same run. The no-drag error is the differential drag that model leaves out: the two example spacecraft have different ballistic coefficients. With the same spacecraft on both sides the maximum is also 0.3 m, so the drag model adds nothing measurable here. The drag rates are fitted to nyx and repeat every orbit, so the error grows as the orbit decays: about 5 m after a day at 400 km, and about 100 m after a day at 300 km. This is agreement with the reference atmosphere, not with the real density of a given day.
 
-Regression tests enforce conservative pass/fail gates with ~10× margin over observed errors, and J2 propagation is checked against numerical J2 propagation for the three test orbits in Koenig et al. (2017), Table 2. See [docs/validation.md](docs/validation.md) for the exact constants and test names.
+Regression tests enforce pass/fail gates with margin over observed errors, and J2 propagation is checked against numerical J2 propagation for the three test orbits in Koenig et al. (2017), Table 2. See [docs/validation.md](docs/validation.md) for the exact constants and test names.
 
 **Outside this regime:** GEO, HEO, highly eccentric orbits, and formations with `δr/r > 0.5%` are not currently validated against full physics.
 
@@ -317,7 +317,7 @@ Solo-authored, actively developed, research-grade Rust. Not on `crates.io` — b
 
 **In progress / next:**
 
-1. **Drag-aware formation design** — DMF-rate feedback into waypoint null-space enrichment so drift compensation happens upstream of the analyst advisory rather than as a post-hoc warning.
+1. **Drag-aware formation design** — drag-rate feedback into waypoint null-space enrichment so drift compensation happens upstream of the analyst advisory rather than as a post-hoc warning.
 2. **Attitude timeline** — pointing over the mission, including slews and turning to the burn direction.
 3. **Finite burns** — burns with duration, for maneuvers that cannot be treated as impulsive.
 

@@ -15,7 +15,7 @@ use rpo_core::mission::{
     Waypoint,
 };
 use rpo_core::propagation::lambert::{LambertTransfer, TransferDirection};
-use rpo_core::propagation::{DragConfig, PropagationModel};
+use rpo_core::propagation::{DragConfig, PropagationModel, RoeRateHarmonic, RoeRates};
 use rpo_core::types::{DepartureState, MeanElements, QuasiNonsingularROE, StateVector};
 
 // ---------------------------------------------------------------------------
@@ -204,14 +204,10 @@ fn bench_propagate_j2_drag_stm(c: &mut Criterion) {
     let ep = epoch();
     let period = chief.period().unwrap();
 
-    // Representative differential drag: da_dot ~ -1e-10 /s (Koenig Appendix D test value)
-    let propagator = PropagationModel::J2DragStm {
-        drag: DragConfig {
-            da_dot: -1e-10,
-            dex_dot: 1e-12,
-            dey_dot: -1e-12,
-        },
-    };
+    // As many harmonics as a fitted arc has.
+    let rates = RoeRates { da_dot: -1e-10, dex_dot: 1e-12, dey_dot: -1e-12, ..Default::default() };
+    let drag = DragConfig { mean: rates, harmonics: vec![RoeRateHarmonic { cos: rates, sin: rates }; 8] };
+    let propagator = PropagationModel::J2DragStm { drag };
 
     c.bench_function("propagate_j2_drag_stm", |b| {
         b.iter(|| propagator.propagate(&roe, &chief, ep, period));

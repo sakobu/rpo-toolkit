@@ -44,21 +44,21 @@ pub fn mc_to_markdown(
     // MC reporting note. Writes the COLA cost into the MC-specific note (not
     // the generic COLA callout) because the generic callout says "total w/
     // COLA" which contradicts the MC ensemble's pre-COLA trajectory.
-    if output.safety.cola.as_ref().is_some_and(|c| !c.is_empty()) {
-        if let Some((cola_dv_km_s, num_burns)) = cola_dv_summary(output.safety.cola.as_deref()) {
-            let burn_label = if num_burns == 1 { "burn" } else { "burns" };
-            let cola_m_s = cola_dv_km_s * crate::output::fmt::KM_TO_M;
-            let _ = writeln!(
-                out,
-                "> **Note:** MC samples propagate the baseline (pre-COLA) trajectory \
-                 \u{2014} COLA burns are NOT injected (the {num_burns} {burn_label} \
-                 totalling {cola_m_s:.2} m/s shown in the nominal schedule). The safety \
-                 statistics below describe the mission *before* avoidance maneuvers are \
-                 applied \u{2014} the correct view for \"what happens if COLA is skipped \
-                 or ineffective\". For a full-physics pre- vs post-COLA comparison on the \
-                 nominal trajectory, run `validate`.\n",
-            );
-        }
+    if output.safety.cola.as_ref().is_some_and(|c| !c.is_empty())
+        && let Some((cola_dv_km_s, num_burns)) = cola_dv_summary(output.safety.cola.as_deref())
+    {
+        let burn_label = if num_burns == 1 { "burn" } else { "burns" };
+        let cola_m_s = cola_dv_km_s * crate::output::fmt::KM_TO_M;
+        let _ = writeln!(
+            out,
+            "> **Note:** MC samples propagate the baseline (pre-COLA) trajectory \
+             \u{2014} COLA burns are NOT injected (the {num_burns} {burn_label} \
+             totalling {cola_m_s:.2} m/s shown in the nominal schedule). The safety \
+             statistics below describe the mission *before* avoidance maneuvers are \
+             applied \u{2014} the correct view for \"what happens if COLA is skipped \
+             or ineffective\". For a full-physics pre- vs post-COLA comparison on the \
+             nominal trajectory, run `validate`.\n",
+        );
     }
 
     write_mc_baseline_section(&mut out, baseline, output, &sc);

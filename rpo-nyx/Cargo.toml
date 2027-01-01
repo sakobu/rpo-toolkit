@@ -9,7 +9,7 @@ license = "AGPL-3.0-or-later"
 
 [dependencies]
 rpo-core = { path = "../rpo-core", default-features = false }
-nyx-space = "2.3.1"
+nyx-space = "2.6"
 anise = { workspace = true }
 rayon = "1.10"
 rand = "0.8"

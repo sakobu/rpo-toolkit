@@ -69,7 +69,6 @@ function currentInputs(): DragInputs | null {
   if (start === null || !chiefConfig?.isValid || !deputyConfig?.isValid) return null;
   return {
     chief_eci: start.chief,
-    deputy_eci: start.deputy,
     chief_config: toWireSpacecraft(chiefConfig.values),
     deputy_config: toWireSpacecraft(deputyConfig.values),
   };

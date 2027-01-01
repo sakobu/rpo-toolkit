@@ -29,7 +29,7 @@ use crate::propagation::covariance::{
     ric_accuracy_to_roe_covariance, CovarianceError, ManeuverUncertainty,
     MissionCovarianceReport, NavigationAccuracy,
 };
-use crate::propagation::propagator::{DragConfig, PropagationModel};
+use crate::propagation::{DragConfig, PropagationModel};
 use crate::types::elements::MeanElements;
 use crate::types::roe::QuasiNonsingularROE;
 use crate::types::DepartureState;
