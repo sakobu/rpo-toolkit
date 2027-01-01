@@ -87,6 +87,8 @@ pub enum ClientMessage {
         request_id: u64,
         /// Analytical mission to validate.
         mission: WaypointMission,
+        /// Propagator the mission was planned with (J2 or J2+Drag).
+        propagator: PropagatorChoice,
         /// Far-field transfer that leads to the mission start, to be flown as
         /// well. Omit for missions that start in proximity.
         #[serde(default)]

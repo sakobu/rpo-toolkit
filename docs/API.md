@@ -70,6 +70,7 @@ Full-physics nyx validation of an analytical mission plan. Background job (secon
 | `type`                    | `"validate"`          | yes      |         | Message discriminator                                            |
 | `request_id`              | `u64`                 | yes      |         | Client-assigned correlation ID                                   |
 | `mission`                 | `WaypointMission`     | yes      |         | Analytical mission to validate                                   |
+| `propagator`              | `PropagatorChoice`    | yes      |         | Propagator the mission was planned with (`"j2"` or `j2_drag`)     |
 | `transfer`                | `TransferLeg \| null` | no       | `null`  | Far-field transfer to fly as well, for missions that have one    |
 | `chief_eci`               | `StateVector`         | yes      |         | Chief ECI state at mission start                                 |
 | `deputy_eci`              | `StateVector`         | yes      |         | Deputy ECI state at mission start                                |
@@ -352,6 +353,7 @@ Request:
   "deputy_eci": { "...": "StateVector" },
   "chief_config": { "...": "SpacecraftConfig" },
   "deputy_config": { "...": "SpacecraftConfig" },
+  "propagator": "j2",
   "samples_per_leg": 50,
   "cola_burns": [],
   "analytical_cola": [],

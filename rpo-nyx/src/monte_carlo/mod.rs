@@ -184,6 +184,9 @@ mod tests {
     /// 5 km V-bar separation with 100 m dispersions should have Pc well below 10%.
     const SAFE_COLLISION_PROB_BOUND: f64 = 0.1;
 
+    /// Along-track hold distance (km) for the collision probability "safe" test.
+    const SAFE_HOLD_DISTANCE_KM: f64 = 5.0;
+
     /// Waypoint distance (km) for collision probability "unsafe" test.
     /// 50 m is deliberately close to the 100 m collision threshold.
     const UNSAFE_WAYPOINT_DISTANCE_KM: f64 = 0.05;
@@ -530,8 +533,38 @@ mod tests {
     #[test]
     #[ignore = "requires MetaAlmanac (network on first run)"]
     fn nyx_mc_collision_prob_safe() {
-        let (chief, deputy, mission, mc_config, mission_config, propagator, almanac) =
+        use rpo_core::elements::eci_ric_dcm::ric_to_eci_state;
+        use rpo_core::test_helpers::{iss_like_elements, test_epoch};
+        use rpo_core::types::{QuasiNonsingularROE, RICState};
+
+        let (chief, _, _, mc_config, mission_config, propagator, almanac) =
             build_mc_test_fixtures(10, MonteCarloMode::OpenLoop, default_state_dispersions());
+
+        // The shared fixture starts at the chief, where the distance is zero.
+        // Hold 5 km ahead of it for the whole mission instead.
+        let hold = Waypoint {
+            position_ric_km: Vector3::new(0.0, SAFE_HOLD_DISTANCE_KM, 0.0),
+            velocity_ric_km_s: Some(Vector3::zeros()),
+            tof_s: Some(iss_like_elements().period().unwrap()),
+        };
+        let deputy = ric_to_eci_state(
+            &chief,
+            &RICState {
+                position_ric_km: hold.position_ric_km,
+                velocity_ric_km_s: Vector3::zeros(),
+            },
+        )
+        .expect("chief has a RIC frame");
+        let departure = DepartureState {
+            roe: QuasiNonsingularROE {
+                dlambda: SAFE_HOLD_DISTANCE_KM / iss_like_elements().a_km,
+                ..QuasiNonsingularROE::default()
+            },
+            chief: iss_like_elements(),
+            epoch: test_epoch(),
+        };
+        let mission = plan_waypoint_mission(&departure, &[hold], &mission_config, &propagator)
+            .expect("planning should succeed");
 
         let input = MonteCarloInput {
             nominal_mission: &mission,

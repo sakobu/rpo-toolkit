@@ -10,24 +10,22 @@ use nyx_space::md::prelude::SpacecraftDynamics;
 
 use rpo_core::elements::eci_ric_dcm::eci_to_ric_relative;
 use rpo_core::mission::types::{ColaEffectivenessEntry, ManeuverLeg, ValidationPoint};
-use rpo_core::propagation::propagator::PropagatedState;
+use rpo_core::mission::waypoints::get_leg_state_at_time;
+use rpo_core::propagation::propagator::PropagationModel;
 use rpo_core::types::{SpacecraftConfig, StateVector};
 
 use super::super::eclipse::EclipseSample;
 use super::super::errors::ValidationError;
-use super::super::statistics::find_closest_analytical_ric;
-use super::cola::{ColaBurn, ColaValidationInput};
+use super::cola::ColaValidationInput;
 use crate::nyx_bridge::{
-    apply_impulse, nyx_propagate_segment, query_anise_eclipse, state_to_orbit,
-    ChiefDeputySnapshot, TimedState,
+    apply_impulse, min_distance_3d_km, nyx_propagate_segment, pair_samples, query_anise_eclipse,
+    sample_plan, state_to_orbit, ChiefDeputySnapshot, SamplePlan, TimedState,
 };
 
 /// Output from comparing nyx-propagated states against analytical trajectory for one leg.
 pub(super) struct LegComparisonOutput {
     /// Per-sample validation comparison points.
     pub(super) points: Vec<ValidationPoint>,
-    /// Chief/deputy ECI snapshot pairs for safety analysis.
-    pub(super) safety_pairs: Vec<ChiefDeputySnapshot>,
     /// Eclipse samples for validation (empty if eclipse validation disabled).
     pub(super) eclipse_samples: Vec<EclipseSample>,
 }
@@ -53,60 +51,62 @@ pub(super) fn advance_leg_states(
     Ok((chief, deputy))
 }
 
+/// Inputs for [`build_leg_comparison_points`] that describe the planned leg.
+pub(super) struct PlannedLegCtx<'a> {
+    /// Planned leg.
+    pub(super) leg: &'a ManeuverLeg,
+    /// Index of the leg in the mission.
+    pub(super) leg_index: usize,
+    /// Propagation model the leg was planned with.
+    pub(super) propagator: &'a PropagationModel,
+    /// Time from mission start to the start of the leg (seconds).
+    pub(super) start_s: f64,
+}
+
 /// Build comparison points for a single leg of the mission.
 ///
-/// Compares nyx-propagated chief/deputy states against analytical trajectory,
-/// collects safety pairs and eclipse samples for downstream analysis.
+/// Compares each reported nyx state with the plan at the same time, evaluated
+/// with the planner's closed-form model. Looking up the nearest stored plan
+/// sample instead would add the plan's own motion between samples to the error.
 ///
-/// When `cola_split_index` is `Some(n)`, points at index `>= n` are tagged
-/// `post_cola = true` -- they follow a COLA burn and should be excluded from
-/// fidelity statistics.
+/// Points after a COLA burn are tagged `post_cola = true` and should be excluded
+/// from fidelity statistics.
 pub(super) fn build_leg_comparison_points(
-    chief_results: &[TimedState],
-    deputy_results: &[TimedState],
-    trajectory: &[PropagatedState],
-    cumulative_time_s: f64,
+    flown: &LegPropOutput,
+    planned: &PlannedLegCtx<'_>,
     earth_frame: Option<anise::prelude::Frame>,
     almanac: &Arc<Almanac>,
-    cola_split_index: Option<usize>,
 ) -> Result<LegComparisonOutput, ValidationError> {
-    let mut points = Vec::with_capacity(chief_results.len());
-    let mut safety_pairs = Vec::with_capacity(chief_results.len());
-    let mut eclipse_samples = if earth_frame.is_some() {
-        Vec::with_capacity(chief_results.len())
-    } else {
-        Vec::new()
-    };
+    let mut points = Vec::new();
+    let mut eclipse_samples = Vec::new();
 
     for (idx, (chief_sample, deputy_sample)) in
-        chief_results.iter().zip(deputy_results.iter()).enumerate()
+        flown.chief_results.iter().zip(&flown.deputy_results).enumerate()
     {
+        if !flown.reported[idx] {
+            continue;
+        }
         let numerical_ric = eci_to_ric_relative(&chief_sample.state, &deputy_sample.state)?;
-        let elapsed = cumulative_time_s + chief_sample.elapsed_s;
-        let analytical_ric = find_closest_analytical_ric(trajectory, chief_sample.elapsed_s);
+        let elapsed = planned.start_s + chief_sample.elapsed_s;
+        let analytical_ric =
+            get_leg_state_at_time(planned.leg, chief_sample.elapsed_s, planned.propagator)
+                .map_err(|source| ValidationError::PlannedState {
+                    leg_index: planned.leg_index,
+                    source,
+                })?
+                .ric;
 
         let pos_err = (numerical_ric.position_ric_km - analytical_ric.position_ric_km).norm();
         let vel_err =
             (numerical_ric.velocity_ric_km_s - analytical_ric.velocity_ric_km_s).norm();
 
-        // Skip t=0 sample from safety: at the maneuver instant, positions
-        // haven't separated yet -- distance is physically meaningless
-        // (consistent with monte_carlo/execution.rs).
-        if idx > 0 {
-            safety_pairs.push(ChiefDeputySnapshot {
-                elapsed_s: elapsed,
-                chief: chief_sample.state,
-                deputy: deputy_sample.state,
-            });
-        }
-        let post_cola = cola_split_index.is_some_and(|split| idx >= split);
         points.push(ValidationPoint {
             elapsed_s: elapsed,
             analytical_ric,
             numerical_ric,
             position_error_km: pos_err,
             velocity_error_km_s: vel_err,
-            post_cola,
+            post_cola: flown.split_index.is_some_and(|split| idx >= split),
         });
 
         // Collect eclipse samples for validation
@@ -123,33 +123,7 @@ pub(super) fn build_leg_comparison_points(
             }
         }
     }
-    Ok(LegComparisonOutput {
-        points,
-        safety_pairs,
-        eclipse_samples,
-    })
-}
-
-/// Propagate chief and deputy through a single leg in parallel via rayon.
-///
-/// Thin wrapper over [`propagate_leg`] with `burn = None`. Preserved as a
-/// helper for call sites that do not need the COLA split. Applies the leg's
-/// departure impulse to the deputy and returns both trajectories as tuples.
-///
-/// # Invariants
-/// - `chief_state` and `deputy_state` must represent valid orbits.
-/// - `almanac` must contain required frames and force models.
-///
-/// # Errors
-/// - [`ValidationError`] if impulse application, dynamics setup, or propagation fails.
-pub(super) fn propagate_leg_parallel(
-    chief_state: &StateVector,
-    deputy_state: &StateVector,
-    leg: &ManeuverLeg,
-    ctx: &LegPropagationCtx<'_>,
-) -> Result<(Vec<TimedState>, Vec<TimedState>), ValidationError> {
-    let out = propagate_leg(chief_state, deputy_state, leg, None, ctx)?;
-    Ok((out.chief_results, out.deputy_results))
+    Ok(LegComparisonOutput { points, eclipse_samples })
 }
 
 /// Optional mid-leg burn insertion point for [`propagate_leg`].
@@ -176,9 +150,26 @@ pub(super) struct LegPropOutput {
     pub(super) chief_results: Vec<TimedState>,
     /// Deputy ECI states sampled across the leg (single or two segments).
     pub(super) deputy_results: Vec<TimedState>,
+    /// Whether each sample is one of the requested `samples_per_leg`. The
+    /// others only serve to find the closest distance between those.
+    pub(super) reported: Vec<bool>,
     /// Index of the first post-split sample when `burn` was `Some`; `None`
     /// otherwise.
     pub(super) split_index: Option<usize>,
+}
+
+impl LegPropOutput {
+    /// All samples as chief/deputy pairs, timed from mission start.
+    pub(super) fn snapshots(&self, leg_start_s: f64) -> Vec<ChiefDeputySnapshot> {
+        pair_samples(&self.chief_results, &self.deputy_results, leg_start_s)
+    }
+}
+
+/// One coast without burns, flown by both spacecraft.
+struct SegmentOutput {
+    chief_results: Vec<TimedState>,
+    deputy_results: Vec<TimedState>,
+    reported: Vec<bool>,
 }
 
 /// Propagate chief and deputy through a single segment in parallel.
@@ -186,19 +177,24 @@ pub(super) struct LegPropOutput {
 /// Internal helper used by [`propagate_leg`] for each of the 1 or 2 nyx
 /// segments in a leg. Takes pre-built dynamics so the caller can reuse them
 /// across segments.
+///
+/// Flies a multiple of `n_samples` when those are too far apart to find the
+/// closest distance between them. With `n_samples = 0` only the end of the
+/// segment is reported.
 fn propagate_segment_parallel(
     chief_state: &StateVector,
     deputy_state: &StateVector,
     duration_s: f64,
     n_samples: u32,
     ctx: &LegPropagationCtx<'_>,
-) -> Result<(Vec<TimedState>, Vec<TimedState>), ValidationError> {
+) -> Result<SegmentOutput, ValidationError> {
+    let SamplePlan { n_flown, reported } = sample_plan(chief_state, duration_s, n_samples);
     let (chief_result, deputy_result) = rayon::join(
         || -> Result<Vec<TimedState>, ValidationError> {
             Ok(nyx_propagate_segment(
                 chief_state,
                 duration_s,
-                n_samples,
+                n_flown,
                 ctx.chief_config,
                 ctx.dynamics.clone(),
                 ctx.almanac,
@@ -208,21 +204,24 @@ fn propagate_segment_parallel(
             Ok(nyx_propagate_segment(
                 deputy_state,
                 duration_s,
-                n_samples,
+                n_flown,
                 ctx.deputy_config,
                 ctx.dynamics.clone(),
                 ctx.almanac,
             )?)
         },
     );
-    Ok((chief_result?, deputy_result?))
+    Ok(SegmentOutput {
+        chief_results: chief_result?,
+        deputy_results: deputy_result?,
+        reported,
+    })
 }
 
 /// Propagate a leg with optional mid-leg sampling split and optional impulse.
 ///
 /// When `burn` is `None`: single uniform segment of `samples_per_leg` samples
-/// over `leg.tof_s`, step = `leg.tof_s / samples_per_leg`. Equivalent to the
-/// pre-unification [`propagate_leg_parallel`] behavior.
+/// over `leg.tof_s`, step = `leg.tof_s / samples_per_leg`.
 ///
 /// When `burn` is `Some`: sampling is split at `burn.elapsed_s`. `n1` is the
 /// smallest integer such that `n1 * step_s >= burn.elapsed_s`;
@@ -255,9 +254,8 @@ pub(super) fn propagate_leg(
         apply_impulse(deputy_state, chief_state, &leg.departure_maneuver.dv_ric_km_s)?;
 
     let Some(burn) = burn else {
-        // No split: single uniform segment, exactly matches the old
-        // `propagate_leg_parallel` behavior.
-        let (chief_results, deputy_results) = propagate_segment_parallel(
+        // No split: single uniform segment.
+        let segment = propagate_segment_parallel(
             chief_state,
             &deputy_post_departure,
             leg.tof_s,
@@ -265,8 +263,9 @@ pub(super) fn propagate_leg(
             ctx,
         )?;
         return Ok(LegPropOutput {
-            chief_results,
-            deputy_results,
+            chief_results: segment.chief_results,
+            deputy_results: segment.deputy_results,
+            reported: segment.reported,
             split_index: None,
         });
     };
@@ -278,7 +277,7 @@ pub(super) fn propagate_leg(
         leg.tof_s,
     );
 
-    // Split-sample allocation: identical to the old propagate_leg_with_cola.
+    // Split-sample allocation.
     // n1 is the smallest integer such that n1 * step_s >= burn.elapsed_s;
     // n2 is the remainder (min 1). Stays in u32 domain -- no f64->integer cast.
     let step_s = leg.tof_s / f64::from(ctx.samples_per_leg);
@@ -288,7 +287,7 @@ pub(super) fn propagate_leg(
     let n2 = ctx.samples_per_leg.saturating_sub(n1).max(1);
 
     // Segment 1: [0, burn.elapsed_s] -- chief/deputy in parallel.
-    let (chief_seg1, deputy_seg1) = propagate_segment_parallel(
+    let seg1 = propagate_segment_parallel(
         chief_state,
         &deputy_post_departure,
         burn.elapsed_s,
@@ -296,11 +295,11 @@ pub(super) fn propagate_leg(
         ctx,
     )?;
 
-    let chief_at_split = chief_seg1
+    let chief_at_split = seg1.chief_results
         .last()
         .ok_or(ValidationError::EmptyTrajectory)?
         .state;
-    let deputy_at_split = deputy_seg1
+    let deputy_at_split = seg1.deputy_results
         .last()
         .ok_or(ValidationError::EmptyTrajectory)?
         .state;
@@ -313,7 +312,7 @@ pub(super) fn propagate_leg(
 
     // Segment 2: [burn.elapsed_s, tof_s] -- chief/deputy in parallel.
     let remaining_s = leg.tof_s - burn.elapsed_s;
-    let (chief_seg2, deputy_seg2) = propagate_segment_parallel(
+    let seg2 = propagate_segment_parallel(
         &chief_at_split,
         &deputy_seg2_start,
         remaining_s,
@@ -322,23 +321,22 @@ pub(super) fn propagate_leg(
     )?;
 
     // Merge segments: adjust segment 2 elapsed times to leg-local.
-    let split_index = chief_seg1.len();
-    let mut chief_results = chief_seg1;
-    chief_results.reserve(chief_seg2.len());
-    for mut s in chief_seg2 {
-        s.elapsed_s += burn.elapsed_s;
-        chief_results.push(s);
-    }
-    let mut deputy_results = deputy_seg1;
-    deputy_results.reserve(deputy_seg2.len());
-    for mut s in deputy_seg2 {
-        s.elapsed_s += burn.elapsed_s;
-        deputy_results.push(s);
-    }
+    let split_index = seg1.chief_results.len();
+    let to_leg_time = |mut sample: TimedState| {
+        sample.elapsed_s += burn.elapsed_s;
+        sample
+    };
+    let mut chief_results = seg1.chief_results;
+    chief_results.extend(seg2.chief_results.into_iter().map(to_leg_time));
+    let mut deputy_results = seg1.deputy_results;
+    deputy_results.extend(seg2.deputy_results.into_iter().map(to_leg_time));
+    let mut reported = seg1.reported;
+    reported.extend(seg2.reported);
 
     Ok(LegPropOutput {
         chief_results,
         deputy_results,
+        reported,
         split_index: Some(split_index),
     })
 }
@@ -346,8 +344,7 @@ pub(super) fn propagate_leg(
 /// Shared context for per-leg nyx propagation.
 ///
 /// Groups the sampling density, spacecraft properties, and almanac that
-/// are threaded through the per-leg propagators ([`propagate_leg`],
-/// [`propagate_leg_parallel`], [`propagate_leg_with_cola`]) and the
+/// are threaded through [`propagate_leg`] by the main validation loop and the
 /// pre-COLA safety pass (`compute_pre_cola_safety`), avoiding parameter
 /// sprawl.
 pub(in crate::validation) struct LegPropagationCtx<'a> {
@@ -363,95 +360,25 @@ pub(in crate::validation) struct LegPropagationCtx<'a> {
     pub(in crate::validation) dynamics: &'a SpacecraftDynamics,
 }
 
-/// Output from propagating a single leg with a mid-coast COLA impulse.
-pub(super) struct ColaLegOutput {
-    /// Chief ECI states sampled across both segments.
-    pub(super) chief_results: Vec<TimedState>,
-    /// Deputy ECI states sampled across both segments.
-    pub(super) deputy_results: Vec<TimedState>,
-    /// Index in results where post-COLA samples begin.
-    pub(super) cola_split_index: usize,
-}
-
-/// Propagate a single leg with a mid-coast COLA impulse.
-///
-/// Thin wrapper over [`propagate_leg`] with `burn = Some({ elapsed_s,
-/// impulse = Some(dv) })`. The unified `propagate_leg` handles the two-segment
-/// split, parallel propagation, and impulse application; this wrapper just
-/// repackages the output into the existing [`ColaLegOutput`] shape.
-///
-/// # Errors
-/// Returns [`ValidationError`] if dynamics setup, propagation, or impulse application fails.
-pub(super) fn propagate_leg_with_cola(
-    chief_state: &StateVector,
-    deputy_state: &StateVector,
-    leg: &ManeuverLeg,
-    cola: &ColaBurn,
-    ctx: &LegPropagationCtx<'_>,
-) -> Result<ColaLegOutput, ValidationError> {
-    let burn = MidLegBurn {
-        elapsed_s: cola.elapsed_s,
-        impulse_dv_ric_km_s: Some(cola.dv_ric_km_s),
-    };
-    let out = propagate_leg(chief_state, deputy_state, leg, Some(&burn), ctx)?;
-    Ok(ColaLegOutput {
-        chief_results: out.chief_results,
-        deputy_results: out.deputy_results,
-        cola_split_index: out.split_index.ok_or(ValidationError::EmptyTrajectory)?,
-    })
-}
-
-/// Compute the minimum chief-deputy distance in the post-COLA segment.
-///
-/// Iterates ECI position pairs from `cola_split_index` onward and returns
-/// `min(||r_deputy_eci - r_chief_eci||)`. Returns `None` if no post-COLA
-/// samples exist or if `cola_split_index` is out of bounds.
-///
-/// The Euclidean norm is frame-invariant, so ECI distance equals RIC distance —
-/// no frame conversion is needed.
-///
-/// # Arguments
-///
-/// * `chief_results` — Chief ECI trajectory samples for the leg
-/// * `deputy_results` — Deputy ECI trajectory samples for the leg (must be
-///   same length as `chief_results`; samples are time-aligned by index)
-/// * `cola_split_index` — Index of the first post-COLA sample
-fn compute_post_cola_min_distance(
-    chief_results: &[TimedState],
-    deputy_results: &[TimedState],
-    cola_split_index: usize,
-) -> Option<f64> {
-    let chief_post = chief_results.get(cola_split_index..)?;
-    let deputy_post = deputy_results.get(cola_split_index..)?;
-
-    if chief_post.is_empty() {
-        return None;
-    }
-
-    chief_post
-        .iter()
-        .zip(deputy_post.iter())
-        .map(|(c, d)| (d.state.position_eci_km - c.state.position_eci_km).norm())
-        .reduce(f64::min)
-}
-
 /// Record COLA effectiveness for a leg that had a COLA burn injected.
 ///
-/// Computes the post-COLA minimum distance from propagation results and pushes
-/// a [`ColaEffectivenessEntry`] comparing against the analytical prediction.
+/// Finds the closest distance after the burn and pushes a
+/// [`ColaEffectivenessEntry`] comparing it against the analytical prediction.
+/// Does nothing for a leg without a burn.
 ///
 /// # Invariants
-/// - `out` must contain results from a COLA-split propagation (two segments)
 /// - `cola.analytical_maneuvers` may be empty (produces `None` for the analytical field)
 pub(super) fn collect_cola_effectiveness(
-    out: &ColaLegOutput,
+    out: &LegPropOutput,
     leg_idx: usize,
     cola: &ColaValidationInput,
     effectiveness: &mut Vec<ColaEffectivenessEntry>,
 ) {
-    if let Some(nyx_min) = compute_post_cola_min_distance(
-        &out.chief_results, &out.deputy_results, out.cola_split_index,
-    ) {
+    let Some(split_index) = out.split_index else {
+        return;
+    };
+    let after_burn = out.snapshots(0.0).split_off(split_index);
+    if let Some(nyx_min) = min_distance_3d_km(&after_burn) {
         let analytical = cola.analytical_maneuvers.iter().find(|m| m.leg_index == leg_idx);
         effectiveness.push(ColaEffectivenessEntry {
             leg_index: leg_idx,
@@ -471,102 +398,16 @@ mod tests {
         TEST_F64_EPOCH_NOISE_S, TEST_F64_POSITION_NOISE_KM, TEST_INTEGRATOR_RESTART_TOL_KM,
     };
 
-    use crate::nyx_bridge::TimedState;
     use rpo_core::test_helpers::{iss_like_elements, test_epoch};
-    use rpo_core::types::state::StateVector;
     use rpo_core::types::SpacecraftConfig;
 
     use crate::validation::test_scenario;
 
     // =========================================================================
-    // Post-COLA Minimum Distance Extraction Tests
-    // =========================================================================
-
-    /// Build a `TimedState` with the given ECI position (km) and elapsed time (s).
-    fn make_timed_state(elapsed_s: f64, position_eci_km: Vector3<f64>) -> TimedState {
-        TimedState {
-            elapsed_s,
-            state: StateVector {
-                epoch: rpo_core::test_helpers::test_epoch(),
-                position_eci_km,
-                velocity_eci_km_s: Vector3::zeros(),
-            },
-        }
-    }
-
-    #[test]
-    fn post_cola_min_distance_basic() {
-        // Chief at origin, deputy at varying distances
-        let chief: Vec<TimedState> = (0..10)
-            .map(|i| make_timed_state(f64::from(i) * 100.0, Vector3::zeros()))
-            .collect();
-
-        // Deputy: pre-COLA far away, post-COLA closer with known minimum
-        let mut deputy: Vec<TimedState> = Vec::with_capacity(10);
-        for i in 0..5 {
-            // Pre-COLA: 10 km away
-            deputy.push(make_timed_state(
-                f64::from(i) * 100.0,
-                Vector3::new(10.0, 0.0, 0.0),
-            ));
-        }
-        // Post-COLA: distances [3.0, 1.5, 0.8, 2.0, 4.0] km
-        let post_cola_distances = [3.0, 1.5, 0.8, 2.0, 4.0];
-        for (j, &d) in post_cola_distances.iter().enumerate() {
-            deputy.push(make_timed_state(
-                f64::from(5_u32 + u32::try_from(j).unwrap()) * 100.0,
-                Vector3::new(d, 0.0, 0.0),
-            ));
-        }
-
-        let cola_split_index = 5;
-        let min_dist = super::compute_post_cola_min_distance(&chief, &deputy, cola_split_index);
-        assert!(min_dist.is_some(), "should have post-COLA samples");
-
-        let expected_min = 0.8;
-        let actual = min_dist.unwrap();
-        assert!(
-            (actual - expected_min).abs() < TEST_F64_POSITION_NOISE_KM,
-            "min distance should be {expected_min}, got {actual}",
-        );
-    }
-
-    #[test]
-    fn post_cola_min_distance_empty_returns_none() {
-        let chief = vec![make_timed_state(0.0, Vector3::zeros())];
-        let deputy = vec![make_timed_state(0.0, Vector3::new(5.0, 0.0, 0.0))];
-
-        // cola_split_index at end of array — no post-COLA samples
-        let result = super::compute_post_cola_min_distance(&chief, &deputy, 1);
-        assert!(result.is_none(), "should return None when no post-COLA samples");
-    }
-
-    #[test]
-    fn post_cola_min_distance_3d_norm() {
-        // Verify 3D norm computation (not just x-component)
-        let chief = vec![
-            make_timed_state(0.0, Vector3::zeros()),
-            make_timed_state(100.0, Vector3::zeros()),
-        ];
-        let deputy = vec![
-            make_timed_state(0.0, Vector3::new(10.0, 0.0, 0.0)),
-            make_timed_state(100.0, Vector3::new(0.3, 0.4, 0.0)), // norm = 0.5
-        ];
-
-        let min_dist = super::compute_post_cola_min_distance(&chief, &deputy, 1);
-        assert!(min_dist.is_some());
-        let actual = min_dist.unwrap();
-        assert!(
-            (actual - 0.5).abs() < TEST_F64_POSITION_NOISE_KM,
-            "3D norm should be 0.5, got {actual}",
-        );
-    }
-
-    // =========================================================================
     // COLA Two-Segment Propagation Tests (require nyx)
     // =========================================================================
 
-    /// COLA sample-split fraction for `propagate_leg_with_cola_sample_split`,
+    /// COLA sample-split fraction for `propagate_leg_burn_sample_split`,
     /// expressed as an integer percentage so the expected split count can be
     /// computed with pure integer arithmetic (no f64 → usize cast).
     /// The synthetic COLA fires at this fraction of the way through the leg.
@@ -576,20 +417,20 @@ mod tests {
     /// +/-5 samples of slop for discrete step rounding inside the nyx sampler.
     const COLA_SAMPLE_SPLIT_SLOP: usize = 5;
 
-    /// Upper-bound slop on total samples returned by `propagate_leg_with_cola`: the
+    /// Upper-bound slop on total samples returned by `propagate_leg` with a burn: the
     /// nyx sampler may emit up to 4 extra points for endpoint inclusion across the
     /// two segments, so the total can exceed `samples_per_leg` by at most this many.
     const COLA_TOTAL_SAMPLE_SLOP: usize = 4;
 
     /// Two-segment propagation with zero COLA delta-v should produce the same
-    /// trajectory as single-segment `propagate_leg_parallel` within tolerance.
+    /// trajectory as single-segment propagation within tolerance.
     ///
-    /// This is the fundamental invariant of `propagate_leg_with_cola`: when
+    /// This is the fundamental invariant of `propagate_leg` with a burn: when
     /// the COLA impulse is zero, splitting the leg into two segments and
     /// re-joining should not alter the trajectory beyond floating-point noise.
     #[test]
     #[ignore = "requires MetaAlmanac (network on first run)"]
-    fn propagate_leg_with_cola_zero_dv_matches_single_segment() {
+    fn propagate_leg_zero_dv_burn_matches_single_segment() {
         use rpo_core::mission::config::MissionConfig;
         use rpo_core::mission::types::Waypoint;
         use rpo_core::propagation::propagator::PropagationModel;
@@ -636,32 +477,32 @@ mod tests {
         );
 
         // Single-segment baseline (no COLA).
-        let (chief_baseline, deputy_baseline) = super::propagate_leg_parallel(
+        let baseline = super::propagate_leg(
             &ctx.chief_state,
             &ctx.deputy_state,
             leg,
+            None,
             &leg_ctx,
         )
         .expect("baseline propagation should succeed");
 
         // Two-segment with zero COLA delta-v at mid-leg.
-        let zero_cola = super::super::cola::ColaBurn {
-            leg_index: 0,
+        let zero_cola = super::MidLegBurn {
             elapsed_s: leg.tof_s * 0.5,
-            dv_ric_km_s: Vector3::zeros(),
+            impulse_dv_ric_km_s: Some(Vector3::zeros()),
         };
-        let cola_out = super::propagate_leg_with_cola(
+        let cola_out = super::propagate_leg(
             &ctx.chief_state,
             &ctx.deputy_state,
             leg,
-            &zero_cola,
+            Some(&zero_cola),
             &leg_ctx,
         )
         .expect("COLA propagation should succeed");
 
-        let chief_final_baseline = &chief_baseline.last().unwrap().state;
+        let chief_final_baseline = &baseline.chief_results.last().unwrap().state;
         let chief_final_cola = &cola_out.chief_results.last().unwrap().state;
-        let deputy_final_baseline = &deputy_baseline.last().unwrap().state;
+        let deputy_final_baseline = &baseline.deputy_results.last().unwrap().state;
         let deputy_final_cola = &cola_out.deputy_results.last().unwrap().state;
 
         let chief_pos_diff =
@@ -681,12 +522,12 @@ mod tests {
         );
     }
 
-    /// Verify sample allocation in `propagate_leg_with_cola` produces
+    /// Verify sample allocation in `propagate_leg` with a burn produces
     /// approximately `samples_per_leg` total samples split proportionally
     /// across the two segments.
     #[test]
     #[ignore = "requires MetaAlmanac (network on first run)"]
-    fn propagate_leg_with_cola_sample_split() {
+    fn propagate_leg_burn_sample_split() {
         use rpo_core::mission::config::MissionConfig;
         use rpo_core::mission::types::Waypoint;
         use rpo_core::propagation::propagator::PropagationModel;
@@ -733,22 +574,23 @@ mod tests {
         );
 
         // COLA fires at COLA_SAMPLE_PERCENT % of the leg tof.
-        let cola = super::super::cola::ColaBurn {
-            leg_index: 0,
+        let cola = super::MidLegBurn {
             elapsed_s: leg.tof_s * f64::from(COLA_SAMPLE_PERCENT) / 100.0,
-            dv_ric_km_s: Vector3::new(0.0, 0.001, 0.0),
+            impulse_dv_ric_km_s: Some(Vector3::new(0.0, 0.001, 0.0)),
         };
-        let out = super::propagate_leg_with_cola(
+        let out = super::propagate_leg(
             &ctx.chief_state,
             &ctx.deputy_state,
             leg,
-            &cola,
+            Some(&cola),
             &leg_ctx,
         )
         .expect("COLA propagation should succeed");
 
-        let n1 = out.cola_split_index;
-        let n_total = out.chief_results.len();
+        // Extra samples may be flown between the requested ones.
+        let split = out.split_index.expect("burn Some => split_index Some");
+        let n1 = out.reported[..split].iter().filter(|r| **r).count();
+        let n_total = out.reported.iter().filter(|r| **r).count();
 
         let samples_usize = usize::try_from(DEFAULT_VALIDATION_SAMPLES_PER_LEG).unwrap();
         assert!(

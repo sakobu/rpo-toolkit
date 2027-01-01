@@ -7,23 +7,22 @@ use anise::constants::frames::EARTH_J2000 as ANISE_EARTH_J2000;
 use anise::prelude::Almanac;
 use nyx_space::md::prelude::SpacecraftDynamics;
 
-use rpo_core::mission::safety::analyze_trajectory_safety;
 use rpo_core::mission::types::{
-    ColaEffectivenessEntry, ManeuverLeg, TransferValidation, ValidationReport, WaypointMission,
+    ColaEffectivenessEntry, SafetyMetrics, TransferValidation, ValidationReport, WaypointMission,
 };
+use rpo_core::propagation::propagator::PropagationModel;
 use rpo_core::types::{SpacecraftConfig, StateVector};
 
 use super::super::eclipse::{build_eclipse_validation, EclipseSample};
 use super::super::errors::ValidationError;
 use super::super::statistics::{compute_leg_summaries, compute_report_statistics};
 use super::super::transfer::{validate_transfer, TransferFlightCtx, TransferLeg};
-use super::cola::{ColaBurn, ColaValidationInput};
+use super::cola::ColaValidationInput;
 use super::leg::{
     advance_leg_states, build_leg_comparison_points, collect_cola_effectiveness,
-    propagate_leg, propagate_leg_parallel, propagate_leg_with_cola, LegPropagationCtx,
-    MidLegBurn,
+    propagate_leg, LegPropagationCtx, MidLegBurn, PlannedLegCtx,
 };
-use crate::nyx_bridge::{build_nyx_safety_states, ChiefDeputySnapshot, NyxBridgeError};
+use crate::nyx_bridge::{FlownSafetySamples, NyxBridgeError};
 
 /// Configuration for nyx full-physics validation.
 ///
@@ -48,12 +47,15 @@ pub struct ValidationConfig {
 ///
 /// # Invariants
 /// - `mission.legs` must be non-empty.
+/// - `propagator` must be the one `mission` was planned with.
 /// - `chief_initial` and `deputy_initial` must be valid bound ECI states.
 /// - `almanac` must contain Earth frame data and planetary ephemerides.
 /// - `dynamics` must be built from the same `almanac`.
 pub struct ValidationPipelineCtx<'a> {
     /// Analytical waypoint mission to validate.
     pub mission: &'a WaypointMission,
+    /// Propagation model the mission was planned with.
+    pub propagator: &'a PropagationModel,
     /// Far-field transfer that leads to the mission start, if there is one.
     pub transfer: Option<&'a TransferLeg>,
     /// Chief ECI state at mission start.
@@ -111,14 +113,11 @@ fn compute_pre_cola_safety(
     deputy_initial: &StateVector,
     cola: &ColaValidationInput,
     ctx: &LegPropagationCtx<'_>,
-) -> Result<rpo_core::mission::types::SafetyMetrics, ValidationError> {
-    let estimated_samples = ctx.samples_per_leg as usize // u32 → usize: always safe (usize ≥ 32 bits)
-        * mission.legs.len();
+) -> Result<SafetyMetrics, ValidationError> {
     let mut chief = *chief_initial;
     let mut deputy = *deputy_initial;
     let mut cumulative = 0.0_f64;
-    let mut safety_pairs: Vec<ChiefDeputySnapshot> =
-        Vec::with_capacity(estimated_samples);
+    let mut safety_samples = FlownSafetySamples::default();
 
     for (leg_idx, leg) in mission.legs.iter().enumerate() {
         // Match the sampling split of the post-COLA path when a burn exists
@@ -133,19 +132,7 @@ fn compute_pre_cola_safety(
 
         let out = propagate_leg(&chief, &deputy, leg, burn.as_ref(), ctx)?;
 
-        // Collect safety pairs inline (skip t=0, matching
-        // build_leg_comparison_points).
-        for (idx, (c, d)) in
-            out.chief_results.iter().zip(out.deputy_results.iter()).enumerate()
-        {
-            if idx > 0 {
-                safety_pairs.push(ChiefDeputySnapshot {
-                    elapsed_s: cumulative + c.elapsed_s,
-                    chief: c.state,
-                    deputy: d.state,
-                });
-            }
-        }
+        safety_samples.push_leg(out.snapshots(cumulative), &out.reported);
 
         (chief, deputy) = advance_leg_states(
             &out.chief_results,
@@ -155,38 +142,7 @@ fn compute_pre_cola_safety(
         cumulative += leg.tof_s;
     }
 
-    let states = build_nyx_safety_states(&safety_pairs)?;
-    let mut safety = analyze_trajectory_safety(&states)?;
-    assign_safety_leg_indices(&mut safety, &mission.legs);
-    Ok(safety)
-}
-
-/// Assign correct leg indices to the safety minimum-distance fields.
-///
-/// [`analyze_trajectory_safety`] processes a flat trajectory and always leaves
-/// leg indices at 0. This function derives the correct leg index from elapsed
-/// time and the per-leg durations.
-fn assign_safety_leg_indices(
-    safety: &mut rpo_core::mission::types::SafetyMetrics,
-    legs: &[ManeuverLeg],
-) {
-    let mut found_3d = false;
-    let mut found_rc = false;
-    let mut cumulative = 0.0_f64;
-    for (i, leg) in legs.iter().enumerate() {
-        cumulative += leg.tof_s;
-        if !found_3d && safety.operational.min_3d_elapsed_s <= cumulative {
-            safety.operational.min_3d_leg_index = i;
-            found_3d = true;
-        }
-        if !found_rc && safety.operational.min_rc_elapsed_s <= cumulative {
-            safety.operational.min_rc_leg_index = i;
-            found_rc = true;
-        }
-        if found_3d && found_rc {
-            break;
-        }
-    }
+    Ok(safety_samples.metrics(&safety_samples.reported_states()?)?)
 }
 
 /// Fly the far-field transfer, if the mission has one.
@@ -218,9 +174,10 @@ fn check_transfer(
 ///
 /// # Algorithm
 /// 1. For each leg: propagate chief through nyx, apply departure delta-v to deputy,
-///    propagate deputy through nyx, sample and compare RIC states.
+///    propagate deputy through nyx, sample, and compare each RIC state with the
+///    plan at the same time.
 /// 2. At leg boundaries: apply arrival delta-v, advance to next leg.
-/// 3. Build safety states from accumulated chief/deputy pairs.
+/// 3. Find the closest distances on the flown path, between samples as well.
 /// 4. Compute aggregate statistics and return report.
 ///
 /// # Invariants
@@ -243,6 +200,7 @@ pub fn validate_mission_nyx(
 ) -> Result<ValidationReport, ValidationError> {
     let ValidationPipelineCtx {
         mission,
+        propagator,
         transfer: _,
         chief_initial,
         deputy_initial,
@@ -262,18 +220,10 @@ pub fn validate_mission_nyx(
     let mut leg_points = Vec::with_capacity(mission.legs.len());
     let mut cola_effectiveness: Vec<ColaEffectivenessEntry> =
         Vec::with_capacity(cola.burns.len());
-    let estimated_total_samples = config.samples_per_leg as usize // u32 → usize: always safe (usize ≥ 32 bits)
-        * mission.legs.len();
-    let mut safety_pairs: Vec<ChiefDeputySnapshot> =
-        Vec::with_capacity(estimated_total_samples);
-    let eclipse_enabled = mission.eclipse.is_some();
-    let mut eclipse_samples: Vec<EclipseSample> = if eclipse_enabled {
-        Vec::with_capacity(estimated_total_samples)
-    } else {
-        Vec::new()
-    };
+    let mut safety_samples = FlownSafetySamples::default();
+    let mut eclipse_samples: Vec<EclipseSample> = Vec::new();
 
-    let earth_frame = lookup_earth_frame(almanac, eclipse_enabled)?;
+    let earth_frame = lookup_earth_frame(almanac, mission.eclipse.is_some())?;
 
     let ctx = LegPropagationCtx {
         samples_per_leg: config.samples_per_leg,
@@ -297,46 +247,33 @@ pub fn validate_mission_nyx(
     };
 
     for (leg_idx, leg) in mission.legs.iter().enumerate() {
-        let primary_cola: Option<&ColaBurn> = cola.burns.iter().find(|c| c.leg_index == leg_idx);
+        let burn = cola.burns.iter().find(|c| c.leg_index == leg_idx).map(|c| MidLegBurn {
+            elapsed_s: c.elapsed_s,
+            impulse_dv_ric_km_s: Some(c.dv_ric_km_s),
+        });
+        let flown = propagate_leg(&chief_state, &deputy_state, leg, burn.as_ref(), &ctx)?;
+        collect_cola_effectiveness(&flown, leg_idx, cola, &mut cola_effectiveness);
 
-        let (chief_results, deputy_results, cola_split) = if let Some(burn) = primary_cola {
-            let out = propagate_leg_with_cola(
-                &chief_state, &deputy_state, leg, burn, &ctx,
-            )?;
-            collect_cola_effectiveness(
-                &out, leg_idx, cola, &mut cola_effectiveness,
-            );
-            (out.chief_results, out.deputy_results, Some(out.cola_split_index))
-        } else {
-            let (c, d) = propagate_leg_parallel(
-                &chief_state, &deputy_state, leg, &ctx,
-            )?;
-            (c, d, None)
+        let planned = PlannedLegCtx {
+            leg,
+            leg_index: leg_idx,
+            propagator,
+            start_s: cumulative_time,
         };
-
-        // Build comparison points for this leg
-        let leg_output = build_leg_comparison_points(
-            &chief_results,
-            &deputy_results,
-            &leg.trajectory,
-            cumulative_time,
-            earth_frame,
-            almanac,
-            cola_split,
-        )?;
-        safety_pairs.extend(leg_output.safety_pairs);
+        let leg_output = build_leg_comparison_points(&flown, &planned, earth_frame, almanac)?;
         eclipse_samples.extend(leg_output.eclipse_samples);
         leg_points.push(leg_output.points);
+        safety_samples.push_leg(flown.snapshots(cumulative_time), &flown.reported);
 
-        (chief_state, deputy_state) =
-            advance_leg_states(&chief_results, &deputy_results, &leg.arrival_maneuver.dv_ric_km_s)?;
+        (chief_state, deputy_state) = advance_leg_states(
+            &flown.chief_results,
+            &flown.deputy_results,
+            &leg.arrival_maneuver.dv_ric_km_s,
+        )?;
         cumulative_time += leg.tof_s;
     }
 
-    // Compute safety from nyx trajectory and assign correct leg indices.
-    let nyx_safety_states = build_nyx_safety_states(&safety_pairs)?;
-    let mut numerical_safety = analyze_trajectory_safety(&nyx_safety_states)?;
-    assign_safety_leg_indices(&mut numerical_safety, &mission.legs);
+    let numerical_safety = safety_samples.metrics(&safety_samples.reported_states()?)?;
 
     // Compute eclipse validation if eclipse data is present
     let eclipse_validation = mission.eclipse.as_ref().and_then(|eclipse_data| {
@@ -400,6 +337,78 @@ mod tests {
     /// When the J2-only error is below this threshold, the improvement ratio
     /// is numerically meaningless (division by near-zero). Skip the diagnostic.
     const IMPROVEMENT_RATIO_GUARD_KM: f64 = 1e-10;
+
+    /// Agreement between runs that differ only in how many samples they report.
+    /// They integrate the same motion with different step boundaries and
+    /// interpolate about 1 mm off at most; 1 cm leaves margin for both.
+    const SAMPLING_INDEPENDENCE_TOL_KM: f64 = 1.0e-5;
+
+    /// The closest distances and the position error at a given time are facts
+    /// about the flight. They must not depend on `samples_per_leg`, also when it
+    /// does not divide the planner's trajectory steps.
+    #[test]
+    #[ignore = "requires MetaAlmanac (network on first run)"]
+    fn results_do_not_depend_on_sampling() {
+        use test_scenario::{
+            iss_formation_roe, plan_mission, validate_planned, PlanAndValidateInput,
+            ValidationContext,
+        };
+
+        let ctx = ValidationContext::iss_with_formation(&iss_formation_roe(0.3, -0.2, 0.2, 0.0));
+        let period = ctx.chief_elements.period().unwrap();
+        let waypoint = |r, i, c| Waypoint {
+            position_ric_km: Vector3::new(r, i, c),
+            velocity_ric_km_s: Some(Vector3::zeros()),
+            tof_s: Some(0.7 * period),
+        };
+        let waypoints = [waypoint(0.5, 2.0, 0.5), waypoint(-0.3, -1.5, 0.2)];
+        let config = MissionConfig::default();
+        let cola = ColaValidationInput::default();
+        let input = |samples_per_leg| PlanAndValidateInput {
+            waypoints: &waypoints,
+            config: &config,
+            propagator: &PropagationModel::J2Stm,
+            chief_config: SpacecraftConfig::SERVICER_500KG,
+            deputy_config: SpacecraftConfig::SERVICER_500KG,
+            samples_per_leg,
+            cola_input: &cola,
+        };
+        let mission = plan_mission(&ctx, &input(1));
+        let reference = validate_planned(&ctx, &mission, &input(330));
+
+        for samples_per_leg in [0_u32, 1, 3, 11, 110] {
+            let report = validate_planned(&ctx, &mission, &input(samples_per_leg));
+            let (found, expected) =
+                (report.numerical_safety.operational, reference.numerical_safety.operational);
+            for (name, a, b) in [
+                ("3D", found.min_distance_3d_km, expected.min_distance_3d_km),
+                ("R/C", found.min_rc_separation_km, expected.min_rc_separation_km),
+            ] {
+                assert!(
+                    (a - b).abs() < SAMPLING_INDEPENDENCE_TOL_KM,
+                    "{name} at {samples_per_leg} samples: {a} km, at 330: {b} km",
+                );
+            }
+
+            let expected_len = usize::try_from(samples_per_leg).unwrap() + 1;
+            for (points, reference_points) in report.leg_points.iter().zip(&reference.leg_points) {
+                assert_eq!(points.len(), expected_len);
+                for p in points {
+                    let same_time = reference_points
+                        .iter()
+                        .find(|q| (q.elapsed_s - p.elapsed_s).abs() < 1.0e-6)
+                        .expect("330 is a multiple of every tested count");
+                    assert!(
+                        (p.position_error_km - same_time.position_error_km).abs()
+                            < SAMPLING_INDEPENDENCE_TOL_KM,
+                        "position error at {} s with {samples_per_leg} samples: {} km, \
+                         with 330: {} km",
+                        p.elapsed_s, p.position_error_km, same_time.position_error_km,
+                    );
+                }
+            }
+        }
+    }
 
     /// Single-leg transfer with nonzero initial ROE and mixed-axis waypoint,
     /// validated against nyx full-physics propagation.
@@ -956,6 +965,7 @@ mod tests {
             .expect("dynamics should build from test almanac");
         let pipeline = crate::validation::ValidationPipelineCtx {
             mission: &mission,
+            propagator: &PropagationModel::J2Stm,
             transfer: None,
             chief_initial: &ctx.chief_state,
             deputy_initial: &ctx.deputy_state,

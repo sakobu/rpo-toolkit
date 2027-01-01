@@ -1,44 +1,6 @@
 //! Aggregate report statistics for validation comparisons.
 
-use nalgebra::Vector3;
-
-use rpo_core::propagation::propagator::PropagatedState;
-use rpo_core::types::RICState;
-
 use rpo_core::mission::types::{LegValidationSummary, ValidationPoint};
-
-/// Find the closest analytical RIC state by elapsed time (nearest-neighbor).
-///
-/// Uses binary search on the time-sorted trajectory for O(log M) lookup.
-/// Falls back to zero RIC if the trajectory is empty. Interpolation error
-/// from nearest-neighbor lookup is ~14m for a 200-step trajectory, well below
-/// expected analytical-vs-numerical divergence.
-pub(super) fn find_closest_analytical_ric(trajectory: &[PropagatedState], elapsed_s: f64) -> RICState {
-    if trajectory.is_empty() {
-        return RICState {
-            position_ric_km: Vector3::zeros(),
-            velocity_ric_km_s: Vector3::zeros(),
-        };
-    }
-
-    // Trajectory is time-sorted by construction; binary search for insertion point
-    let idx = trajectory.partition_point(|s| s.elapsed_s < elapsed_s);
-
-    let best = if idx == 0 {
-        &trajectory[0]
-    } else if idx >= trajectory.len() {
-        &trajectory[trajectory.len() - 1]
-    } else {
-        let before = &trajectory[idx - 1];
-        let after = &trajectory[idx];
-        if (before.elapsed_s - elapsed_s).abs() <= (after.elapsed_s - elapsed_s).abs() {
-            before
-        } else {
-            after
-        }
-    };
-    best.ric
-}
 
 /// Aggregate error statistics from analytical vs numerical trajectory comparison.
 ///

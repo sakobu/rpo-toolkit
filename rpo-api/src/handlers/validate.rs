@@ -4,6 +4,8 @@ use crate::error::ServerError;
 use crate::protocol::{ProgressPhase, PROGRESS_COMPLETE, PROGRESS_EXECUTING, PROGRESS_START};
 use anise::prelude::Almanac;
 use rpo_core::mission::types::{ValidationReport, WaypointMission};
+use rpo_core::pipeline::convert::to_propagation_model;
+use rpo_core::pipeline::types::PropagatorChoice;
 use rpo_core::types::spacecraft::SpacecraftConfig;
 use rpo_core::types::state::StateVector;
 use rpo_nyx::nyx_bridge::build_full_physics_dynamics;
@@ -24,6 +26,8 @@ use super::send_progress;
 pub(crate) struct ValidateJobInput {
     /// Analytical mission to validate against nyx full-physics propagation.
     pub mission: WaypointMission,
+    /// Propagator the mission was planned with.
+    pub propagator: PropagatorChoice,
     /// Far-field transfer that leads to the mission start.
     pub transfer: Option<TransferLeg>,
     /// Chief ECI state at mission start.
@@ -81,8 +85,10 @@ pub(crate) fn handle_validate(
     send_progress(progress_tx, ProgressPhase::Validate, "Running nyx validation...", PROGRESS_EXECUTING);
 
     let dynamics = build_full_physics_dynamics(almanac)?;
+    let propagator = to_propagation_model(&input.propagator);
     let pipeline = ValidationPipelineCtx {
         mission: &input.mission,
+        propagator: &propagator,
         transfer: input.transfer.as_ref(),
         chief_initial: &input.chief_eci,
         deputy_initial: &input.deputy_eci,

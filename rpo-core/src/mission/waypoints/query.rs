@@ -36,18 +36,42 @@ pub fn get_mission_state_at_time(
     let mut t_offset = 0.0;
     for leg in &mission.legs {
         if elapsed_s <= t_offset + leg.tof_s {
-            let local_t = elapsed_s - t_offset;
-            return Ok(Some(propagator.propagate(
-                &leg.post_departure_roe,
-                &leg.departure_chief_mean,
-                leg.departure_maneuver.epoch,
-                local_t,
-            )?));
+            return get_leg_state_at_time(leg, elapsed_s - t_offset, propagator).map(Some);
         }
         t_offset += leg.tof_s;
     }
 
     Ok(None)
+}
+
+/// Evaluate the planned state at a given time into one leg.
+///
+/// Same closed-form evaluation as [`get_mission_state_at_time`], for callers
+/// that already know the leg. At a boundary between two legs this keeps the
+/// velocity on the side of the burn the caller asks for.
+///
+/// # Invariants
+/// - `leg_elapsed_s` must be finite, and within `[0, leg.tof_s]` to be on the leg
+/// - `leg` must have been produced by `solve_leg` or `plan_waypoint_mission`
+///
+/// # Arguments
+/// * `leg` — Maneuver leg to evaluate
+/// * `leg_elapsed_s` — Elapsed time since the departure burn (seconds)
+/// * `propagator` — Propagation model (must match the one used to plan)
+///
+/// # Errors
+/// Returns `PropagationError` if propagation fails (e.g., invalid orbital elements).
+pub fn get_leg_state_at_time(
+    leg: &ManeuverLeg,
+    leg_elapsed_s: f64,
+    propagator: &PropagationModel,
+) -> Result<PropagatedState, PropagationError> {
+    propagator.propagate(
+        &leg.post_departure_roe,
+        &leg.departure_chief_mean,
+        leg.departure_maneuver.epoch,
+        leg_elapsed_s,
+    )
 }
 
 /// Resample a leg's trajectory at a specified number of steps using exact propagation.

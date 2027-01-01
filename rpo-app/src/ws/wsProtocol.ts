@@ -80,6 +80,7 @@ export type ValidateMsg = {
   deputy_eci: StateVector;
   chief_config: SpacecraftConfig;
   deputy_config: SpacecraftConfig;
+  propagator: PropagatorChoiceMsg;
   transfer?: TransferLeg;
   samples_per_leg: number;
   cola_burns?: unknown[];

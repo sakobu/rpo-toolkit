@@ -234,6 +234,7 @@ pub(super) fn validate_planned(
         .expect("dynamics should build from test almanac");
     let pipeline = super::ValidationPipelineCtx {
         mission,
+        propagator: input.propagator,
         transfer: None,
         chief_initial: &ctx.chief_state,
         deputy_initial: &ctx.deputy_state,

@@ -324,6 +324,7 @@ async fn validate_mission_roundtrip() {
         "deputy_eci": serde_json::to_value(transfer.perch_deputy).unwrap(),
         "chief_config": serde_json::to_value(chief_config).unwrap(),
         "deputy_config": serde_json::to_value(deputy_config).unwrap(),
+        "propagator": serde_json::to_value(input.base.propagator).unwrap(),
         "samples_per_leg": 2
     });
 
@@ -486,6 +487,7 @@ async fn cancel_active_validation() {
         "deputy_eci": serde_json::to_value(input.base.deputy).unwrap(),
         "chief_config": serde_json::to_value(chief_config).unwrap(),
         "deputy_config": serde_json::to_value(deputy_config).unwrap(),
+        "propagator": serde_json::to_value(input.base.propagator).unwrap(),
         "samples_per_leg": 2
     });
     ws.send(Message::Text(validate_msg.to_string().into()))
