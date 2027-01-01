@@ -31,25 +31,26 @@ pub(crate) fn require_percentile_stats(
 /// Compute trajectory dispersion envelope from per-sample trajectories.
 ///
 /// For each time index, collects RIC positions across samples and computes
-/// per-axis percentile statistics. Trajectories may have variable length;
-/// time steps with no data are silently skipped.
+/// per-axis percentile statistics. The envelope spans the longest trajectory,
+/// so it covers every leg of the mission and its last entry is the terminal
+/// dispersion that [`compute_covariance_cross_check`] relies on.
 ///
 /// # Invariants
-/// - Returns empty `Vec` if `sample_trajectories` is empty or `n_steps == 0`.
-/// - Each trajectory may be shorter than `n_steps`; steps beyond a
-///   trajectory's length are excluded from that step's statistics.
+/// - Returns empty `Vec` if `summaries` is empty or every trajectory is empty.
+/// - Trajectories may have variable length; steps beyond a trajectory's end
+///   are excluded from that step's statistics.
 pub(crate) fn compute_dispersion_envelope(
     summaries: &[SampleTrajectorySummary],
-    n_steps: u32,
 ) -> Vec<DispersionEnvelope> {
-    if summaries.is_empty() || n_steps == 0 {
-        return Vec::new();
-    }
+    let num_points = summaries
+        .iter()
+        .map(|s| s.positions_ric_km.len())
+        .max()
+        .unwrap_or(0);
 
-    let mut envelopes = Vec::with_capacity(n_steps as usize + 1); // u32 → usize: always safe (usize ≥ 32 bits)
+    let mut envelopes = Vec::with_capacity(num_points);
 
-    for j in 0..=n_steps {
-        let j_idx = j as usize; // u32 → usize: always safe (usize ≥ 32 bits)
+    for j_idx in 0..num_points {
         let mut radial_values: Vec<f64> = Vec::with_capacity(summaries.len());
         let mut intrack_values: Vec<f64> = Vec::with_capacity(summaries.len());
         let mut crosstrack_values: Vec<f64> = Vec::with_capacity(summaries.len());
@@ -385,6 +386,44 @@ mod tests {
             ),
             "all-NaN input should return EmptyEnsemble, got {result:?}"
         );
+    }
+
+    /// The envelope runs to the end of the longest trajectory, and its last
+    /// entry carries the terminal dispersion. Trajectories concatenate all legs,
+    /// so stopping any earlier would drop the later legs.
+    #[test]
+    fn dispersion_envelope_covers_longest_trajectory() {
+        let make_summary = |in_track_km: &[f64]| SampleTrajectorySummary {
+            positions_ric_km: in_track_km
+                .iter()
+                .map(|y| Vector3::new(0.0, *y, 0.0))
+                .collect(),
+            elapsed_s: [100.0, 200.0, 300.0, 400.0][..in_track_km.len()].to_vec(),
+        };
+        let summaries = [
+            make_summary(&[1.0, 1.0, 1.0, 2.0]),
+            make_summary(&[1.0, 1.0, 1.0, 4.0]),
+            make_summary(&[1.0, 1.0]),
+        ];
+
+        let envelope = compute_dispersion_envelope(&summaries);
+
+        let elapsed: Vec<f64> = envelope.iter().map(|e| e.elapsed_s).collect();
+        assert_eq!(elapsed, [100.0, 200.0, 300.0, 400.0]);
+        let terminal = envelope.last().unwrap().in_track_km;
+        assert_eq!(terminal.min.to_bits(), 2.0_f64.to_bits());
+        assert_eq!(terminal.max.to_bits(), 4.0_f64.to_bits());
+    }
+
+    /// No samples, or samples without points, give an empty envelope.
+    #[test]
+    fn dispersion_envelope_empty_input() {
+        let no_points = SampleTrajectorySummary {
+            positions_ric_km: vec![],
+            elapsed_s: vec![],
+        };
+        assert!(compute_dispersion_envelope(&[]).is_empty());
+        assert!(compute_dispersion_envelope(&[no_points]).is_empty());
     }
 
     /// Sigma ratios are computed per-axis: MC `std_dev` / (covariance 3-sigma / 3).

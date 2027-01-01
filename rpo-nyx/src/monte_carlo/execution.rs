@@ -12,8 +12,7 @@ use rpo_core::elements::roe::compute_roe;
 use rpo_core::mission::config::{MissionConfig, SafetyConfig};
 use rpo_core::mission::errors::MissionError;
 use rpo_core::mission::monte_carlo::{
-    EnsembleStatistics, MonteCarloConfig, MonteCarloMode, SampleResult, SpacecraftDispersion,
-    StateDispersion,
+    EnsembleStatistics, MonteCarloMode, SampleResult, SpacecraftDispersion, StateDispersion,
 };
 use rpo_core::mission::monte_carlo::MonteCarloError as CoreMonteCarloError;
 use rpo_core::mission::safety::analyze_trajectory_safety;
@@ -418,7 +417,6 @@ fn retarget_from_dispersed(
 pub(crate) fn collect_ensemble_statistics(
     samples: &[SampleResult],
     summaries: &[SampleTrajectorySummary],
-    config: &MonteCarloConfig,
     total_num_samples: u32,
     safety_config: Option<&SafetyConfig>,
 ) -> Result<EnsembleStatistics, MonteCarloError> {
@@ -512,7 +510,7 @@ pub(crate) fn collect_ensemble_statistics(
     let keepout_violation_rate = f64::from(keepout_violation_count) / n_total_f;
 
     // Dispersion envelope
-    let dispersion_envelope = compute_dispersion_envelope(summaries, config.trajectory_steps);
+    let dispersion_envelope = compute_dispersion_envelope(summaries);
 
     Ok(EnsembleStatistics {
         total_dv_km_s: total_dv_stats,
