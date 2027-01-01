@@ -17,7 +17,7 @@ use rpo_core::pipeline::{compute_transfer, TransferComputationInput, TransferRes
 use rpo_core::propagation::lambert::{LambertConfig, TransferDirection};
 use rpo_core::test_helpers::{far_field_chief, far_field_deputy};
 use rpo_core::types::{SpacecraftConfig, StateVector};
-use rpo_nyx::nyx_bridge::{build_full_physics_dynamics, load_full_almanac, nyx_propagate_segment};
+use rpo_nyx::nyx_bridge::{build_full_physics_dynamics, nyx_propagate_segment, shared_almanac_for_tests};
 
 /// Largest arrival miss when nyx applies J2 about the same axis as the planner,
 /// the J2000 pole (km). Both then solve the same problem, so 1 m covers only the
@@ -85,7 +85,7 @@ fn arrival_miss_km(
 #[test]
 #[ignore = "requires MetaAlmanac (network on first run)"]
 fn transfer_reaches_perch_under_nyx_j2() {
-    let almanac = load_full_almanac().expect("almanac");
+    let almanac = shared_almanac_for_tests();
     let models = [
         ("J2000 pole", j2_dynamics(&almanac, EARTH_J2000), SAME_POLE_MISS_TOL_KM),
         ("pole of date", j2_dynamics(&almanac, IAU_EARTH_FRAME), POLE_OF_DATE_MISS_TOL_KM),
@@ -113,7 +113,7 @@ fn transfer_reaches_perch_under_nyx_j2() {
 #[test]
 #[ignore = "requires MetaAlmanac (network on first run)"]
 fn deputy_holds_at_the_perch() {
-    let almanac = load_full_almanac().expect("almanac");
+    let almanac = shared_almanac_for_tests();
     let models = [
         ("J2, pole of date", j2_dynamics(&almanac, IAU_EARTH_FRAME)),
         ("full physics", build_full_physics_dynamics(&almanac).expect("dynamics")),
