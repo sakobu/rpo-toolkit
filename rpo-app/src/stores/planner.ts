@@ -5,9 +5,9 @@ import { shallow } from 'zustand/shallow';
 import { match } from '@railway-ts/pipelines/result';
 
 import type {
-  EnrichmentSuggestion,
   MissionConfig,
   MissionPhase,
+  PerchGeometry,
   PropagatorChoice,
   ProximityConfig,
   SafetyConfig,
@@ -29,12 +29,14 @@ import {
 } from '@/domain/missionPlan';
 import {
   DEFAULT_SAFETY_CONFIG,
+  patchWaypoint,
   toWaypointInput,
   type WaypointDraft,
   type WaypointPatch,
 } from '@/features/waypoints/waypoint';
 import { classify } from '@/wasm/classify';
 import { getEngineConstants } from '@/wasm/constants';
+import { enrichPerch } from '@/wasm/enrichment';
 import { planMission } from '@/wasm/mission';
 
 import { loadedVector, useConfig, type VehicleStateSlot } from './configuration';
@@ -68,16 +70,22 @@ export const PHASE_DEFINITIONS: Record<PhaseKey, { title: string; shortLabel: st
   mc: { title: 'Monte Carlo', shortLabel: 'MC' },
 };
 
-/// Paired transfer + enrichment slot. The two values are produced together
-/// by `compute_transfer_with_enrichment` and used together by every
-/// consumer; storing them as a single slot makes the "no transfer ⇒ no
-/// enrichment" invariant a type-level fact rather than a runtime
-/// convention. Read via `selectTransfer` / `selectEnrichment` for the
-/// previous flat ergonomics.
+/// The transfer to the requested perch, with the perch it was aimed at.
 export type TransferSlot = {
   transfer: TransferResult;
-  enrichment: EnrichmentSuggestion;
+  perch: PerchGeometry;
 };
+
+/// The same transfer aimed at a perch that meets the safety requirements.
+/// `off` when there is no transfer or no requirements; `err` when no such perch
+/// is reachable, which leaves only the baseline to fly.
+export type PerchEnrichment =
+  | { status: 'off' }
+  | { status: 'ok'; transfer: TransferResult; requirements: SafetyRequirements }
+  | { status: 'err'; message: string };
+
+/// Which of the two transfers the rest of the mission is planned from.
+export type PlanView = 'baseline' | 'enriched';
 
 type MissionSlice = {
   classification: Classification;
@@ -87,9 +95,14 @@ type MissionSlice = {
   proximityConfig: ProximityConfig | null;
   safetyRequirements: SafetyRequirements | null;
   transferSlot: TransferSlot | null;
+  // Derived from the transfer and safety requirements by the subscription at
+  // the bottom of this file. Never set directly.
+  perchEnrichment: PerchEnrichment;
+  planView: PlanView;
+  setPlanView: (view: PlanView) => void;
   setProximityConfig: (config: ProximityConfig) => void;
   setSafetyRequirements: (r: SafetyRequirements | null) => void;
-  setTransfer: (transfer: TransferResult, enrichment: EnrichmentSuggestion) => void;
+  setTransfer: (transfer: TransferResult, perch: PerchGeometry) => void;
   clearTransfer: () => void;
 };
 
@@ -118,6 +131,8 @@ export type PlannerState = MissionSlice & PhaseSlice & WaypointSlice;
 
 // ─── Defaults ──────────────────────────────────────────────────────────────
 
+const NO_ENRICHMENT: PerchEnrichment = { status: 'off' };
+
 export const IDLE_CLASSIFICATION: Classification = { status: 'idle' };
 
 const INITIAL_FAR_FIELD: Record<PhaseKey, PhaseRecord> = {
@@ -142,25 +157,38 @@ export function selectProximityConfig(raw: ProximityConfig | null): ProximityCon
   return raw ?? { roe_threshold: getEngineConstants().roe_threshold_default };
 }
 
-/// Read the active transfer (or `null` when no transfer is computed).
-export const selectTransfer = (s: PlannerState): TransferResult | null =>
-  s.transferSlot?.transfer ?? null;
+/// True when the plan is flying the safety-enriched perch, not merely when that
+/// view is selected.
+export const selectIsEnriched = (
+  s: Pick<PlannerState, 'transferSlot' | 'perchEnrichment' | 'planView'>,
+): boolean =>
+  s.transferSlot !== null && s.planView === 'enriched' && s.perchEnrichment.status === 'ok';
 
-/// Read the active enrichment suggestion (or `null` when no transfer is
-/// computed). When non-null this is paired with `selectTransfer(s)` —
-/// see the [`TransferSlot`] invariant.
-export const selectEnrichment = (s: PlannerState): EnrichmentSuggestion | null =>
-  s.transferSlot?.enrichment ?? null;
+/// Read the active transfer: the enriched one in the enriched view, otherwise
+/// the baseline. `null` when no transfer is computed.
+export const selectTransfer = (
+  s: Pick<PlannerState, 'transferSlot' | 'perchEnrichment' | 'planView'>,
+): TransferResult | null =>
+  selectIsEnriched(s) && s.perchEnrichment.status === 'ok'
+    ? s.perchEnrichment.transfer
+    : (s.transferSlot?.transfer ?? null);
+
+/// Requirements for judging waypoints. An `auto` alignment follows the one the
+/// enriched perch settled on, so the whole mission keeps a single alignment.
+/// Returns stored references only, as a zustand selector must.
+export const selectWaypointRequirements = (s: PlannerState): SafetyRequirements | null =>
+  selectIsEnriched(s) && s.perchEnrichment.status === 'ok'
+    ? s.perchEnrichment.requirements
+    : s.safetyRequirements;
 
 /// Returns the `SubSurface` feasibility variant when the active transfer's
 /// conic dips below `MIN_PERIAPSIS_ALTITUDE_KM` (so consumers can both gate
 /// on the predicate and read the periapsis altitude); otherwise `null`.
 ///
-/// Returns `s.transferSlot.transfer.plan.transfer.feasibility` directly — a
-/// stable reference into the store under zustand's `Object.is` selector
+/// Returns the transfer's own `feasibility` object — a stable reference into the store under zustand's `Object.is` selector
 /// equality. Do not spread/clone, that would defeat memoization.
 export function selectTransferSubSurface(s: PlannerState): TransferFeasibility | null {
-  const feasibility = s.transferSlot?.transfer.plan.transfer?.feasibility;
+  const feasibility = selectTransfer(s)?.plan.transfer?.feasibility;
   return feasibility?.kind === 'sub_surface' ? feasibility : null;
 }
 
@@ -173,13 +201,18 @@ export const selectMissionSlot = (s: PlannerState): MissionSlot | null =>
 /// the loaded states when the mission is already in proximity. `null` until one
 /// of those applies. An unaccepted transfer does not count.
 export function resolveMissionStart(
-  s: Pick<PlannerState, 'phases' | 'transferSlot' | 'classification'>,
+  s: Pick<
+    PlannerState,
+    'phases' | 'transferSlot' | 'perchEnrichment' | 'planView' | 'classification'
+  >,
   chiefSlot: VehicleStateSlot,
   deputySlot: VehicleStateSlot,
 ): MissionStart | null {
   switch (s.phases.xfr.state) {
-    case 'done':
-      return s.transferSlot ? startFromTransfer(s.transferSlot.transfer) : null;
+    case 'done': {
+      const transfer = selectTransfer(s);
+      return transfer ? startFromTransfer(transfer) : null;
+    }
     case 'skipped': {
       const chief = loadedVector(chiefSlot);
       const deputy = loadedVector(deputySlot);
@@ -208,15 +241,28 @@ const createMissionSlice: StateCreator<
   [['zustand/subscribeWithSelector', never], ['zustand/devtools', never]],
   [],
   MissionSlice
-> = (set) => ({
+> = (set, get) => ({
   classification: IDLE_CLASSIFICATION,
   proximityConfig: null,
   safetyRequirements: null,
   transferSlot: null,
+  perchEnrichment: NO_ENRICHMENT,
+  planView: 'baseline',
+  setPlanView: (planView) => set({ planView }, false, 'setPlanView'),
   setProximityConfig: (config) => set({ proximityConfig: config }, false, 'setProximityConfig'),
-  setSafetyRequirements: (r) => set({ safetyRequirements: r }, false, 'setSafetyRequirements'),
-  setTransfer: (transfer, enrichment) =>
-    set({ transferSlot: { transfer, enrichment } }, false, 'setTransfer'),
+  setSafetyRequirements: (r) => {
+    // An enriched start moves with the requirements, so a plan accepted on it
+    // has to be looked at again.
+    const { planView, phases, editPhase } = get();
+    if (planView === 'enriched' && phases.px.state === 'done') editPhase('px');
+    set(
+      { safetyRequirements: r, ...(r === null ? { planView: 'baseline' as const } : {}) },
+      false,
+      'setSafetyRequirements',
+    );
+  },
+  setTransfer: (transfer, perch) =>
+    set({ transferSlot: { transfer, perch } }, false, 'setTransfer'),
   clearTransfer: () => set({ transferSlot: null }, false, 'clearTransfer'),
 });
 
@@ -233,7 +279,7 @@ const createPhaseSlice: StateCreator<
     // This also covers a transfer that was computed but never accepted, which
     // would otherwise survive a switch to a deputy already in proximity.
     const next = isProximity ? INITIAL_PROXIMITY : INITIAL_FAR_FIELD;
-    set({ phases: next }, false, 'initFromClassification');
+    set({ phases: next, planView: 'baseline' }, false, 'initFromClassification');
     get().clearTransfer();
     get().clearWaypoints();
   },
@@ -322,6 +368,7 @@ const createWaypointSlice: StateCreator<
             position_ric_km: positionRicKm,
             arrival: 'transit',
             tof_s: null,
+            alternative_dismissed: false,
           },
         ],
       }),
@@ -330,7 +377,7 @@ const createWaypointSlice: StateCreator<
     ),
   updateWaypoint: (id, patch) =>
     set(
-      (s) => ({ waypoints: s.waypoints.map((w) => (w.id === id ? { ...w, ...patch } : w)) }),
+      (s) => ({ waypoints: s.waypoints.map((w) => (w.id === id ? patchWaypoint(w, patch) : w)) }),
       false,
       'updateWaypoint',
     ),
@@ -402,6 +449,33 @@ useConfig.subscribe((s) => [s.chiefState, s.deputyState] as const, recomputeClas
 
 usePlanner.subscribe((s) => s.proximityConfig?.roe_threshold, recomputeClassification);
 
+// ─── Perch enrichment derivation ───────────────────────────────────────────
+// Registered before the mission plan below, which reads the result.
+
+function derivePerchEnrichment({
+  transferSlot: slot,
+  safetyRequirements: requirements,
+}: PlannerState): PerchEnrichment {
+  // Without a Lambert leg the deputy is already in proximity and there is no
+  // transfer to re-aim.
+  if (slot === null || requirements === null || !slot.transfer.plan.transfer) return NO_ENRICHMENT;
+  return match(enrichPerch(slot.transfer, slot.perch, requirements), {
+    ok: (enriched): PerchEnrichment => ({ status: 'ok', ...enriched }),
+    err: (e): PerchEnrichment => ({ status: 'err', message: e.message }),
+  });
+}
+
+usePlanner.subscribe(
+  (s) => [s.transferSlot, s.safetyRequirements] as const,
+  () =>
+    usePlanner.setState(
+      { perchEnrichment: derivePerchEnrichment(usePlanner.getState()) },
+      false,
+      'derivePerchEnrichment',
+    ),
+  { equalityFn: shallow },
+);
+
 // ─── Mission plan derivation ───────────────────────────────────────────────
 // Like classification, the plan is derived rather than owned. It lives in the
 // store instead of a component because the sidebar, HUD and 3D view all read
@@ -444,7 +518,7 @@ function deriveMissionPlan(s: PlannerState): MissionPlan {
 
 usePlanner.subscribe(
   (s) =>
-    [s.waypoints, s.safetyConfig, s.transferSlot, s.classification, s.phases.xfr.state] as const,
+    [s.waypoints, s.safetyConfig, selectTransfer(s), s.classification, s.phases.xfr.state] as const,
   () =>
     usePlanner.setState(
       { missionPlan: deriveMissionPlan(usePlanner.getState()) },

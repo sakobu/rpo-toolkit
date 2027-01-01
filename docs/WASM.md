@@ -418,12 +418,14 @@ Formation design enrichment: suggest safe-perch alternatives, apply them, and re
 | `apply_perch_enrichment`     | `TransferResult`         | yes      |
 | `accept_waypoint_enrichment` | `EnrichmentAcceptResult` | yes      |
 | `enrich_waypoint`            | `EnrichedWaypoint`       | yes      |
+| `roe_to_ric`                 | `RICState`               | yes      |
 
 ```typescript
 suggest_enrichment(transfer: TransferResult, input: MissionInput): EnrichmentSuggestion | undefined
 apply_perch_enrichment(transfer: TransferResult, suggestion: EnrichmentSuggestion): TransferResult
 accept_waypoint_enrichment(input: MissionInput, transfer: TransferResult, waypoint_index: number, enriched_roe: QuasiNonsingularROE, chief_at_waypoint: KeplerianElements): EnrichmentAcceptResult
 enrich_waypoint(position_ric_km: [number, number, number], velocity_ric_km_s: [number, number, number] | null, chief_mean: KeplerianElements, requirements: SafetyRequirements): EnrichedWaypoint
+roe_to_ric(roe: QuasiNonsingularROE, chief_mean: KeplerianElements): RICState
 ```
 
 `suggest_enrichment` checks whether perch enrichment is available for a given transfer and pipeline input. Returns `undefined` if safety requirements are not configured or enrichment is not applicable.
@@ -433,6 +435,8 @@ enrich_waypoint(position_ric_km: [number, number, number], velocity_ric_km_s: [n
 `accept_waypoint_enrichment` updates a waypoint's ROE target to enriched values, then re-runs the full mission pipeline. Returns both the new pipeline output and the mutated input/transfer.
 
 `enrich_waypoint` computes a safe enriched waypoint for a single RIC (Radial-In-track-Cross-track) position, showing baseline vs enriched e/i vectors for a "safe alternative" card. The `position_ric_km` and `velocity_ric_km_s` parameters accept plain arrays, deserialized internally via `serde_wasm_bindgen` -- see [JsValue Parameters](#jsvalue-parameters).
+
+`roe_to_ric` converts an ROE state to RIC position and velocity. Use the velocity of `EnrichedWaypoint.roe` as a waypoint's `velocity_ric_km_s` to fly the safe alternative.
 
 ```typescript
 // Check for enrichment suggestion

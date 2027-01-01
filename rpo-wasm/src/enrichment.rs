@@ -5,9 +5,10 @@ use serde::Serialize;
 use tsify_next::Tsify;
 use wasm_bindgen::prelude::*;
 
+use rpo_core::elements::roe_to_ric::roe_to_ric as core_roe_to_ric;
 use rpo_core::mission::formation::{EnrichedWaypoint, EnrichmentSuggestion, SafetyRequirements};
 use rpo_core::pipeline::types::{MissionInput, PipelineOutput, TransferResult};
-use rpo_core::types::{KeplerianElements, QuasiNonsingularROE};
+use rpo_core::types::{KeplerianElements, QuasiNonsingularROE, RICState};
 
 use crate::error::WasmError;
 
@@ -148,4 +149,27 @@ pub fn enrich_waypoint(
         &requirements,
     )
     .map_err(WasmError::from)
+}
+
+/// Relative state in the chief-centered RIC frame for a mean ROE state.
+///
+/// Wraps [`rpo_core::elements::roe_to_ric::roe_to_ric`], the first-order map
+/// of D'Amico Eq. 2.17. Turns the ROE of an enriched waypoint into the arrival
+/// velocity that produces it, for use as a waypoint velocity target.
+///
+/// # Inputs
+/// - `roe` — dimensionless quasi-nonsingular ROE.
+/// - `chief_mean` — chief mean Keplerian elements at the same epoch.
+///
+/// # Returns
+/// - [`RICState`] — position in km, velocity in km/s.
+///
+/// # Errors
+/// Returns [`WasmError`] if the chief elements are invalid.
+#[wasm_bindgen]
+pub fn roe_to_ric(
+    roe: QuasiNonsingularROE,
+    chief_mean: KeplerianElements,
+) -> Result<RICState, WasmError> {
+    core_roe_to_ric(&roe, &chief_mean).map_err(WasmError::from)
 }

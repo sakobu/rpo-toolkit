@@ -10,6 +10,8 @@ export function useMissionStart(): MissionStart | null {
     useShallow((s) => ({
       phases: s.phases,
       transferSlot: s.transferSlot,
+      perchEnrichment: s.perchEnrichment,
+      planView: s.planView,
       classification: s.classification,
     })),
   );

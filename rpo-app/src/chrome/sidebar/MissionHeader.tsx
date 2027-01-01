@@ -10,7 +10,7 @@ import {
 } from '@/features/safety/safetyRequirements';
 import { SafetyRequirementsForm } from '@/features/safety/SafetyRequirementsForm';
 import { useConfig } from '@/stores/configuration';
-import { selectEnrichment, selectProximityConfig, usePlanner } from '@/stores/planner';
+import { selectIsEnriched, selectProximityConfig, usePlanner } from '@/stores/planner';
 import { Caps } from '@/ui/Caps';
 import { InlineActionButton } from '@/ui/InlineActionButton';
 import { KV } from '@/ui/KV';
@@ -23,20 +23,23 @@ export function MissionHeader() {
       deputyPreset: s.deputyConfig?.values.preset,
     })),
   );
-  const { classification, threshold, safetyRequirements, setSafetyRequirements, enrichment } =
-    usePlanner(
-      useShallow((s) => ({
-        classification: s.classification,
-        threshold: selectProximityConfig(s.proximityConfig).roe_threshold,
-        safetyRequirements: s.safetyRequirements,
-        setSafetyRequirements: s.setSafetyRequirements,
-        enrichment: selectEnrichment(s),
-      })),
-    );
-  // The slider is hard-capped at the per-orbit achievable separation, so the
-  // only "safety not applied" path is the Baseline state — i.e. the user has
-  // not requested enrichment.
-  const safetyNotApplied = enrichment?.status === 'baseline';
+  const {
+    classification,
+    threshold,
+    safetyRequirements,
+    setSafetyRequirements,
+    perchStatus,
+    isEnriched,
+  } = usePlanner(
+    useShallow((s) => ({
+      classification: s.classification,
+      threshold: selectProximityConfig(s.proximityConfig).roe_threshold,
+      safetyRequirements: s.safetyRequirements,
+      setSafetyRequirements: s.setSafetyRequirements,
+      perchStatus: s.perchEnrichment.status,
+      isEnriched: selectIsEnriched(s),
+    })),
+  );
   const [editingSafety, setEditingSafety] = useState(false);
 
   const phase = classification.status === 'ok' ? classification.phase : null;
@@ -106,17 +109,15 @@ export function MissionHeader() {
         )}
         {!editingSafety && safetyRequirements !== null && (
           <>
-            <KV
-              k="min R/C"
-              v={`${safetyRequirements.min_separation_km} km`}
-              color={safetyNotApplied ? 'text-signal-hold' : 'text-text'}
-            />
-            {safetyNotApplied ? (
-              <span className="text-right font-mono text-[9px] tracking-wide text-signal-hold">
-                not applied · see transfer
-              </span>
-            ) : null}
+            <KV k="min R/C" v={`${safetyRequirements.min_separation_km} km`} />
             <KV k="alignment" v={ALIGNMENT_LABELS[alignmentValue].toLowerCase()} />
+            {perchStatus !== 'off' ? (
+              <KV
+                k="start perch"
+                v={isEnriched ? 'enriched' : 'baseline'}
+                color={isEnriched ? 'text-signal-go' : 'text-signal-hold'}
+              />
+            ) : null}
           </>
         )}
         {editingSafety && (
