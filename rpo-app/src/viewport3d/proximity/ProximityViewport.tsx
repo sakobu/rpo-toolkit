@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { OrbitControls, PerspectiveCamera } from '@react-three/drei';
 import { Canvas } from '@react-three/fiber';
 import { useShallow } from 'zustand/react/shallow';
@@ -15,6 +15,7 @@ import KeepOutSphere from './KeepOutSphere';
 import PlacementPlane from './PlacementPlane';
 import PlannedTrajectory from './PlannedTrajectory';
 import RICAxes from './RICAxes';
+import type { ProximityScale } from './scale';
 import {
   computeCelestialDirsRic,
   computeDeputyPositionRicM,
@@ -24,6 +25,8 @@ import {
 } from './scene';
 import VehicleMesh from './VehicleMesh';
 import WaypointMarkers from './WaypointMarkers';
+
+type WaypointDrag = { id: number; scale: ProximityScale };
 
 const CHIEF_ORIGIN_RIC_M: Vec3 = [0, 0, 0];
 
@@ -42,12 +45,12 @@ export default function ProximityViewport() {
     })),
   );
   const transfer = usePlanner(selectTransfer);
-  const { plan, waypoints, keepOutKm, canPlace } = usePlanner(
+  const { plan, waypoints, keepOutKm, canEdit } = usePlanner(
     useShallow((s) => ({
       plan: s.missionPlan,
       waypoints: s.waypoints,
       keepOutKm: s.safetyConfig.min_distance_3d_km,
-      canPlace: s.phases.px.state === 'active',
+      canEdit: s.phases.px.state === 'active',
     })),
   );
 
@@ -67,7 +70,7 @@ export default function ProximityViewport() {
   );
   const geometry = useMemo(() => computePlanGeometry(plan), [plan]);
   const verdict = useMemo(() => planVerdict(plan), [plan]);
-  const scale = useMemo(
+  const fittedScale = useMemo(
     () =>
       computeScale([
         ...(deputyRicM ? [deputyRicM] : []),
@@ -76,6 +79,10 @@ export default function ProximityViewport() {
       ]),
     [deputyRicM, waypointsRicM, geometry],
   );
+  // Hold the grid and camera still while a waypoint is dragged. Refitting to
+  // the changing path would move the scene under the pointer.
+  const [drag, setDrag] = useState<WaypointDrag | null>(null);
+  const scale = drag?.scale ?? fittedScale;
   const celestials = useMemo(() => computeCelestialDirsRic(chiefVector), [chiefVector]);
 
   return (
@@ -118,7 +125,7 @@ export default function ProximityViewport() {
           />
         )}
 
-        {canPlace && <PlacementPlane sizeM={scale.extentM} sectionM={scale.sectionM} />}
+        {canEdit && <PlacementPlane extentM={scale.extentM} sectionM={scale.sectionM} />}
         <PlannedTrajectory
           geometry={geometry}
           closest={verdict?.closest ?? null}
@@ -127,7 +134,12 @@ export default function ProximityViewport() {
         <WaypointMarkers
           waypoints={waypointsRicM}
           sectionM={scale.sectionM}
+          extentM={scale.extentM}
           labelFontSizeM={scale.labelFontSizeM}
+          editable={canEdit}
+          draggingId={drag?.id ?? null}
+          onDragStart={(id) => setDrag({ id, scale: fittedScale })}
+          onDragEnd={() => setDrag(null)}
         />
         {waypoints.length > 0 && (
           <KeepOutSphere radiusM={keepOutKm * 1000} violated={verdict?.keepOutViolated ?? false} />
@@ -159,6 +171,7 @@ export default function ProximityViewport() {
         )}
 
         <OrbitControls
+          makeDefault
           enablePan
           enableDamping={ORBIT_CONTROLS.enableDamping}
           minDistance={scale.orbitMinM}

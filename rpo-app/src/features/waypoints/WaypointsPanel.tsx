@@ -83,7 +83,7 @@ export function WaypointsPanel() {
 
       {waypoints.length === 0 ? (
         <p className="font-mono text-[10px] leading-relaxed text-text-dim">
-          add a waypoint here, or shift-click the grid to place one.
+          add a waypoint here, or shift-click the grid to place one. drag a waypoint to move it.
         </p>
       ) : (
         <ol className="flex flex-col gap-1.5">
