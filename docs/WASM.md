@@ -526,9 +526,9 @@ eci_to_ric_relative_state(chief: StateVector, deputy: StateVector): RICState
 
 The generated definitions name the vector type `Vec3` and the matrix type `Matrix3Rows`.
 
-Earth rotation takes UT1 as equal to UTC and applies no Earth orientation corrections.
+The ECI to ECEF conversions apply precession and the Earth rotation angle, with UT1 taken as equal to UTC. Nutation and polar motion are left out, so ground positions are good to several hundred meters. `earth_rotation_angle_rad` is the angle alone, about Earth's axis of date.
 
-`eci_to_ecef_states_at_epoch` uses one Earth rotation angle for all states and ignores their own epochs. Use `eci_to_ecef_state` for states at different times.
+`eci_to_ecef_states_at_epoch` uses one rotation for all states and ignores their own epochs. Use `eci_to_ecef_state` for states at different times.
 
 `eci_to_ric_dcm` has the radial, in-track and cross-track unit vectors as rows, in ECI coordinates, so that `v_ric = M * v_eci`.
 
