@@ -188,6 +188,16 @@ Example files in `examples/`:
 | `propagate.json` | `propagate`                    |
 | `roe.json`       | `roe`                          |
 
+### Unknown Fields
+
+Every command stops with exit code 1 if its input has a field it does not know, and lists each one:
+
+```
+Error: unknown fields in mission.json: config.saftey, waypoints[1].tof
+```
+
+`classify` and `roe` also accept a complete mission file and use only the fields they need.
+
 ### Spacecraft Presets
 
 The `chief_config` and `deputy_config` fields accept a named preset or custom properties:

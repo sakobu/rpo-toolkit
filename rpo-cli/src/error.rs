@@ -35,6 +35,14 @@ pub enum CliError {
         #[source]
         source: serde_json::Error,
     },
+    /// The input has fields the command does not know, often a typing mistake.
+    #[error("unknown fields in {}: {}", path.display(), fields.join(", "))]
+    UnknownFields {
+        /// Path to the input file.
+        path: PathBuf,
+        /// Where each unknown field is, such as `config.saftey`.
+        fields: Vec<String>,
+    },
     /// Pipeline error (planning, propagation, nyx operations, etc.).
     #[error(transparent)]
     Pipeline(#[from] NyxPipelineError),
@@ -146,6 +154,7 @@ impl CliError {
         match self {
             Self::Io { .. }
             | Self::Json { .. }
+            | Self::UnknownFields { .. }
             | Self::MissingField { .. }
             | Self::EpochParse { .. }
             | Self::UnknownFormat { .. } => ExitCode::from(1),
