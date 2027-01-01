@@ -36,25 +36,25 @@
   },
   "waypoints": [
     {
-      "label": "To 2 km behind",
+      "label": "Relative orbit, a δλ = -2 km",
       "position_ric_km": [0.1005, -2.5627, -0.2811],
       "velocity_ric_km_s": [-0.0003155, -0.0002312, -0.0001166],
       "tof_s": 12600.0
     },
     {
-      "label": "To 500 m behind",
+      "label": "Relative orbit, a δλ = -500 m",
       "position_ric_km": [-0.2917, -0.6335, -0.0672],
       "velocity_ric_km_s": [-7.64e-5, 0.0006604, 0.0003314],
       "tof_s": 12600.0
     },
     {
-      "label": "Center on the chief",
+      "label": "Relative orbit, a δλ = 0",
       "position_ric_km": [-0.0303, 0.5967, 0.2979],
       "velocity_ric_km_s": [0.0003376, 6.87e-5, 3.42e-5],
       "tof_s": 12600.0
     },
     {
-      "label": "Coast around the chief",
+      "label": "Coast",
       "position_ric_km": [0.2944, -0.1126, -0.0583],
       "velocity_ric_km_s": [-6.42e-5, -0.0006658, -0.0003331],
       "tof_s": 7200.0

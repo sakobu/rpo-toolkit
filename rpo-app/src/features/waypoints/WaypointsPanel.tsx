@@ -126,7 +126,7 @@ function PlanFooter({ plan, accepted }: { plan: MissionPlan; accepted: boolean }
     <>
       {mission ? (
         <div className="flex items-baseline justify-between text-sm">
-          <span className="text-text-muted">Total</span>
+          <span className="text-text-muted">Total Δv, TOF</span>
           <span className="font-mono text-text">
             {`${formatDvKmS(mission.total_dv_km_s)}, ${formatDurationShort(mission.total_duration_s)}`}
           </span>
@@ -161,7 +161,7 @@ function acceptBlocker(plan: MissionPlan, awaitingDrag: boolean): string | null 
     case 'err':
       return 'The plan could not be computed. See plan checks.';
     case 'ok':
-      if (planVerdict(plan)?.keepOutViolated) return 'The plan enters the keep-out.';
+      if (planVerdict(plan)?.keepOutViolated) return 'The plan violates the keep-out sphere.';
       return awaitingDrag ? 'Wait for the drag estimate, or switch to J2.' : null;
   }
 }

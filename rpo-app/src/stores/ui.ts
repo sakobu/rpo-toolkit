@@ -14,8 +14,8 @@ type UIState = {
   /// The plane facing the camera in the proximity view. Replaced on every pick,
   /// even of the same plane, so that picking it again squares the camera.
   proximityView: { plane: ProximityPlane };
-  showAbortPaths: boolean;
-  showUncertainty: boolean;
+  showFreeDrift: boolean;
+  showCovariance: boolean;
   showShadow: boolean;
   showFlownPath: boolean;
   togglePanels: () => void;
@@ -23,8 +23,8 @@ type UIState = {
   openTimeline: () => void;
   setTimelineHeight: (height: number) => void;
   setProximityPlane: (plane: ProximityPlane) => void;
-  toggleAbortPaths: () => void;
-  toggleUncertainty: () => void;
+  toggleFreeDrift: () => void;
+  toggleCovariance: () => void;
   toggleShadow: () => void;
   toggleFlownPath: () => void;
 };
@@ -36,8 +36,8 @@ export const useUI = create<UIState>()(
       timelineOpen: false,
       timelineHeight: TIMELINE_DEFAULT_HEIGHT_PX,
       proximityView: { plane: 'RI' },
-      showAbortPaths: false,
-      showUncertainty: false,
+      showFreeDrift: false,
+      showCovariance: false,
       showShadow: true,
       showFlownPath: true,
       togglePanels: () => set((s) => ({ panelsShown: !s.panelsShown }), false, 'togglePanels'),
@@ -46,10 +46,10 @@ export const useUI = create<UIState>()(
       openTimeline: () => set({ timelineOpen: true }, false, 'openTimeline'),
       setTimelineHeight: (height) => set({ timelineHeight: height }, false, 'setTimelineHeight'),
       setProximityPlane: (plane) => set({ proximityView: { plane } }, false, 'setProximityPlane'),
-      toggleAbortPaths: () =>
-        set((s) => ({ showAbortPaths: !s.showAbortPaths }), false, 'toggleAbortPaths'),
-      toggleUncertainty: () =>
-        set((s) => ({ showUncertainty: !s.showUncertainty }), false, 'toggleUncertainty'),
+      toggleFreeDrift: () =>
+        set((s) => ({ showFreeDrift: !s.showFreeDrift }), false, 'toggleFreeDrift'),
+      toggleCovariance: () =>
+        set((s) => ({ showCovariance: !s.showCovariance }), false, 'toggleCovariance'),
       toggleShadow: () => set((s) => ({ showShadow: !s.showShadow }), false, 'toggleShadow'),
       toggleFlownPath: () =>
         set((s) => ({ showFlownPath: !s.showFlownPath }), false, 'toggleFlownPath'),

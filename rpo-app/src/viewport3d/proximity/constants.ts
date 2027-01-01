@@ -68,24 +68,26 @@ export const CELESTIAL_INDICATOR = {
 
 // Planned trajectory. Hex mirrors @theme tokens in src/index.css:
 //   PATH     → --color-viz-analytical
-//   ABORT    → --color-viz-free-drift
+//   FREE_DRIFT → --color-viz-free-drift
 //   BURN     → --color-viz-numerical
 //   WAYPOINT → --color-accent
 //   WAYPOINT_ACTIVE → --color-text
-//   CLOSEST  → --color-signal-hold
+//   START    → --color-text-muted
+//   POCA     → --color-signal-hold
 //   KEEP_OUT → --color-signal-abort
-//   AVOIDANCE → --color-signal-go
+//   COLA     → --color-signal-go
 //   SHADOW   → --color-viz-shadow
 //   FLOWN    → --color-viz-flown
 export const PLAN_COLORS = {
   path: '#60a5fa',
-  abort: '#f43f5e',
+  freeDrift: '#f43f5e',
   burn: '#fb923c',
   waypoint: '#4fd1c5',
   waypointActive: '#e6e9ef',
-  closest: '#f5a524',
+  start: '#a8b1c4',
+  poca: '#f5a524',
   keepOut: '#f43f5e',
-  avoidance: '#4ade80',
+  cola: '#4ade80',
   shadow: '#8b5cf6',
   flown: '#ffffff',
 } as const;
@@ -95,8 +97,8 @@ export const PLAN_LINE_WIDTH_PX = 2;
 export const FLOWN_LINE_WIDTH_PX = 2;
 export const FLOWN_SEGMENTS_PER_LEG = 200;
 
-export const ABORT_LINE_WIDTH_PX = 1;
-export const ABORT_LINE_OPACITY = 0.7;
+export const FREE_DRIFT_LINE_WIDTH_PX = 1;
+export const FREE_DRIFT_LINE_OPACITY = 0.7;
 export const KEEP_OUT_OPACITY = 0.12;
 export const KEEP_OUT_VIOLATED_OPACITY = 0.3;
 export const KEEP_OUT_SEGMENTS = 16;
@@ -114,15 +116,25 @@ export const ELLIPSOID_OPACITY = 0.1;
 export const PLAN_MARKER_RATIOS = {
   waypointRadius: 0.06,
   waypointGrabRadius: 0.14,
-  closestRadius: 0.045,
-  legClosestRadius: 0.03,
+  startRadius: 0.045,
+  pocaRadius: 0.045,
+  legPocaRadius: 0.03,
+  // Invisible and larger than the marker, so it is easy to point at.
+  hoverRadius: 0.09,
   flownRadius: 0.03,
   flownDash: 0.06,
-  burnLength: 0.6,
+  // The longest burn of the plan. The others are in proportion to it.
+  burnMaxLength: 0.9,
   burnHeadLength: 0.14,
-  burnHeadWidth: 0.08,
+  // Head width to head length, and the largest part of an arrow that is head.
+  burnHeadAspect: 0.57,
+  burnHeadMaxShare: 0.4,
   labelOffset: 0.16,
 } as const;
+
+// Burns below this fraction of the longest one are too short to draw as an arrow.
+// The tooltip of the waypoint still has them.
+export const BURN_MIN_SHOWN_RATIO = 0.02;
 
 // A shift-click that travels further than this is a pan, not a placement. A
 // waypoint has to be dragged further than this before it moves.

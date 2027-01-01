@@ -19,9 +19,9 @@ import {
 } from '@/utils/format';
 
 const SAFETY_ROWS: readonly { label: string; read: (s: SafetyMetrics) => number }[] = [
-  { label: 'Min 3D', read: (s) => s.operational.min_distance_3d_km },
+  { label: 'POCA', read: (s) => s.operational.min_distance_3d_km },
   { label: 'Min R/C', read: (s) => s.operational.min_rc_separation_km },
-  { label: 'Min e/i', read: (s) => s.passive.min_ei_separation_km },
+  { label: 'Passive separation', read: (s) => s.passive.min_ei_separation_km },
 ];
 
 export function ValidationReportView({
@@ -70,7 +70,7 @@ export function ValidationReportView({
         }))}
       />
       <StatTable
-        caption="Separation"
+        caption="Safety metrics"
         columns={['Analytical', 'Full physics']}
         rows={SAFETY_ROWS.map(({ label, read }) => ({
           label,
@@ -82,14 +82,14 @@ export function ValidationReportView({
       />
       {eclipse ? (
         <div className="flex flex-col gap-1 rounded-xs border border-border bg-surface-2 px-2 py-1.5">
-          <Label>Eclipse model vs ephemeris</Label>
+          <Label>Eclipse: analytical vs full physics</Label>
           <KV
-            k="Max sun direction error"
+            k="Max Sun direction error"
             v={`${formatNumber((eclipse.max_sun_direction_error_rad * 180) / Math.PI, 3)}°`}
           />
           <KV k="Max entry/exit error" v={`${formatNumber(eclipse.max_timing_error_s, 1)} s`} />
           <KV
-            k="Intervals matched"
+            k="Eclipses matched"
             v={`${eclipse.matched_interval_count} of ${eclipse.matched_interval_count + eclipse.unmatched_interval_count}`}
           />
         </div>
@@ -108,15 +108,15 @@ function FlownPathControls({ legs }: { legs: ValidationReport['leg_points'] }) {
   );
   return (
     <div className="flex flex-col gap-1">
-      <OverlayToggle label="Flown path" shown={shown} onToggle={toggle} />
+      <OverlayToggle label="Flown trajectory" shown={shown} onToggle={toggle} />
       <span className="text-xs text-text-dim">
-        Dashed white line in the 3D view. Move the playhead to see how far it is off the plan.
+        Dashed white line in the 3D view. Move the playhead to read the position error.
       </span>
       {samplesNeeded === null ? null : (
         <Callout tone="hold">
           <span className="text-xs">
-            The samples are too far apart to follow the flown path between them. Validate again with
-            at least {samplesNeeded} samples per leg.
+            The samples are too far apart to follow the flown trajectory between them. Validate
+            again with at least {samplesNeeded} samples per leg.
           </span>
         </Callout>
       )}

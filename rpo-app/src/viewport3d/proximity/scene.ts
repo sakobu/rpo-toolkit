@@ -4,7 +4,6 @@ import type { PropagatedState, WasmError } from 'rpo-wasm';
 
 import type { MissionPlan } from '@/domain/missionPlan';
 import type { StateVectorInput } from '@/domain/stateVector';
-import { vectorMag } from '@/utils/math';
 import type { Vec3 } from '@/viewport3d/types';
 import { moonPositionEciKm, sunPositionEciKm } from '@/wasm/ephemeris';
 import { eciToRicDcm, eciToRicRelativeState } from '@/wasm/ric';
@@ -49,27 +48,12 @@ export function ricKmToM([r, i, c]: Vec3): Vec3 {
   return [r * KM_TO_M, i * KM_TO_M, c * KM_TO_M];
 }
 
-export type BurnArrow = { positionRicM: Vec3; directionRic: Vec3 };
-
 export type PlanGeometry = {
   legPathsRicM: Vec3[][];
-  abortPathsRicM: Vec3[][];
-  burns: BurnArrow[];
+  freeDriftPathsRicM: Vec3[][];
 };
 
-const EMPTY_PLAN_GEOMETRY: PlanGeometry = { legPathsRicM: [], abortPathsRicM: [], burns: [] };
-
-export function toBurnArrow(positionRicKm: Vec3, dvRicKmS: Vec3): BurnArrow[] {
-  const magnitude = vectorMag(dvRicKmS);
-  if (magnitude === 0) return [];
-  const [r, i, c] = dvRicKmS;
-  return [
-    {
-      positionRicM: ricKmToM(positionRicKm),
-      directionRic: [r / magnitude, i / magnitude, c / magnitude],
-    },
-  ];
-}
+const EMPTY_PLAN_GEOMETRY: PlanGeometry = { legPathsRicM: [], freeDriftPathsRicM: [] };
 
 export function computePlanGeometry(plan: MissionPlan): PlanGeometry {
   if (plan.status !== 'ok') return EMPTY_PLAN_GEOMETRY;
@@ -78,11 +62,7 @@ export function computePlanGeometry(plan: MissionPlan): PlanGeometry {
     states.map((s) => ricKmToM(s.ric.position_ric_km));
   return {
     legPathsRicM: legs.map((leg) => toPath(leg.trajectory)),
-    abortPathsRicM: (plan.safety.free_drift ?? []).map((drift) => toPath(drift.trajectory)),
-    burns: legs.flatMap((leg) => [
-      ...toBurnArrow(leg.from_position_ric_km, leg.departure_maneuver.dv_ric_km_s),
-      ...toBurnArrow(leg.to_position_ric_km, leg.arrival_maneuver.dv_ric_km_s),
-    ]),
+    freeDriftPathsRicM: (plan.safety.free_drift ?? []).map((drift) => toPath(drift.trajectory)),
   };
 }
 

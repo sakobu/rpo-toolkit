@@ -163,7 +163,7 @@ function ProfileRow({
   const clipId = useId();
   const points = useMemo(() => segments.flat(), [segments]);
 
-  // Log scale: a 100 m keep-out next to a 5 km approach is invisible otherwise.
+  // Log scale: a 100 m keep-out sphere next to a 5 km approach is invisible otherwise.
   const { path, toY } = useMemo(() => {
     const values = [...points.map(([, v]) => v), threshold.value].filter((v) => v > 0);
     const low = Math.log(Math.min(...values) / 1.5);

@@ -31,13 +31,13 @@ function formatBound(probability: number): string {
   return `≤ ${(probability * 100).toFixed(probability < 0.1 ? 2 : 0)}%`;
 }
 
-export function UncertaintySection({ uncertainty, mission }: Props) {
-  const showUncertainty = useUI((s) => s.showUncertainty);
-  const toggleUncertainty = useUI((s) => s.toggleUncertainty);
+export function CovarianceSection({ uncertainty, mission }: Props) {
+  const showCovariance = useUI((s) => s.showCovariance);
+  const toggleCovariance = useUI((s) => s.toggleCovariance);
 
   if (uncertainty.status === 'err') {
     return (
-      <AnalysisSection title="Uncertainty" headline="Unavailable" level="warn">
+      <AnalysisSection title="Covariance" headline="Unavailable" level="warn">
         <SigmaInputs />
         <Note>{uncertainty.message}</Note>
       </AnalysisSection>
@@ -46,21 +46,17 @@ export function UncertaintySection({ uncertainty, mission }: Props) {
   const { report, summary } = uncertainty.value;
   return (
     <AnalysisSection
-      title="Uncertainty"
+      title="Covariance"
       headline={formatSigma(summary.minSigmaDistance)}
-      limit={`At least ${MIN_SIGMA_DISTANCE} σ, with no corrections after the start`}
+      limit={`Mahalanobis, limit ${MIN_SIGMA_DISTANCE} σ`}
       level={isUncertaintyTight(summary) ? 'warn' : 'pass'}
     >
-      <OverlayToggle
-        label="3-sigma ellipsoids"
-        shown={showUncertainty}
-        onToggle={toggleUncertainty}
-      />
+      <OverlayToggle label="3σ ellipsoids" shown={showCovariance} onToggle={toggleCovariance} />
       <SigmaInputs />
       <SummaryReadout summary={summary} />
       <SpreadChart report={report} mission={mission} />
       <LegTable
-        columns={['Leg', 'Min distance', 'Max 3σ']}
+        columns={['Leg', 'Mahalanobis', 'Max 3σ']}
         rows={report.legs.map((leg, i) => ({
           key: `leg-${i}`,
           cells: [
@@ -71,8 +67,8 @@ export function UncertaintySection({ uncertainty, mission }: Props) {
         }))}
       />
       <Note>
-        Distance in σ is the Mahalanobis distance to the chief; below 3 the chief is inside the 3σ
-        ellipsoid. Assumes no navigation updates or correction burns after the start.
+        Below 3 σ the chief is inside the deputy&apos;s 3σ ellipsoid. Propagated open loop: no
+        navigation updates or correction burns after the start.
       </Note>
     </AnalysisSection>
   );
@@ -103,15 +99,17 @@ function SummaryReadout({ summary }: { summary: UncertaintySummary }) {
   const { miss } = summary;
   return (
     <div className="flex flex-col gap-1">
-      <KV k="Min sigma distance" v={formatSigma(summary.minSigmaDistance)} />
+      <KV k="Min Mahalanobis distance" v={formatSigma(summary.minSigmaDistance)} />
       {miss ? (
         <>
-          <KV k="Planned miss" v={formatDistanceKm(miss.distanceKm)} />
-          <KV k="3-sigma on miss" v={`± ${formatDistanceKm(miss.threeSigmaKm)}`} />
+          <KV k="POCA" v={formatDistanceKm(miss.distanceKm)} />
+          <KV k="3σ along line of sight" v={`± ${formatDistanceKm(miss.threeSigmaKm)}`} />
         </>
       ) : null}
-      <KV k="Chance in keep-out" v={formatBound(summary.insideKeepOutBound)} />
-      <Note>Upper bound at the worst single moment, not over the whole plan.</Note>
+      <KV k="P(inside keep-out sphere)" v={formatBound(summary.insideKeepOutBound)} />
+      <Note>
+        Upper bound on the instantaneous probability at its peak, not over the whole plan.
+      </Note>
     </div>
   );
 }
@@ -143,7 +141,7 @@ function SpreadChart({
   );
   return (
     <LineChart
-      title="3-sigma by axis"
+      title="3σ position by axis"
       series={series}
       markers={starts.slice(1)}
       formatX={formatDurationShort}

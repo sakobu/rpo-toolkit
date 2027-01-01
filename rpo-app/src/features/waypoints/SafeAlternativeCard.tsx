@@ -78,7 +78,7 @@ export function SafeAlternativeCard({ waypoint, name, leg, requirements, onChang
       <div className="flex flex-col gap-1 border-t border-border pt-1.5">
         {planned}
         <span className="text-xs leading-relaxed text-text-dim">
-          The arrival velocity is fixed. Switch to transit for a safe alternative.
+          The arrival velocity is fixed. Switch to transit for a safe arrival.
         </span>
       </div>
     );
@@ -90,9 +90,9 @@ export function SafeAlternativeCard({ waypoint, name, leg, requirements, onChang
         {planned}
         <div className="flex justify-end">
           <InlineActionButton
-            label="Show safe alternative"
+            label="Show safe arrival"
             onClick={() => onChange({ alternative_dismissed: false })}
-            aria-label={`show safe alternative for ${name}`}
+            aria-label={`show safe arrival for ${name}`}
           />
         </div>
       </div>
@@ -101,10 +101,10 @@ export function SafeAlternativeCard({ waypoint, name, leg, requirements, onChang
 
   return (
     <section
-      aria-label={`safe alternative for ${name}`}
+      aria-label={`safe arrival for ${name}`}
       className="flex flex-col gap-1 rounded-xs border border-signal-hold/40 px-2 py-1.5"
     >
-      <span className="text-xs font-semibold text-signal-hold">Safe alternative</span>
+      <span className="text-xs font-semibold text-signal-hold">Passively safe arrival</span>
       {planned}
       <KV k="Safe arrival" v={formatDistanceKm(safeEiKm)} color="text-signal-go" />
       <KV k="Alignment" v={ALIGNMENT_LABELS[alignment].toLowerCase()} />
@@ -116,12 +116,12 @@ export function SafeAlternativeCard({ waypoint, name, leg, requirements, onChang
         <InlineActionButton
           label="Dismiss"
           onClick={() => onChange({ alternative_dismissed: true })}
-          aria-label={`dismiss safe alternative for ${name}`}
+          aria-label={`dismiss safe arrival for ${name}`}
         />
         <InlineActionButton
           label="Accept"
           onClick={() => onChange({ arrival: { safe_velocity_ric_km_s: velocityRicKmS } })}
-          aria-label={`accept safe alternative for ${name}`}
+          aria-label={`accept safe arrival for ${name}`}
         />
       </div>
     </section>

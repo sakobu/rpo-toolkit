@@ -1,13 +1,12 @@
 import { Matrix4 } from 'three';
 
-import { avoidanceManeuvers, legStartsS, pathBetween, positionAt } from '@/domain/missionAnalysis';
+import { pathBetween, positionAt } from '@/domain/missionAnalysis';
 import type { MissionAnalysis } from '@/stores/analysis';
-import { secondsBetween } from '@/utils/epoch';
 import type { Vec3 } from '@/viewport3d/types';
 
 import { ELLIPSOIDS_PER_LEG } from './constants';
 import { ricToPosition } from './coordinates';
-import { type BurnArrow, ricKmToM, toBurnArrow } from './scene';
+import { ricKmToM } from './scene';
 
 const KM_TO_M = 1000;
 const SIGMA_LEVEL = 3;
@@ -60,7 +59,7 @@ export function uncertaintyEllipsoids({ uncertainty, mission }: MissionAnalysis)
   });
 }
 
-/// Parts of the path the deputy flies in Earth's shadow.
+/// Parts of the trajectory the deputy flies in eclipse.
 export function shadowPaths({ eclipse, mission }: MissionAnalysis): Vec3[][] {
   if (eclipse.status === 'err') return [];
   return eclipse.value.bands.deputy.flatMap((band) =>
@@ -69,19 +68,3 @@ export function shadowPaths({ eclipse, mission }: MissionAnalysis): Vec3[][] {
     ),
   );
 }
-
-export function avoidanceBurns({ avoidance, mission }: MissionAnalysis): BurnArrow[] {
-  if (avoidance.status === 'err') return [];
-  const starts = legStartsS(mission);
-  const missionStart = mission.legs[0].departure_maneuver.epoch;
-  return avoidanceManeuvers(avoidance.value.assessment).flatMap((m) => {
-    const elapsedS = secondsBetween(missionStart, m.epoch) - starts[m.leg_index];
-    const position = positionAt(mission.legs[m.leg_index].trajectory, elapsedS);
-    return position ? toBurnArrow(position, m.dv_ric_km_s) : [];
-  });
-}
-
-export const legClosestPositions = ({ approaches }: MissionAnalysis): Vec3[] =>
-  (approaches.status === 'ok' ? approaches.value : []).flatMap((a) =>
-    a && !a.isMissionMinimum ? [ricToPosition(ricKmToM(a.positionRicKm))] : [],
-  );

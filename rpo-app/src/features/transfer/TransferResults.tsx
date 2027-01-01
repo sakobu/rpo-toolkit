@@ -22,10 +22,10 @@ export function TransferResults() {
   const tof = transfer?.plan.transfer?.tof_s;
 
   return (
-    <SidePanel title="Transfer cost" intro={verdict ? <VerdictLine verdict={verdict} /> : null}>
+    <SidePanel title="Transfer Δv" intro={verdict ? <VerdictLine verdict={verdict} /> : null}>
       <div className="flex flex-col gap-1 rounded-xs border border-border bg-surface-2 px-2 py-1.5">
-        <KV k="Range to chief" v={formatDistanceKm(separationKm)} />
-        <KV k="Transfer time" v={tof === undefined ? '—' : formatDurationShort(tof)} />
+        <KV k="Initial range" v={formatDistanceKm(separationKm)} />
+        <KV k="TOF" v={tof === undefined ? '—' : formatDurationShort(tof)} />
       </div>
       <DeltaVReadout />
     </SidePanel>

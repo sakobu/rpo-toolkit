@@ -1,7 +1,7 @@
 import type { ManeuverLeg } from 'rpo-wasm';
 
+import { stopBurns, stopName } from '@/domain/burns';
 import { avoidanceManeuvers, legStartsS } from '@/domain/missionAnalysis';
-import { legBurnsKmS } from '@/domain/missionPlan';
 import type { ShadowBand, ShadowKind } from '@/domain/shadowPass';
 import type { MissionAnalysis } from '@/stores/analysis';
 import { secondsBetween } from '@/utils/epoch';
@@ -60,33 +60,26 @@ const isHold = (leg: ManeuverLeg): boolean => vectorMag(leg.target_velocity_ric_
 
 type Burn = Omit<TimelineTick, 'height'> & { dvKmS: number };
 
-/// An arrival and the next departure happen at the same moment, so each stop is
-/// one tick with both burns.
-function plannedBurns({ mission }: MissionAnalysis, starts: readonly number[]): Burn[] {
-  const burns = mission.legs.map(legBurnsKmS);
-  return [...starts, mission.total_duration_s].flatMap((atS, i) => {
-    const arrival = burns[i - 1]?.arrival ?? 0;
-    const departure = burns[i]?.departure ?? 0;
-    const dvKmS = arrival + departure;
-    if (dvKmS === 0) return [];
-    const text = i === 0 ? 'Start' : `WP${i}`;
-    const parts = [
-      ...(arrival > 0 ? [`Arrive ${formatDvKmS(arrival)}`] : []),
-      ...(departure > 0 ? [`Depart ${formatDvKmS(departure)}`] : []),
-    ];
-    return [
-      {
-        key: text,
+/// One tick per stop. Its height is what the stop adds to the total delta-v.
+const plannedBurns = ({ mission }: MissionAnalysis): Burn[] =>
+  stopBurns(mission)
+    .filter((burn) => burn.countedDvKmS > 0)
+    .map(({ stop, atS, arrivalDvKmS, departureDvKmS, countedDvKmS }) => {
+      const name = stopName(stop);
+      const parts = [
+        ...(arrivalDvKmS > 0 ? [`arrival ${formatDvKmS(arrivalDvKmS)}`] : []),
+        ...(departureDvKmS > 0 ? [`departure ${formatDvKmS(departureDvKmS)}`] : []),
+      ];
+      return {
+        key: name,
         atS,
-        dvKmS,
-        text,
+        dvKmS: countedDvKmS,
+        text: name,
         edge: 'bottom',
         color: 'bg-viz-numerical',
-        title: `${text}, ${parts.join(', ')}, ${at(atS)}`,
-      },
-    ];
-  });
-}
+        title: `${name}, ${parts.join(', ')}, ${at(atS)}`,
+      };
+    });
 
 function avoidanceBurns({ avoidance, mission }: MissionAnalysis): Burn[] {
   if (avoidance.status === 'err') return [];
@@ -97,20 +90,20 @@ function avoidanceBurns({ avoidance, mission }: MissionAnalysis): Burn[] {
       key: `avoid-${m.leg_index}`,
       atS,
       dvKmS: m.fuel_cost_km_s,
-      text: 'Suggested avoid',
+      text: 'COLA',
       edge: 'top',
       color: 'bg-signal-go',
-      title: `Suggested avoidance on leg ${m.leg_index + 1}, ${formatDvKmS(m.fuel_cost_km_s)}, ${at(atS)}`,
+      title: `COLA burn on leg ${m.leg_index + 1}, ${formatDvKmS(m.fuel_cost_km_s)}, ${at(atS)}`,
     };
   });
 }
 
-function maneuverRow(analysis: MissionAnalysis, starts: readonly number[]): TimelineRow {
-  const burns = [...plannedBurns(analysis, starts), ...avoidanceBurns(analysis)];
+function burnRow(analysis: MissionAnalysis): TimelineRow {
+  const burns = [...plannedBurns(analysis), ...avoidanceBurns(analysis)];
   const largest = Math.max(...burns.map((b) => b.dvKmS));
   return {
-    id: 'maneuvers',
-    label: 'Maneuvers',
+    id: 'burns',
+    label: 'Burns (Δv)',
     kind: 'ticks',
     ticks: burns.map(({ dvKmS, ...tick }) => ({
       ...tick,
@@ -146,17 +139,17 @@ const shadowRow = (id: string, label: string, bands: readonly ShadowBand[]): Tim
   })),
 });
 
-const separationRow = (
+const rangeRow = (
   { mission, approaches, keepOutKm }: MissionAnalysis,
   starts: readonly number[],
 ): TimelineRow => ({
-  id: 'separation',
-  label: 'Separation',
+  id: 'range',
+  label: 'Range',
   kind: 'profile',
   segments: mission.legs.map((leg, i) =>
     leg.trajectory.map((s) => [starts[i] + s.elapsed_s, vectorMag(s.ric.position_ric_km)] as const),
   ),
-  threshold: { value: keepOutKm, label: 'Keep-out' },
+  threshold: { value: keepOutKm, label: 'Keep-out sphere' },
   markers: (approaches.status === 'ok' ? approaches.value : []).flatMap((a, i) => {
     if (a === null) return [];
     const atS = starts[i] + a.elapsedS;
@@ -165,25 +158,25 @@ const separationRow = (
         key: `closest-${i}`,
         atS,
         value: a.distanceKm,
-        title: `Leg ${i + 1} closest, ${formatDistanceKm(a.distanceKm)}, ${at(atS)}`,
+        title: `POCA leg ${i + 1}, ${formatDistanceKm(a.distanceKm)}, ${at(atS)}`,
       },
     ];
   }),
   format: formatDistanceKm,
 });
 
-function eiRows({ transit }: MissionAnalysis, starts: readonly number[]): TimelineRow[] {
+function passiveRows({ transit }: MissionAnalysis, starts: readonly number[]): TimelineRow[] {
   if (transit === null || transit.status === 'err') return [];
   const { legs, minSeparationKm } = transit.value;
   return [
     {
-      id: 'ei-separation',
-      label: 'e/i separation',
+      id: 'passive-separation',
+      label: 'Passive separation',
       kind: 'profile',
       segments: legs.flatMap((leg, i) =>
         leg ? [leg.profile.map((p) => [starts[i] + p.elapsed_s, p.ei_separation_km] as const)] : [],
       ),
-      threshold: { value: minSeparationKm, label: 'Minimum' },
+      threshold: { value: minSeparationKm, label: 'Limit' },
       markers: [],
       format: formatDistanceKm,
     },
@@ -194,7 +187,7 @@ export function timelineRows(analysis: MissionAnalysis): TimelineRow[] {
   const starts = legStartsS(analysis.mission);
   const { eclipse } = analysis;
   return [
-    maneuverRow(analysis, starts),
+    burnRow(analysis),
     legRow(analysis, starts),
     ...(eclipse.status === 'ok'
       ? [
@@ -202,7 +195,7 @@ export function timelineRows(analysis: MissionAnalysis): TimelineRow[] {
           shadowRow('deputy-eclipse', 'Deputy eclipse', eclipse.value.bands.deputy),
         ]
       : []),
-    separationRow(analysis, starts),
-    ...eiRows(analysis, starts),
+    rangeRow(analysis, starts),
+    ...passiveRows(analysis, starts),
   ];
 }

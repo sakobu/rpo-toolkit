@@ -14,7 +14,7 @@ export function PlayheadReadout() {
       {moment
         ? `, leg ${moment.legIndex + 1}, range ${formatDistanceKm(vectorMag(moment.deputyRicKm))}`
         : null}
-      {flown ? `, flown path ${formatDistanceKm(flown.offPlanKm)} off plan` : null}
+      {flown ? `, position error ${formatDistanceKm(flown.offPlanKm)}` : null}
     </span>
   );
 }

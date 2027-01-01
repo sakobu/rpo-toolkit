@@ -1,10 +1,9 @@
 import type { SafetyAnalysis, SafetyCheck, SafetyCheckFailure } from 'rpo-wasm';
 
 const DESCRIPTIONS: Record<SafetyCheck, (leg: number) => string> = {
-  free_drift: (leg) => `The missed-burn path of leg ${leg} could not be checked`,
-  closest_approach: (leg) => `The closest approach of leg ${leg} could not be found`,
-  free_drift_closest_approach: (leg) =>
-    `The closest approach of leg ${leg} after a missed burn could not be found`,
+  free_drift: (leg) => `The free drift of leg ${leg} could not be checked`,
+  closest_approach: (leg) => `The POCA of leg ${leg} could not be found`,
+  free_drift_closest_approach: (leg) => `The free-drift POCA of leg ${leg} could not be found`,
 };
 
 const describe = ({ check, leg_index, error_message }: SafetyCheckFailure): string =>

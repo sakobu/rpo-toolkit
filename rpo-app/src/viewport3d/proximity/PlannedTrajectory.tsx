@@ -1,42 +1,28 @@
 import { useMemo } from 'react';
-import { Line, Sphere } from '@react-three/drei';
+import { Line } from '@react-three/drei';
 
-import type { ClosestPoint } from '@/domain/missionPlan';
 import { useUI } from '@/stores/ui';
 
-import BurnMarker from './BurnMarker';
 import {
-  ABORT_LINE_OPACITY,
-  ABORT_LINE_WIDTH_PX,
+  FREE_DRIFT_LINE_OPACITY,
+  FREE_DRIFT_LINE_WIDTH_PX,
   PLAN_COLORS,
   PLAN_LINE_WIDTH_PX,
-  PLAN_MARKER_RATIOS,
 } from './constants';
 import { ricToPosition } from './coordinates';
-import { type PlanGeometry, ricKmToM } from './scene';
+import type { PlanGeometry } from './scene';
 
-type Props = {
-  geometry: PlanGeometry;
-  closest: ClosestPoint | null;
-  sectionM: number;
-};
-
-/**
- * Planned coast arcs, a burn arrow at each end of every leg, and the point of
- * closest approach joined to the chief. Arrows show direction only; magnitudes
- * are in the sidebar. Missed-burn paths draw on request.
- */
-export default function PlannedTrajectory({ geometry, closest, sectionM }: Props) {
-  const showAbortPaths = useUI((s) => s.showAbortPaths);
+/** Planned trajectory of every leg, and its free drift on request. */
+export default function PlannedTrajectory({ geometry }: { geometry: PlanGeometry }) {
+  const showFreeDrift = useUI((s) => s.showFreeDrift);
   const legPaths = useMemo(
     () => geometry.legPathsRicM.map((path) => path.map(ricToPosition)),
     [geometry],
   );
-  const abortPaths = useMemo(
-    () => geometry.abortPathsRicM.map((path) => path.map(ricToPosition)),
+  const freeDriftPaths = useMemo(
+    () => geometry.freeDriftPathsRicM.map((path) => path.map(ricToPosition)),
     [geometry],
   );
-  const closestPosition = closest ? ricToPosition(ricKmToM(closest.position_ric_km)) : null;
 
   return (
     <group>
@@ -48,36 +34,17 @@ export default function PlannedTrajectory({ geometry, closest, sectionM }: Props
           lineWidth={PLAN_LINE_WIDTH_PX}
         />
       ))}
-      {showAbortPaths &&
-        abortPaths.map((points, leg) => (
+      {showFreeDrift &&
+        freeDriftPaths.map((points, leg) => (
           <Line
             key={`abort-${leg}`}
             points={points}
-            color={PLAN_COLORS.abort}
-            lineWidth={ABORT_LINE_WIDTH_PX}
-            opacity={ABORT_LINE_OPACITY}
+            color={PLAN_COLORS.freeDrift}
+            lineWidth={FREE_DRIFT_LINE_WIDTH_PX}
+            opacity={FREE_DRIFT_LINE_OPACITY}
             transparent
           />
         ))}
-      {geometry.burns.map((burn, index) => (
-        <BurnMarker
-          key={`burn-${index}`}
-          burn={burn}
-          sectionM={sectionM}
-          color={PLAN_COLORS.burn}
-        />
-      ))}
-      {closestPosition && (
-        <group>
-          <Line points={[[0, 0, 0], closestPosition]} color={PLAN_COLORS.closest} lineWidth={1} />
-          <Sphere
-            args={[PLAN_MARKER_RATIOS.closestRadius * sectionM, 16, 16]}
-            position={closestPosition}
-          >
-            <meshBasicMaterial color={PLAN_COLORS.closest} />
-          </Sphere>
-        </group>
-      )}
     </group>
   );
 }

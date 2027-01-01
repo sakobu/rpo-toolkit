@@ -97,7 +97,7 @@ Open one of the demo missions on the Setup screen. They are complete plans, chec
 | Mission | Shows |
 |---|---|
 | Rendezvous | Far-field transfer and approach that passes every check |
-| Keep-out violation | A path that enters the keep-out between two waypoints, and two ways to clear it |
+| Keep-out sphere violation | A trajectory that enters the keep-out sphere between two waypoints, and two ways to clear it |
 | Differential drag | A servicer next to a CubeSat, where a J2 plan misses by 1 km and a J2 + drag plan by less than 5 m |
 | D'Amico, Table 2.4 | The three formations of the thesis on its reference orbit, with the PRISMA spacecraft |
 

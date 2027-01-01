@@ -62,12 +62,12 @@ const checked = <T>(
 ): Result<T, CheckFailure> =>
   result === undefined ? err({ message: missingCheckMessage(safety, check) }) : ok(result);
 
-/// Every closest approach of each planned leg.
+/// Every POCA of each planned leg.
 export const plannedApproaches = (
   safety: SafetyAnalysis,
 ): Result<ClosestApproach[][], CheckFailure> => checked(safety.poca, safety, 'closest_approach');
 
-// ─── Closest approach ──────────────────────────────────────────────────────
+// ─── POCA ──────────────────────────────────────────────────────
 
 export type LegApproach = {
   distanceKm: number;
@@ -118,27 +118,27 @@ export const legApproaches = (
 ): (LegApproach | null)[] =>
   flagMinimum(mission.legs.map((leg, i) => toCandidate(planned[i], leg.tof_s)));
 
-// ─── Missed burns ──────────────────────────────────────────────────────────
+// ─── Free drift ──────────────────────────────────────────────────────────
 
-export type MissedBurn = {
+export type FreeDriftLeg = {
   approach: LegApproach | null;
   minEiKm: number;
-  /// Along-track drift per orbit in km. Zero means the relative orbit is closed.
+  /// In-track drift per orbit in km. Zero means the relative orbit is closed.
   driftPerOrbitKm: number;
 };
 
-// The engine's residual is (da + 7 * gamma * sin(2i) * dix) / 7, and along-track
+// The engine's residual is (da + 7 * gamma * sin(2i) * dix) / 7, and in-track
 // drift per orbit is 3 * pi * a times that bracket.
 const DRIFT_PER_ORBIT_FACTOR = 21 * Math.PI;
 
 const driftPerOrbitKm = (drift: FreeDriftAnalysis, leg: ManeuverLeg): number =>
   DRIFT_PER_ORBIT_FACTOR * leg.departure_chief_mean.a_km * Math.abs(drift.bounded_motion_residual);
 
-/// What happens over each leg's flight time if its departure burn never fires.
-export const missedBurns = (
+/// Free drift over each leg's TOF, as if its departure burn never fired.
+export const freeDrift = (
   mission: WaypointMission,
   safety: SafetyAnalysis,
-): Result<MissedBurn[], CheckFailure> =>
+): Result<FreeDriftLeg[], CheckFailure> =>
   flatMap(checked(safety.free_drift, safety, 'free_drift'), (drifts) =>
     map(
       checked(safety.free_drift_poca, safety, 'free_drift_closest_approach'),
@@ -153,7 +153,7 @@ export const missedBurns = (
     ),
   );
 
-// ─── Uncertainty ───────────────────────────────────────────────────────────
+// ─── Covariance ───────────────────────────────────────────────────────────
 
 const AXES: readonly RicKm[] = [
   [1, 0, 0],
@@ -275,7 +275,7 @@ export function pathBetween(mission: WaypointMission, fromS: number, toS: number
   });
 }
 
-// ─── Avoidance ─────────────────────────────────────────────────────────────
+// ─── COLA ─────────────────────────────────────────────────────────────
 
 export const avoidanceManeuvers = (assessment: ColaAssessment): AvoidanceManeuver[] =>
   assessment.status === 'nominal' ? [] : assessment.maneuvers;

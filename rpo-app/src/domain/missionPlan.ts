@@ -94,7 +94,7 @@ export type ClosestPoint = {
   legIndex: number;
 };
 
-/// Closest point of the planned path to the chief.
+/// POCA of the planned trajectory.
 export function closestPoint({ safety }: WaypointMission): ClosestPoint | null {
   if (!safety) return null;
   const { operational } = safety;
@@ -105,8 +105,8 @@ export function closestPoint({ safety }: WaypointMission): ClosestPoint | null {
   };
 }
 
-/// Closest the deputy would come if any one departure burn failed to fire.
-export function minAbortDistanceKm({ free_drift }: SafetyAnalysis): number | null {
+/// Smallest POCA in free drift, over every missed departure burn.
+export function minFreeDriftPocaKm({ free_drift }: SafetyAnalysis): number | null {
   const distances = (free_drift ?? []).map((d) => d.safety.operational.min_distance_3d_km);
   return distances.length > 0 ? Math.min(...distances) : null;
 }
@@ -116,13 +116,13 @@ export type SafetyVerdict = {
   keepOutViolated: boolean;
   minEiKm: number | null;
   passiveBelowThreshold: boolean;
-  abortDistanceKm: number | null;
+  freeDriftPocaKm: number | null;
   /// Checks without a result. What they would have found is unknown.
   failedChecks: number;
 };
 
-/// Compare a plan with its thresholds. The keep-out distance is a hard limit;
-/// e/i separation is advisory because it describes free drift, not guided flight.
+/// Compare a plan with its thresholds. The keep-out sphere is a hard limit;
+/// Passive separation is advisory because it describes free drift, not guided flight.
 export function assessPlan(
   mission: WaypointMission,
   safety: SafetyAnalysis,
@@ -135,7 +135,7 @@ export function assessPlan(
     keepOutViolated: closest !== null && closest.distance_km < config.min_distance_3d_km,
     minEiKm,
     passiveBelowThreshold: minEiKm !== null && minEiKm < config.min_ei_separation_km,
-    abortDistanceKm: minAbortDistanceKm(safety),
+    freeDriftPocaKm: minFreeDriftPocaKm(safety),
     failedChecks: safety.failures.length,
   };
 }

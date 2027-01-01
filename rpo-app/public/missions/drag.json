@@ -13,19 +13,19 @@
   "deputy_config": "servicer_500kg",
   "waypoints": [
     {
-      "label": "Hold 1 km ahead",
+      "label": "Hold, V-bar +1 km",
       "position_ric_km": [0, 1, 0],
       "velocity_ric_km_s": [0, 0, 0],
       "tof_s": 9000
     },
     {
-      "label": "Hold 500 m ahead",
+      "label": "Hold, V-bar +500 m",
       "position_ric_km": [0, 0.5, 0],
       "velocity_ric_km_s": [0, 0, 0],
       "tof_s": 14400
     },
     {
-      "label": "Stay 500 m ahead",
+      "label": "Station-keep, V-bar +500 m",
       "position_ric_km": [0, 0.5, 0],
       "velocity_ric_km_s": [0, 0, 0],
       "tof_s": 14400

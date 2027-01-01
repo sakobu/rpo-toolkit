@@ -83,9 +83,8 @@ export function ThresholdInput() {
         </span>
       ) : (
         <p className="max-w-prose text-xs text-text-dim">
-          Largest difference between the two orbits that still counts as proximity: height
-          (semi-major axis), eccentricity or inclination. Distance ahead or behind on the same orbit
-          does not count.
+          Largest δr/r that still classifies as proximity. It is the largest of |δa|, |δex|, |δey|
+          and |δix|. The in-track offset δλ and the node difference δiy do not count.
         </p>
       )}
     </div>

@@ -4,23 +4,30 @@ import { Canvas } from '@react-three/fiber';
 import { useShallow } from 'zustand/react/shallow';
 
 import { DEFAULT_SPACECRAFT } from '@/domain/spacecraft';
+import { useAnalysis } from '@/stores/analysis';
 import { loadedVector, useConfig } from '@/stores/configuration';
 import { planVerdict, selectTransfer, usePlanner } from '@/stores/planner';
 import { useUI } from '@/stores/ui';
 
 import AnalysisOverlay from './AnalysisOverlay';
+import BurnMarker from './BurnMarker';
 import { ORBIT_CONTROLS } from './constants';
 import FlownTrajectory from './FlownTrajectory';
 import Grid from './Grid';
 import KeepOutSphere from './KeepOutSphere';
+import { missionMarkers, NO_MARKERS } from './markers';
+import MarkerTooltip from './MarkerTooltip';
 import MissionScene from './MissionScene';
 import PlacementPlane from './PlacementPlane';
 import PlaneSwitch from './PlaneSwitch';
 import PlannedTrajectory from './PlannedTrajectory';
+import PocaMarkers from './PocaMarkers';
 import RICAxes from './RICAxes';
 import type { ProximityScale } from './scale';
 import { computeDeputyPositionRicM, computePlanGeometry, computeScale, ricKmToM } from './scene';
+import SceneLegend from './SceneLegend';
 import SquareCamera from './SquareCamera';
+import StartMarker from './StartMarker';
 import { PLANE_VIEWS } from './viewPlane';
 import WaypointMarkers from './WaypointMarkers';
 
@@ -62,6 +69,8 @@ export default function ProximityViewport() {
   );
   const geometry = useMemo(() => computePlanGeometry(plan), [plan]);
   const verdict = useMemo(() => planVerdict(plan), [plan]);
+  const analysis = useAnalysis((s) => s.analysis);
+  const markers = useMemo(() => (analysis ? missionMarkers(analysis) : NO_MARKERS), [analysis]);
   const fittedScale = useMemo(
     () =>
       computeScale([
@@ -114,16 +123,33 @@ export default function ProximityViewport() {
             scale={scale}
           />
 
-          <PlannedTrajectory
-            geometry={geometry}
-            closest={verdict?.closest ?? null}
-            sectionM={scale.sectionM}
-          />
+          <PlannedTrajectory geometry={geometry} />
           <FlownTrajectory sectionM={scale.sectionM} />
-          <AnalysisOverlay sectionM={scale.sectionM} />
+          <AnalysisOverlay />
+          <PocaMarkers
+            pocas={markers.pocas}
+            sectionM={scale.sectionM}
+            labelFontSizeM={scale.labelFontSizeM}
+          />
+          {markers.burns.map((burn) => (
+            <BurnMarker
+              key={burn.key}
+              burn={burn}
+              longestDvKmS={markers.longestDvKmS}
+              sectionM={scale.sectionM}
+            />
+          ))}
+          {markers.stops.length > 0 && (
+            <StartMarker
+              start={markers.stops[0]}
+              sectionM={scale.sectionM}
+              labelFontSizeM={scale.labelFontSizeM}
+            />
+          )}
           <WaypointMarkers
             plane={plane}
             waypoints={waypointsRicM}
+            stops={markers.stops}
             sectionM={scale.sectionM}
             extentM={scale.extentM}
             labelFontSizeM={scale.labelFontSizeM}
@@ -138,6 +164,7 @@ export default function ProximityViewport() {
               violated={verdict?.keepOutViolated ?? false}
             />
           )}
+          {drag === null && <MarkerTooltip />}
         </group>
 
         <OrbitControls
@@ -150,6 +177,7 @@ export default function ProximityViewport() {
         <SquareCamera distanceM={scale.cameraDistanceM} />
       </Canvas>
       <PlaneSwitch />
+      <SceneLegend markers={markers} />
     </div>
   );
 }

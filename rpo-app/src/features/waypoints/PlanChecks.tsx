@@ -42,7 +42,7 @@ export function PlanChecks() {
           {transferDvKmS > 0 ? (
             <div className="flex flex-col gap-1 rounded-xs border border-border bg-surface-2 px-2 py-1.5">
               <KV
-                k="Δv with transfer"
+                k="Total Δv with transfer"
                 v={formatDvKmS(plan.slot.mission.total_dv_km_s + transferDvKmS)}
               />
             </div>
@@ -66,12 +66,12 @@ function PlanProblem({ plan, verdict }: { plan: MissionPlan; verdict: SafetyVerd
   const { legIndex, distance_km: distanceKm } = verdict.closest;
   return (
     <Callout tone="abort">
-      {`Leg ${legIndex + 1} passes ${formatDistanceKm(distanceKm)} from the chief. Move a waypoint, change its flight time, or lower the keep-out.`}
+      {`POCA on leg ${legIndex + 1} is ${formatDistanceKm(distanceKm)}. Move a waypoint, change its TOF, or shrink the keep-out sphere.`}
     </Callout>
   );
 }
 
-// Distance along-track is not limited, as in the engine's classification. The
+// In-track distance is not limited, as in the engine's classification. The
 // engine still solves beyond the limit, so this warns instead of blocking.
 function RangeAdvisory() {
   const waypoints = usePlanner((s) => s.waypoints);
@@ -85,7 +85,7 @@ function RangeAdvisory() {
   if (outside.length === 0) return null;
   return (
     <Callout tone="hold">
-      {`${outside.join(', ')} more than ${limitKm.toFixed(0)} km above, below or beside the chief's orbit, outside the proximity range. The plan loses accuracy there.`}
+      {`${outside.join(', ')} more than ${limitKm.toFixed(0)} km off the chief's orbit in R/C, outside the proximity regime. The plan loses accuracy there.`}
     </Callout>
   );
 }

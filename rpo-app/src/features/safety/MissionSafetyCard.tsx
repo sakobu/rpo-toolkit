@@ -45,9 +45,9 @@ export function MissionSafetyCard() {
       </div>
       <NumberField
         id="safety-keep-out"
-        label="Keep-out"
+        label="Keep-out sphere"
         layout="inline"
-        aria-label="Keep-out distance in km"
+        aria-label="Keep-out sphere radius in km"
         value={limits.min_distance_3d_km}
         schema={keepOutSchema}
         onCommit={(min_distance_3d_km) => setSafetyConfig({ min_distance_3d_km })}
@@ -105,8 +105,8 @@ export function MissionSafetyCard() {
       ) : null}
       <span className="text-xs leading-relaxed text-text-dim">
         {designing
-          ? 'Keep-out blocks the plan. Passive separation warns, and shapes the enriched perch and safe arrivals.'
-          : 'Keep-out blocks the plan. Passive separation only warns.'}
+          ? 'The keep-out sphere blocks the plan. Passive separation warns, and shapes the enriched perch and safe arrivals.'
+          : 'The keep-out sphere blocks the plan. Passive separation only warns.'}
       </span>
     </section>
   );

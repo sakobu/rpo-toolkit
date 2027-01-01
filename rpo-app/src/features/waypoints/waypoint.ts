@@ -11,7 +11,7 @@ export const ARRIVAL_LABELS: Record<ArrivalMode, string> = {
 };
 
 export const ARRIVAL_HINTS: Record<ArrivalMode, string> = {
-  transit: 'Arrive with the cheapest velocity for this position',
+  transit: 'Arrive on the smallest relative orbit through this point',
   hold: 'Arrive with zero relative velocity',
 };
 
