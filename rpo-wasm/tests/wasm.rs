@@ -11,14 +11,14 @@
 use hifitime::Epoch;
 use nalgebra::Vector3;
 use rpo_core::constants::MU_EARTH;
-use rpo_core::elements::keplerian_to_state;
+use rpo_core::elements::mean_to_state;
 use rpo_core::mission::config::MissionConfig;
 use rpo_core::mission::formation::EiAlignment;
 use rpo_core::mission::types::{MissionPhase, MissionPlan, PerchGeometry, Waypoint, WaypointMission};
 use rpo_core::pipeline::types::{MissionInput, PropagatorChoice, TransferResult, WaypointInput};
 use rpo_core::propagation::PropagationModel;
-use rpo_core::test_helpers::{circular_equatorial_elements, iss_like_elements, test_epoch};
-use rpo_core::types::{DepartureState, KeplerianElements, QuasiNonsingularROE, StateVector};
+use rpo_core::test_helpers::{as_osculating, circular_equatorial_elements, iss_like_elements, test_epoch};
+use rpo_core::types::{KeplerianElements, DepartureState, MeanElements, QuasiNonsingularROE, StateVector};
 
 // ---------------------------------------------------------------------------
 // Test constants — named per Codebase Tolerance Policy
@@ -99,13 +99,13 @@ fn test_roe() -> QuasiNonsingularROE {
 }
 
 /// ISS-like proximity pair: deputy [`TEST_SMA_OFFSET_KM`] higher than chief.
-fn proximity_pair() -> (KeplerianElements, KeplerianElements, StateVector, StateVector, Epoch) {
+fn proximity_pair() -> (MeanElements, MeanElements, StateVector, StateVector, Epoch) {
     let epoch = test_epoch();
     let chief_ke = iss_like_elements();
     let mut deputy_ke = chief_ke;
     deputy_ke.a_km += TEST_SMA_OFFSET_KM;
-    let chief = keplerian_to_state(&chief_ke, epoch).expect("chief state");
-    let deputy = keplerian_to_state(&deputy_ke, epoch).expect("deputy state");
+    let chief = mean_to_state(&chief_ke, epoch).expect("chief state");
+    let deputy = mean_to_state(&deputy_ke, epoch).expect("deputy state");
     (chief_ke, deputy_ke, chief, deputy, epoch)
 }
 
@@ -402,11 +402,11 @@ fn compute_mission_covariance_nominal() {
 #[test]
 fn compute_mission_covariance_invalid_chief() {
     use rpo_core::propagation::covariance::types::NavigationAccuracy;
-    use rpo_core::types::KeplerianElements;
+    use rpo_core::types::MeanElements;
 
     let mission = test_mission();
     // Zero semi-major axis → invalid chief → CovarianceError
-    let bad_chief = KeplerianElements {
+    let bad_chief = MeanElements {
         a_km: 0.0,
         ..iss_like_elements()
     };
@@ -552,7 +552,7 @@ fn compute_transfer_eclipse_nominal() {
 
     let epoch = test_epoch();
     let chief_ke = iss_like_elements();
-    let chief_state = keplerian_to_state(&chief_ke, epoch).expect("chief state");
+    let chief_state = mean_to_state(&chief_ke, epoch).expect("chief state");
 
     // Construct a synthetic LambertTransfer with the ISS-like departure.
     // densify_arc only uses departure_state + tof_s, so other fields
@@ -560,7 +560,7 @@ fn compute_transfer_eclipse_nominal() {
     let mut deputy_ke = chief_ke;
     deputy_ke.a_km += TEST_LAMBERT_SMA_OFFSET_KM;
     let arrival_epoch = epoch + hifitime::Duration::from_seconds(TEST_LAMBERT_TOF_S);
-    let arrival_state = keplerian_to_state(&deputy_ke, arrival_epoch).expect("arrival state");
+    let arrival_state = mean_to_state(&deputy_ke, arrival_epoch).expect("arrival state");
     let transfer = LambertTransfer {
         departure_state: chief_state,
         arrival_state,
@@ -973,33 +973,32 @@ fn engine_constants_round_trip_canonical_values() {
 // elements.rs boundary tests
 // ---------------------------------------------------------------------------
 
-/// Roundtrip tolerance for SMA recovered through state_to_keplerian after
-/// keplerian_to_state. Matches the keplerian_conversions native test
-/// `SMA_ROUNDTRIP_TOL_KM` (1e-8 km for ~8000 km orbits).
-const STATE_TO_KEPLERIAN_SMA_ROUNDTRIP_TOL_KM: f64 = 1e-8;
+/// Roundtrip tolerance for SMA recovered through state_to_mean after
+/// mean_to_state. The inverse iteration stops at about 1e-9 km.
+const MEAN_SMA_ROUNDTRIP_TOL_KM: f64 = 1e-8;
 
 #[test]
-fn state_to_keplerian_recovers_sma() {
+fn state_to_mean_recovers_sma() {
     let epoch = test_epoch();
     let ke = iss_like_elements();
-    let sv = keplerian_to_state(&ke, epoch).expect("keplerian_to_state");
+    let sv = mean_to_state(&ke, epoch).expect("mean_to_state");
 
-    let recovered = rpo_wasm::elements::state_to_keplerian(sv).expect("state_to_keplerian");
+    let recovered = rpo_wasm::elements::state_to_mean(sv).expect("state_to_mean");
     assert!(
-        (recovered.a_km - ke.a_km).abs() < STATE_TO_KEPLERIAN_SMA_ROUNDTRIP_TOL_KM,
+        (recovered.a_km - ke.a_km).abs() < MEAN_SMA_ROUNDTRIP_TOL_KM,
         "SMA roundtrip error: {} km",
         (recovered.a_km - ke.a_km).abs()
     );
 }
 
 #[test]
-fn state_to_keplerian_rejects_zero_position() {
+fn state_to_mean_rejects_zero_position() {
     let state = StateVector {
         epoch: test_epoch(),
         position_eci_km: Vector3::zeros(),
         velocity_eci_km_s: Vector3::new(0.0, 7.5, 0.0),
     };
-    let result = rpo_wasm::elements::state_to_keplerian(state);
+    let result = rpo_wasm::elements::state_to_mean(state);
     assert!(result.is_err(), "zero position should error");
     let err = result.unwrap_err();
     assert!(
@@ -1010,32 +1009,32 @@ fn state_to_keplerian_rejects_zero_position() {
 }
 
 #[test]
-fn state_to_keplerian_rejects_unbound_orbit() {
+fn state_to_mean_rejects_unbound_orbit() {
     let state = StateVector {
         epoch: test_epoch(),
         position_eci_km: Vector3::new(7000.0, 0.0, 0.0),
         velocity_eci_km_s: Vector3::new(0.0, 15.0, 0.0), // well above escape velocity
     };
-    let result = rpo_wasm::elements::state_to_keplerian(state);
+    let result = rpo_wasm::elements::state_to_mean(state);
     assert!(result.is_err(), "unbound orbit should error");
     let err = result.unwrap_err();
     assert!(matches!(err.code, rpo_wasm::error::WasmErrorCode::Frame));
 }
 
 #[test]
-fn keplerian_to_state_matches_core() {
+fn mean_to_state_matches_core() {
     let ke = iss_like_elements();
-    let expected = keplerian_to_state(&ke, test_epoch()).expect("core keplerian_to_state");
-    let state = rpo_wasm::elements::keplerian_to_state(ke, &test_epoch().to_string())
-        .expect("keplerian_to_state");
+    let expected = mean_to_state(&ke, test_epoch()).expect("core mean_to_state");
+    let state = rpo_wasm::elements::mean_to_state(ke, &test_epoch().to_string())
+        .expect("mean_to_state");
     assert_eq!(state.position_eci_km, expected.position_eci_km);
     assert_eq!(state.velocity_eci_km_s, expected.velocity_eci_km_s);
     assert_eq!(state.epoch, expected.epoch);
 }
 
 #[test]
-fn keplerian_to_state_rejects_bad_epoch() {
-    let result = rpo_wasm::elements::keplerian_to_state(iss_like_elements(), "not an epoch");
+fn mean_to_state_rejects_bad_epoch() {
+    let result = rpo_wasm::elements::mean_to_state(iss_like_elements(), "not an epoch");
     assert!(result.is_err(), "unparseable epoch should error");
 }
 
@@ -1046,14 +1045,14 @@ const ORBIT_SAMPLE_RADIUS_TOL_KM: f64 = 1e-9;
 
 #[test]
 fn sample_orbit_eci_returns_n_points() {
-    let ke = iss_like_elements();
+    let ke = as_osculating(iss_like_elements());
     let pts = rpo_wasm::elements::sample_orbit_eci(ke, 32).expect("sample_orbit_eci");
     assert_eq!(pts.len(), 32);
 }
 
 #[test]
 fn sample_orbit_eci_circular_orbit_constant_radius() {
-    let ke = circular_equatorial_elements();
+    let ke = as_osculating(circular_equatorial_elements());
     let pts = rpo_wasm::elements::sample_orbit_eci(ke, 16).expect("sample_orbit_eci");
     for (k, p) in pts.iter().enumerate() {
         let r = (p.0[0].powi(2) + p.0[1].powi(2) + p.0[2].powi(2)).sqrt();
@@ -1069,7 +1068,7 @@ fn sample_orbit_eci_circular_orbit_constant_radius() {
 fn sample_orbit_eci_rejects_invalid_elements() {
     let ke = KeplerianElements {
         a_km: -100.0,
-        ..circular_equatorial_elements()
+        ..as_osculating(circular_equatorial_elements())
     };
     let err = rpo_wasm::elements::sample_orbit_eci(ke, 8).expect_err("negative SMA should error");
     assert!(matches!(err.code, rpo_wasm::error::WasmErrorCode::Frame));

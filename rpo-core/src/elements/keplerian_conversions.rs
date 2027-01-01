@@ -25,6 +25,14 @@ pub enum ConversionError {
     /// Kepler's equation solution or element validation failure.
     #[error(transparent)]
     KeplerFailure(#[from] KeplerError),
+    /// The iteration from a state to its mean elements did not settle.
+    #[error("mean elements did not converge after {iterations} iterations (last step {position_change_km:e} km); the orbit passes too close to Earth's center")]
+    MeanElementsNoConvergence {
+        /// Number of iterations completed.
+        iterations: usize,
+        /// Change of the mean position in the last iteration (km).
+        position_change_km: f64,
+    },
 }
 
 /// Convert an ECI state vector to Keplerian orbital elements.
@@ -72,11 +80,6 @@ pub fn state_to_keplerian(sv: &StateVector) -> Result<KeplerianElements, Convers
     let h_vec = r_vec.cross(&v_vec);
     let h = h_vec.norm();
 
-    // Node vector: k × h
-    let k = Vector3::new(0.0, 0.0, 1.0);
-    let n_vec = k.cross(&h_vec);
-    let n = n_vec.norm();
-
     // Eccentricity vector
     let e_vec = ((v * v - MU_EARTH / r) * r_vec - r_vec.dot(&v_vec) * v_vec) / MU_EARTH;
     let e = e_vec.norm();
@@ -88,59 +91,23 @@ pub fn state_to_keplerian(sv: &StateVector) -> Result<KeplerianElements, Convers
     }
     let a = -MU_EARTH / (2.0 * energy);
 
-    // Inclination
-    let i = (h_vec.z / h).acos();
+    // Angles come from atan2, not from Vallado's arccosines, which lose half of
+    // their digits (1e-8 rad, 0.1 m in LEO) near 0 and π.
+    let i = h_vec.x.hypot(h_vec.y).atan2(h_vec.z);
 
-    // RAAN
-    let raan = if i.abs() < INC_TOL {
-        0.0
-    } else if n_vec.y >= 0.0 {
-        (n_vec.x / n).acos()
-    } else {
-        TWO_PI - (n_vec.x / n).acos()
-    };
+    // RAAN from the node vector k × h = (-h_y, h_x, 0)
+    let raan = if i.abs() < INC_TOL { 0.0 } else { h_vec.x.atan2(-h_vec.y).rem_euclid(TWO_PI) };
 
-    // Argument of perigee
-    let aop = if e < ECC_TOL {
-        0.0
-    } else if i.abs() < INC_TOL {
-        // Equatorial: measure ω from x-axis
-        let aop = e_vec.y.atan2(e_vec.x);
-        aop.rem_euclid(TWO_PI)
-    } else {
-        let cos_aop = n_vec.dot(&e_vec) / (n * e);
-        let aop = cos_aop.clamp(-1.0, 1.0).acos();
-        if e_vec.z >= 0.0 {
-            aop
-        } else {
-            TWO_PI - aop
-        }
-    };
+    // Angle in the orbital plane from the ascending node (from the x-axis when
+    // equatorial, where RAAN is 0), positive along the motion.
+    let node = Vector3::new(raan.cos(), raan.sin(), 0.0);
+    let node_normal = h_vec.cross(&node) / h;
+    let angle_from_node = |x: &Vector3<f64>| x.dot(&node_normal).atan2(x.dot(&node));
 
-    // True anomaly
-    let nu = if e < ECC_TOL {
-        // Circular: measure from node line (or x-axis if equatorial)
-        if i.abs() < INC_TOL {
-            let nu = r_vec.y.atan2(r_vec.x);
-            nu.rem_euclid(TWO_PI)
-        } else {
-            let cos_nu = n_vec.dot(&r_vec) / (n * r);
-            let nu = cos_nu.clamp(-1.0, 1.0).acos();
-            if r_vec.z >= 0.0 {
-                nu
-            } else {
-                TWO_PI - nu
-            }
-        }
-    } else {
-        let cos_nu = e_vec.dot(&r_vec) / (e * r);
-        let nu = cos_nu.clamp(-1.0, 1.0).acos();
-        if r_vec.dot(&v_vec) >= 0.0 {
-            nu
-        } else {
-            TWO_PI - nu
-        }
-    };
+    // Argument of perigee; a circular orbit measures the anomaly from the node
+    let aop =
+        if e < ECC_TOL { 0.0 } else { angle_from_node(&e_vec).rem_euclid(TWO_PI) };
+    let nu = (angle_from_node(&r_vec) - aop).rem_euclid(TWO_PI);
 
     // True anomaly → eccentric anomaly → mean anomaly
     let ea = 2.0
@@ -223,7 +190,7 @@ pub fn keplerian_to_state(ke: &KeplerianElements, epoch: Epoch) -> Result<StateV
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_helpers::{eccentric_elements, iss_like_elements, test_epoch};
+    use crate::test_helpers::{as_osculating, eccentric_elements, iss_like_elements, test_epoch};
 
     // Named tolerance constants for Keplerian↔ECI conversion tests
 
@@ -247,7 +214,7 @@ mod tests {
     #[test]
     fn roundtrip_eci_keplerian() {
         let epoch = test_epoch();
-        let ke = iss_like_elements();
+        let ke = as_osculating(iss_like_elements());
         let sv = keplerian_to_state(&ke, epoch).unwrap();
         let ke2 = state_to_keplerian(&sv).unwrap();
         let sv2 = keplerian_to_state(&ke2, sv.epoch).unwrap();
@@ -268,7 +235,7 @@ mod tests {
     #[test]
     fn roundtrip_eccentric_orbit() {
         let epoch = test_epoch();
-        let ke = eccentric_elements();
+        let ke = as_osculating(eccentric_elements());
         let sv = keplerian_to_state(&ke, epoch).unwrap();
         let ke2 = state_to_keplerian(&sv).unwrap();
         let sv2 = keplerian_to_state(&ke2, epoch).unwrap();

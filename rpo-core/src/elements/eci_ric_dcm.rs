@@ -230,11 +230,11 @@ pub fn ric_to_eci_state(chief: &StateVector, ric_state: &RICState) -> Result<Sta
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::elements::keplerian_conversions::keplerian_to_state;
+    use crate::elements::mean_osculating::mean_to_state;
     use crate::elements::roe_to_ric::roe_to_ric;
     use crate::elements::roe::compute_roe;
     use crate::test_helpers::{eccentric_elements, iss_like_elements, test_epoch};
-    use crate::types::KeplerianElements;
+    use crate::types::MeanElements;
 
     // Named tolerance constants for ECI↔RIC DCM tests
 
@@ -272,7 +272,7 @@ mod tests {
     /// Chief at (r,0,0) with v=(0,v,0) in equatorial plane → DCM ≈ Identity
     #[test]
     fn dcm_equatorial_orbit() {
-        let ke = KeplerianElements {
+        let ke = MeanElements {
             a_km: 7000.0,
             e: 0.0,
             i_rad: 0.0,
@@ -280,7 +280,7 @@ mod tests {
             aop_rad: 0.0,
             mean_anomaly_rad: 0.0, // at periapsis → r along x, v along y
         };
-        let sv = keplerian_to_state(&ke, test_epoch()).unwrap();
+        let sv = mean_to_state(&ke, test_epoch()).unwrap();
         let dcm = eci_to_ric_dcm(&sv).unwrap();
 
         // R_hat should be along +x, I_hat along +y, C_hat along +z
@@ -295,7 +295,7 @@ mod tests {
     /// DCM must be orthogonal: DCM·DCM^T = I, det(DCM) = +1
     #[test]
     fn dcm_orthogonality() {
-        let sv = keplerian_to_state(&iss_like_elements(), test_epoch()).unwrap();
+        let sv = mean_to_state(&iss_like_elements(), test_epoch()).unwrap();
         let dcm = eci_to_ric_dcm(&sv).unwrap();
 
         let product = dcm * dcm.transpose();
@@ -319,7 +319,7 @@ mod tests {
         let dv_ric = Vector3::new(0.001, -0.005, 0.002);
 
         for ke in &[iss_like_elements(), eccentric_elements()] {
-            let sv = keplerian_to_state(ke, test_epoch()).unwrap();
+            let sv = mean_to_state(ke, test_epoch()).unwrap();
             let dv_eci = ric_to_eci_dv(&dv_ric, &sv).unwrap();
             let dv_back = eci_to_ric_dv(&dv_eci, &sv).unwrap();
 
@@ -338,7 +338,7 @@ mod tests {
     #[test]
     fn eci_ric_relative_vs_roe_to_ric() {
         let chief_ke = iss_like_elements();
-        let deputy_ke = KeplerianElements {
+        let deputy_ke = MeanElements {
             a_km: chief_ke.a_km + 1.0, // +1 km SMA offset
             e: chief_ke.e + 0.0001,
             i_rad: chief_ke.i_rad + 0.0001,
@@ -346,8 +346,8 @@ mod tests {
         };
 
         let epoch = test_epoch();
-        let chief_sv = keplerian_to_state(&chief_ke, epoch).unwrap();
-        let deputy_sv = keplerian_to_state(&deputy_ke, epoch).unwrap();
+        let chief_sv = mean_to_state(&chief_ke, epoch).unwrap();
+        let deputy_sv = mean_to_state(&deputy_ke, epoch).unwrap();
 
         // Geometric path: direct ECI→RIC
         let ric_geometric = eci_to_ric_relative(&chief_sv, &deputy_sv).unwrap();
@@ -373,15 +373,15 @@ mod tests {
     #[test]
     fn deputy_eci_reconstruction_roundtrip() {
         let chief_ke = iss_like_elements();
-        let deputy_ke = KeplerianElements {
+        let deputy_ke = MeanElements {
             a_km: chief_ke.a_km + 0.5,
             i_rad: chief_ke.i_rad + 0.0002,
             ..chief_ke
         };
 
         let epoch = test_epoch();
-        let chief_sv = keplerian_to_state(&chief_ke, epoch).unwrap();
-        let deputy_sv = keplerian_to_state(&deputy_ke, epoch).unwrap();
+        let chief_sv = mean_to_state(&chief_ke, epoch).unwrap();
+        let deputy_sv = mean_to_state(&deputy_ke, epoch).unwrap();
 
         // Forward: ECI → RIC
         let ric = eci_to_ric_relative(&chief_sv, &deputy_sv).unwrap();
@@ -408,11 +408,11 @@ mod tests {
         let base = iss_like_elements();
 
         for u_deg in [0.0_f64, 45.0, 90.0, 180.0, 270.0, 315.0] {
-            let ke = KeplerianElements {
+            let ke = MeanElements {
                 mean_anomaly_rad: u_deg.to_radians(),
                 ..base
             };
-            let sv = keplerian_to_state(&ke, test_epoch()).unwrap();
+            let sv = mean_to_state(&ke, test_epoch()).unwrap();
             let dcm = eci_to_ric_dcm(&sv).unwrap();
 
             // Row 0 (R_hat) should be parallel to position
@@ -447,13 +447,13 @@ mod tests {
     #[test]
     fn omega_correction_magnitude() {
         let chief_ke = iss_like_elements();
-        let deputy_ke = KeplerianElements {
+        let deputy_ke = MeanElements {
             a_km: chief_ke.a_km + 1.0, // +1 km SMA offset → ~1 km radial + drift
             ..chief_ke
         };
         let epoch = test_epoch();
-        let chief_sv = keplerian_to_state(&chief_ke, epoch).unwrap();
-        let deputy_sv = keplerian_to_state(&deputy_ke, epoch).unwrap();
+        let chief_sv = mean_to_state(&chief_ke, epoch).unwrap();
+        let deputy_sv = mean_to_state(&deputy_ke, epoch).unwrap();
 
         // Compute the ω×ρ correction magnitude directly
         let dcm = eci_to_ric_dcm(&chief_sv).unwrap();

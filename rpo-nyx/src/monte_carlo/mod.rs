@@ -203,13 +203,13 @@ mod tests {
         PropagationModel,
         std::sync::Arc<anise::prelude::Almanac>,
     ) {
-        use rpo_core::elements::keplerian_conversions::keplerian_to_state;
+        use rpo_core::elements::mean_osculating::mean_to_state;
         use crate::nyx_bridge::shared_almanac_for_tests;
         use rpo_core::test_helpers::{iss_like_elements, test_epoch};
 
         let epoch = test_epoch();
         let chief_ke = iss_like_elements();
-        let chief_sv = keplerian_to_state(&chief_ke, epoch).unwrap();
+        let chief_sv = mean_to_state(&chief_ke, epoch).unwrap();
         let deputy_sv = chief_sv;
 
         let period = chief_ke.period().unwrap();
@@ -558,13 +558,13 @@ mod tests {
     #[test]
     #[ignore = "requires MetaAlmanac (network on first run)"]
     fn nyx_mc_collision_prob_unsafe() {
-        use rpo_core::elements::keplerian_conversions::keplerian_to_state;
+        use rpo_core::elements::mean_osculating::mean_to_state;
         use crate::nyx_bridge::shared_almanac_for_tests;
         use rpo_core::test_helpers::{iss_like_elements, test_epoch};
 
         let epoch = test_epoch();
         let chief_ke = iss_like_elements();
-        let chief_sv = keplerian_to_state(&chief_ke, epoch).unwrap();
+        let chief_sv = mean_to_state(&chief_ke, epoch).unwrap();
         let deputy_sv = chief_sv;
 
         let period = chief_ke.period().unwrap();

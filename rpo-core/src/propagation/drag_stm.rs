@@ -11,20 +11,19 @@ use crate::propagation::j2_params::{compute_j2_params, J2Params};
 use crate::propagation::propagator::PropagationError;
 use crate::propagation::stm::{compute_stm_with_params, propagate_chief_mean};
 use super::propagator::DragConfig;
-use crate::types::{KeplerianElements, Matrix9, QuasiNonsingularROE};
+use crate::types::{MeanElements, Matrix9, QuasiNonsingularROE};
 
 /// Compute the J2+drag 9×9 QNS STM (Koenig Appendix D).
 ///
 /// Convenience wrapper that computes [`J2Params`] internally.
 ///
 /// # Arguments
-/// * `chief_mean` - Chief mean Keplerian elements at epoch
+/// * `chief_mean` - Chief mean elements at epoch
 /// * `tau_s` - Propagation time (seconds)
 ///
 /// # Invariants
 /// - `chief_mean.a_km > 0`
 /// - `0 <= chief_mean.e < 1`
-/// - `chief_mean` must be **mean** Keplerian elements, not osculating
 /// - `tau_s` must be finite
 ///
 /// # Singularities and regime boundaries
@@ -36,7 +35,7 @@ use crate::types::{KeplerianElements, Matrix9, QuasiNonsingularROE};
 /// # Errors
 /// Returns `PropagationError` if eccentricity or SMA are out of range.
 pub fn compute_j2_drag_stm(
-    chief_mean: &KeplerianElements,
+    chief_mean: &MeanElements,
     tau_s: f64,
 ) -> Result<Matrix9, PropagationError> {
     let j2p = compute_j2_params(chief_mean)?;
@@ -59,12 +58,11 @@ pub fn compute_j2_drag_stm(
 ///
 /// # Arguments
 /// * `j2p` - Pre-computed J2 perturbation parameters
-/// * `chief_mean` - Chief mean Keplerian elements at epoch
+/// * `chief_mean` - Chief mean elements at epoch
 /// * `tau_s` - Propagation time (seconds)
 ///
 /// # Invariants
 /// - `j2p` must correspond to `chief_mean` (caller responsibility)
-/// - `chief_mean` must be **mean** Keplerian elements, not osculating
 /// - `tau_s` must be finite
 ///
 /// # Singularities and regime boundaries
@@ -75,7 +73,7 @@ pub fn compute_j2_drag_stm(
 #[allow(clippy::similar_names)]
 pub fn compute_j2_drag_stm_with_params(
     j2p: &J2Params,
-    chief_mean: &KeplerianElements,
+    chief_mean: &MeanElements,
     tau_s: f64,
 ) -> Matrix9 {
     let kappa = j2p.kappa;
@@ -145,14 +143,13 @@ pub fn compute_j2_drag_stm_with_params(
 ///
 /// # Arguments
 /// * `roe` - Initial quasi-nonsingular ROE
-/// * `chief_mean` - Chief mean Keplerian elements at epoch
+/// * `chief_mean` - Chief mean elements at epoch
 /// * `drag` - DMF differential drag configuration
 /// * `tau_s` - Propagation time (seconds)
 ///
 /// # Invariants
 /// - `chief_mean.a_km > 0`
 /// - `0 <= chief_mean.e < 1`
-/// - `chief_mean` must be **mean** Keplerian elements, not osculating
 /// - Drag rates in `drag` are assumed constant over the propagation interval
 /// - ROE linearization validity: `dimensionless_norm()` should be ≪ 1.
 ///   The STM is derived by linearizing about the chief orbit (Koenig Sec. III),
@@ -172,10 +169,10 @@ pub fn compute_j2_drag_stm_with_params(
 /// Returns `PropagationError` if eccentricity or SMA are out of range.
 pub fn propagate_roe_j2_drag(
     roe: &QuasiNonsingularROE,
-    chief_mean: &KeplerianElements,
+    chief_mean: &MeanElements,
     drag: &DragConfig,
     tau_s: f64,
-) -> Result<(QuasiNonsingularROE, KeplerianElements), PropagationError> {
+) -> Result<(QuasiNonsingularROE, MeanElements), PropagationError> {
     let j2p = compute_j2_params(chief_mean)?;
     let stm = compute_j2_drag_stm_with_params(&j2p, chief_mean, tau_s);
 

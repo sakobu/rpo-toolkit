@@ -8,7 +8,7 @@ use wasm_bindgen::prelude::*;
 use rpo_core::elements::roe_to_ric::roe_to_ric as core_roe_to_ric;
 use rpo_core::mission::formation::{EnrichedWaypoint, EnrichmentSuggestion, SafetyRequirements};
 use rpo_core::pipeline::types::{MissionInput, PipelineOutput, TransferResult};
-use rpo_core::types::{KeplerianElements, QuasiNonsingularROE, RICState};
+use rpo_core::types::{MeanElements, QuasiNonsingularROE, RICState};
 
 use crate::error::WasmError;
 
@@ -90,7 +90,7 @@ pub fn accept_waypoint_enrichment(
     mut transfer: TransferResult,
     waypoint_index: usize,
     enriched_roe: QuasiNonsingularROE,
-    chief_at_waypoint: KeplerianElements,
+    chief_at_waypoint: MeanElements,
 ) -> Result<EnrichmentAcceptResult, WasmError> {
     let output = rpo_core::pipeline::accept_waypoint_enrichment(
         &mut input,
@@ -117,7 +117,7 @@ pub fn accept_waypoint_enrichment(
 /// * `position_ric_km` — `[f64; 3]` as `JsValue`. Uses serde-wasm-bindgen
 ///   because tsify cannot generate `FromWasmAbi` for bare fixed-size arrays.
 /// * `velocity_ric_km_s` — `Option<[f64; 3]>` as `JsValue` (same reason).
-/// * `chief_mean` — Chief mean Keplerian elements at the waypoint.
+/// * `chief_mean` — Chief mean elements at the waypoint.
 /// * `requirements` — Safety requirements (e/i threshold, alignment).
 ///
 /// # Invariants
@@ -132,7 +132,7 @@ pub fn accept_waypoint_enrichment(
 pub fn enrich_waypoint(
     position_ric_km: JsValue,
     velocity_ric_km_s: JsValue,
-    chief_mean: KeplerianElements,
+    chief_mean: MeanElements,
     requirements: SafetyRequirements,
 ) -> Result<EnrichedWaypoint, WasmError> {
     let pos: [f64; 3] = crate::error::deserialize_js(position_ric_km, "position_ric_km")?;
@@ -159,7 +159,7 @@ pub fn enrich_waypoint(
 ///
 /// # Inputs
 /// - `roe` — dimensionless quasi-nonsingular ROE.
-/// - `chief_mean` — chief mean Keplerian elements at the same epoch.
+/// - `chief_mean` — chief mean elements at the same epoch.
 ///
 /// # Returns
 /// - [`RICState`] — position in km, velocity in km/s.
@@ -169,7 +169,7 @@ pub fn enrich_waypoint(
 #[wasm_bindgen]
 pub fn roe_to_ric(
     roe: QuasiNonsingularROE,
-    chief_mean: KeplerianElements,
+    chief_mean: MeanElements,
 ) -> Result<RICState, WasmError> {
     core_roe_to_ric(&roe, &chief_mean).map_err(WasmError::from)
 }

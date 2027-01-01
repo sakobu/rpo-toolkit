@@ -7,6 +7,7 @@ pub mod eclipse;
 pub mod geodetic;
 pub mod gve;
 pub mod keplerian_conversions;
+pub mod mean_osculating;
 pub mod roe;
 pub mod roe_to_ric;
 
@@ -26,7 +27,8 @@ pub use eclipse::{
 pub use geodetic::{ecef_to_geodetic, geodetic_to_ecef_km, GeodeticError};
 pub use gve::{apply_maneuver, compute_b_matrix};
 pub use keplerian_conversions::{keplerian_to_state, state_to_keplerian, ConversionError};
-pub use roe::{compute_roe, wrap_angle};
+pub use mean_osculating::{mean_to_state, state_to_mean};
+pub use roe::{compute_roe, deputy_from_roe, wrap_angle};
 pub use roe_to_ric::{
     compute_t_matrix, compute_t_position, compute_t_velocity, ric_position_to_roe, roe_to_ric,
     RicError,

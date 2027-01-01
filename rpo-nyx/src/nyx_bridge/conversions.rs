@@ -64,7 +64,7 @@ pub fn spacecraft_to_state(sc: &Spacecraft) -> StateVector {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rpo_core::elements::keplerian_conversions::keplerian_to_state;
+    use rpo_core::elements::mean_osculating::mean_to_state;
     use rpo_core::test_helpers::{iss_like_elements, test_epoch};
 
     /// Spacecraft↔StateVector roundtrip tolerance. Nyx stores position
@@ -78,7 +78,7 @@ mod tests {
     fn config_spacecraft_roundtrip() {
         let epoch = test_epoch();
         let chief_ke = iss_like_elements();
-        let sv = keplerian_to_state(&chief_ke, epoch).unwrap();
+        let sv = mean_to_state(&chief_ke, epoch).unwrap();
         let config = SpacecraftConfig::SERVICER_500KG;
 
         let sc = config_to_spacecraft(&sv, &config);
@@ -103,7 +103,7 @@ mod tests {
     fn state_to_orbit_preserves_state() {
         let epoch = test_epoch();
         let chief_ke = iss_like_elements();
-        let sv = keplerian_to_state(&chief_ke, epoch).unwrap();
+        let sv = mean_to_state(&chief_ke, epoch).unwrap();
         let orbit = state_to_orbit(&sv);
 
         let pos_err = (Vector3::new(

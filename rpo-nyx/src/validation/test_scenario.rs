@@ -26,16 +26,17 @@ use std::sync::Arc;
 use anise::almanac::Almanac;
 use hifitime::Epoch;
 
-use rpo_core::elements::keplerian_to_state;
+use rpo_core::elements::mean_to_state;
 use rpo_core::mission::config::MissionConfig;
 use rpo_core::mission::types::{
     ColaEffectivenessEntry, SafetyMetrics, ValidationReport, Waypoint, WaypointMission,
 };
 use rpo_core::mission::waypoints::plan_waypoint_mission;
 use rpo_core::propagation::PropagationModel;
-use rpo_core::test_helpers::{deputy_from_roe, iss_like_elements, test_epoch};
+use rpo_core::elements::roe::deputy_from_roe;
+use rpo_core::test_helpers::{iss_like_elements, test_epoch};
 use rpo_core::types::{
-    DepartureState, KeplerianElements, QuasiNonsingularROE, SpacecraftConfig, StateVector,
+    DepartureState, MeanElements, QuasiNonsingularROE, SpacecraftConfig, StateVector,
 };
 
 use crate::nyx_bridge;
@@ -48,7 +49,7 @@ use super::trajectory::{ColaValidationInput, LegPropagationCtx, ValidationConfig
 pub(super) const DEFAULT_VALIDATION_SAMPLES_PER_LEG: u32 = 50;
 
 /// Bootstrap state common to every full-physics validation test: the chief
-/// Keplerian elements, derived deputy Keplerian elements, ECI state vectors
+/// mean elements, derived deputy mean elements, ECI state vectors
 /// at a shared epoch, and the loaded (possibly network-backed) almanac.
 ///
 /// Built once per test via [`ValidationContext::iss_with_formation`] or
@@ -56,7 +57,7 @@ pub(super) const DEFAULT_VALIDATION_SAMPLES_PER_LEG: u32 = 50;
 /// [`plan_and_validate`] (possibly multiple times for comparison tests).
 pub(super) struct ValidationContext {
     pub(super) epoch: Epoch,
-    pub(super) chief_elements: KeplerianElements,
+    pub(super) chief_elements: MeanElements,
     pub(super) chief_state: StateVector,
     pub(super) deputy_state: StateVector,
     pub(super) almanac: Arc<Almanac>,
@@ -79,7 +80,7 @@ impl ValidationContext {
     ///   this constructor are always `#[ignore = "requires MetaAlmanac
     ///   (network on first run)"]`; running without network or without the
     ///   almanac cache will panic here.
-    /// - If `keplerian_to_state` fails for either the chief or deputy — this
+    /// - If `mean_to_state` fails for either the chief or deputy — this
     ///   should not happen for the ISS-like fixture but is propagated
     ///   through `.unwrap()` for debug clarity.
     /// - The hardening `debug_assert!` fires in debug builds if
@@ -90,12 +91,12 @@ impl ValidationContext {
         let epoch = test_epoch();
         let chief_elements = iss_like_elements();
         let deputy_elements = deputy_from_roe(&chief_elements, formation_roe);
-        let chief_state = keplerian_to_state(&chief_elements, epoch).unwrap();
-        let deputy_state = keplerian_to_state(&deputy_elements, epoch).unwrap();
+        let chief_state = mean_to_state(&chief_elements, epoch).unwrap();
+        let deputy_state = mean_to_state(&deputy_elements, epoch).unwrap();
         let almanac = nyx_bridge::shared_almanac_for_tests();
 
         // Hardening invariant: `deputy_state` was derived from `formation_roe`
-        // via `deputy_from_roe` + `keplerian_to_state`. Re-run that
+        // via `deputy_from_roe` + `mean_to_state`. Re-run that
         // derivation and confirm the result agrees with the stored
         // `deputy_state` within f64 position noise. Today this passes by
         // construction, but the assert locks in the invariant so a future
@@ -103,7 +104,7 @@ impl ValidationContext {
         // merge without tripping this check.
         debug_assert!({
             let roundtrip_elements = deputy_from_roe(&chief_elements, formation_roe);
-            let roundtrip_state = keplerian_to_state(&roundtrip_elements, epoch).unwrap();
+            let roundtrip_state = mean_to_state(&roundtrip_elements, epoch).unwrap();
             (roundtrip_state.position_eci_km - deputy_state.position_eci_km).norm()
                 < rpo_core::constants::TEST_F64_POSITION_NOISE_KM
         });
@@ -124,12 +125,12 @@ impl ValidationContext {
     ///
     /// # Panics
     ///
-    /// Same almanac and `keplerian_to_state` panic paths as
+    /// Same almanac and `mean_to_state` panic paths as
     /// [`ValidationContext::iss_with_formation`].
     pub(super) fn iss_colocated() -> Self {
         let epoch = test_epoch();
         let chief_elements = iss_like_elements();
-        let chief_state = keplerian_to_state(&chief_elements, epoch).unwrap();
+        let chief_state = mean_to_state(&chief_elements, epoch).unwrap();
         let deputy_state = chief_state;
         let almanac = nyx_bridge::shared_almanac_for_tests();
         Self {
@@ -285,7 +286,7 @@ pub(super) fn iss_formation_roe(
 }
 
 /// Relative tolerance for R/C separation comparison (analytical vs numerical).
-/// Different sampling density + mean/osculating offset justify 50 %.
+/// Different sampling density + short-period J2 motion justify 50 %.
 const SAFETY_RC_RELATIVE_TOL: f64 = 0.50;
 /// Below this threshold (km), R/C separations are operationally "at V-bar"
 /// and relative-error comparison is not meaningful.

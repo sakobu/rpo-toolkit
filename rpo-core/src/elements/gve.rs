@@ -6,7 +6,7 @@
 use nalgebra::{SMatrix, Vector3};
 
 use crate::elements::keplerian_conversions::ConversionError;
-use crate::types::{KeplerianElements, QuasiNonsingularROE};
+use crate::types::{MeanElements, QuasiNonsingularROE};
 
 /// Compute the 6×3 GVE control input matrix (D'Amico Eq. 2.38).
 ///
@@ -16,7 +16,7 @@ use crate::types::{KeplerianElements, QuasiNonsingularROE};
 /// the chief mean argument of latitude `u`.
 ///
 /// # Arguments
-/// * `chief` - Chief Keplerian elements (provides `a`, `n`, and `u`)
+/// * `chief` - Chief mean elements (provides `a`, `n`, and `u`)
 ///
 /// # Invariants
 /// - `chief.a_km > 0` (appears as `n * a` in denominator; zero → division by zero)
@@ -24,7 +24,7 @@ use crate::types::{KeplerianElements, QuasiNonsingularROE};
 ///
 /// # Errors
 /// Returns `ConversionError::KeplerFailure` if `chief.a_km <= 0` or `chief.e` is outside [0, 1).
-pub fn compute_b_matrix(chief: &KeplerianElements) -> Result<SMatrix<f64, 6, 3>, ConversionError> {
+pub fn compute_b_matrix(chief: &MeanElements) -> Result<SMatrix<f64, 6, 3>, ConversionError> {
     chief.validate()?;
     let a = chief.a_km;
     let n = chief.mean_motion()?;
@@ -70,7 +70,7 @@ pub fn compute_b_matrix(chief: &KeplerianElements) -> Result<SMatrix<f64, 6, 3>,
 /// # Arguments
 /// * `roe` - Pre-maneuver ROE state
 /// * `dv_ric` - Δv in RIC frame (km/s): [radial, in-track, cross-track]
-/// * `chief` - Chief Keplerian elements at maneuver epoch
+/// * `chief` - Chief mean elements at maneuver epoch
 ///
 /// # Invariants
 /// - `chief.a_km > 0` (delegates to `compute_b_matrix`)
@@ -82,7 +82,7 @@ pub fn compute_b_matrix(chief: &KeplerianElements) -> Result<SMatrix<f64, 6, 3>,
 pub fn apply_maneuver(
     roe: &QuasiNonsingularROE,
     dv_ric: &Vector3<f64>,
-    chief: &KeplerianElements,
+    chief: &MeanElements,
 ) -> Result<QuasiNonsingularROE, ConversionError> {
     let b = compute_b_matrix(chief)?;
     let delta_roe = b * dv_ric;
@@ -123,7 +123,7 @@ mod tests {
 
     #[test]
     fn b_matrix_negative_sma_returns_error() {
-        let chief = KeplerianElements {
+        let chief = MeanElements {
             a_km: -100.0,
             e: 0.001,
             i_rad: 0.5,

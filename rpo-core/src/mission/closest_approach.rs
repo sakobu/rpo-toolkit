@@ -30,7 +30,7 @@ use nalgebra::Vector3;
 use serde::{Deserialize, Serialize};
 
 use crate::propagation::propagator::{PropagatedState, PropagationError, PropagationModel};
-use crate::types::{KeplerianElements, QuasiNonsingularROE};
+use crate::types::{MeanElements, QuasiNonsingularROE};
 
 // ---------------------------------------------------------------------------
 // Tolerances
@@ -187,7 +187,7 @@ enum Bracket {
 /// separate parameters through the solver.
 struct PocaEvaluator<'a> {
     departure_roe: &'a QuasiNonsingularROE,
-    chief_mean: &'a KeplerianElements,
+    chief_mean: &'a MeanElements,
     departure_epoch: Epoch,
     model: &'a PropagationModel,
 }
@@ -403,7 +403,7 @@ fn brent_refine(
 ///
 /// # Arguments
 /// * `trajectory` - Sampled RIC trajectory points (position + velocity)
-/// * `chief_mean` - Chief mean Keplerian elements at leg start
+/// * `chief_mean` - Chief mean elements at leg start
 /// * `departure_epoch` - Epoch at leg start
 /// * `model` - Propagation model for Brent trial evaluations
 /// * `departure_roe` - ROE state at leg start (for trial propagations)
@@ -431,7 +431,7 @@ fn brent_refine(
 /// - [`PocaError::PropagationFailure`] if a Brent trial propagation fails
 pub fn find_closest_approaches(
     trajectory: &[PropagatedState],
-    chief_mean: &KeplerianElements,
+    chief_mean: &MeanElements,
     departure_epoch: Epoch,
     model: &PropagationModel,
     departure_roe: &QuasiNonsingularROE,

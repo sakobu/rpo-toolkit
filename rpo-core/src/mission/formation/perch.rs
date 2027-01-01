@@ -17,7 +17,7 @@ use crate::mission::errors::MissionError;
 use crate::mission::planning::perch_to_roe;
 use crate::mission::safety::compute_ei_separation;
 use crate::mission::types::PerchGeometry;
-use crate::types::{KeplerianElements, QuasiNonsingularROE};
+use crate::types::{MeanElements, QuasiNonsingularROE};
 
 use super::safety_envelope::compute_safety_projection;
 use super::{
@@ -74,7 +74,7 @@ use super::{
 #[must_use = "enrichment result should be inspected"]
 pub fn enrich_perch(
     perch: &PerchGeometry,
-    chief_mean: &KeplerianElements,
+    chief_mean: &MeanElements,
     requirements: &SafetyRequirements,
 ) -> Result<SafePerch, FormationDesignError> {
     match perch {
@@ -108,7 +108,7 @@ pub fn enrich_perch(
 ///   §2.3.4.
 fn enrich_simple_perch(
     perch: &PerchGeometry,
-    chief_mean: &KeplerianElements,
+    chief_mean: &MeanElements,
     requirements: &SafetyRequirements,
 ) -> Result<SafePerch, FormationDesignError> {
     // 1. Geometric baseline ROE
@@ -169,7 +169,7 @@ fn enrich_simple_perch(
 /// would discard the original ROE's e/i information.
 fn enrich_custom_perch(
     custom_roe: &QuasiNonsingularROE,
-    chief_mean: &KeplerianElements,
+    chief_mean: &MeanElements,
     requirements: &SafetyRequirements,
 ) -> Result<SafePerch, FormationDesignError> {
     let (enriched_roe, resolved) = compute_safety_projection(
@@ -197,7 +197,7 @@ fn enrich_custom_perch(
 /// are forwarded directly.
 fn map_mission_error(
     err: MissionError,
-    chief_mean: &KeplerianElements,
+    chief_mean: &MeanElements,
 ) -> FormationDesignError {
     match err {
         MissionError::Conversion(ce) => FormationDesignError::InvalidChiefElements(ce),

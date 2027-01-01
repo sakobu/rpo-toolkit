@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use rpo_core::elements::state_to_keplerian;
+use rpo_core::elements::{state_to_keplerian, state_to_mean};
 use rpo_core::types::StateVector;
 
 use crate::error::CliError;
@@ -21,10 +21,14 @@ pub fn run(input_path: &Path, to: &str) -> Result<(), CliError> {
             let ke = state_to_keplerian(&state)?;
             print_json(&ke)?;
         }
+        "mean" => {
+            let mean = state_to_mean(&state)?;
+            print_json(&mean)?;
+        }
         other => {
             return Err(CliError::UnknownFormat {
                 format: other.to_string(),
-                valid: &["keplerian"],
+                valid: &["keplerian", "mean"],
             });
         }
     }

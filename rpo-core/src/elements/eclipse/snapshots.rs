@@ -2,15 +2,16 @@
 
 use hifitime::Epoch;
 
-use crate::elements::keplerian_conversions::{keplerian_to_state, ConversionError};
-use crate::types::{CelestialSnapshot, KeplerianElements, StateVector};
+use crate::elements::keplerian_conversions::ConversionError;
+use crate::elements::mean_osculating::mean_to_state;
+use crate::types::{CelestialSnapshot, MeanElements, StateVector};
 
 use super::shadow::build_celestial_snapshot;
 
 /// Compute celestial body directions and eclipse state at each trajectory point.
 ///
-/// For each `(Epoch, KeplerianElements)` pair, reconstructs the chief ECI
-/// position via [`keplerian_to_state()`], computes Sun and Moon positions
+/// For each `(Epoch, MeanElements)` pair, reconstructs the chief ECI
+/// position via [`mean_to_state()`], computes Sun and Moon positions
 /// analytically, and evaluates the conical shadow model.
 ///
 /// # Arguments
@@ -29,17 +30,6 @@ use super::shadow::build_celestial_snapshot;
 ///
 /// Returns an empty `Vec` for empty input.
 ///
-/// # Mean elements approximation
-///
-/// The input Keplerian elements are typically **mean** elements (from
-/// `PropagatedState.chief_mean`), but [`keplerian_to_state()`] treats them
-/// as osculating. This introduces a systematic ~1–10 km offset in the
-/// reconstructed ECI position due to J2 short-period terms. For shadow
-/// geometry at LEO this is negligible: the Sun subtends ~0.5° and Earth
-/// subtends ~60° as seen from the spacecraft, so a few km offset barely
-/// shifts the shadow boundary. The resulting eclipse timing error is well
-/// under 1 second.
-///
 /// # Performance
 ///
 /// ~350 ns per point (Sun + Moon ephemeris + shadow test + ECI reconstruction).
@@ -47,30 +37,30 @@ use super::shadow::build_celestial_snapshot;
 ///
 /// # Errors
 ///
-/// Propagates [`ConversionError`] from [`keplerian_to_state()`] if any input
+/// Propagates [`ConversionError`] from [`mean_to_state()`] if any input
 /// element set is degenerate (zero position, unbound orbit).
 ///
 /// # Invariants
 ///
-/// - Each `KeplerianElements` must describe a valid bound orbit (`e < 1`, `a > 0`);
-///   degenerate elements propagate as `Err(ConversionError)` from `keplerian_to_state()`
+/// - Each `MeanElements` must describe a valid bound orbit (`e < 1`, `a > 0`);
+///   degenerate elements propagate as `Err(ConversionError)` from `mean_to_state()`
 /// - Points should be time-ordered (monotonically increasing epochs) for meaningful
 ///   downstream interval extraction; this function does not enforce ordering
 ///
 /// # Validity
 ///
 /// - Valid for any Earth-orbiting spacecraft in a bound orbit
-/// - No singularities beyond those in [`keplerian_to_state()`] (near-parabolic,
+/// - No singularities beyond those in [`mean_to_state()`] (near-parabolic,
 ///   zero position)
 /// - Accuracy is limited by the analytical ephemeris (~0.01 deg Sun, ~0.5 deg Moon)
 ///   and the mean-elements approximation (see above)
 pub fn compute_celestial_snapshots(
-    points: &[(Epoch, KeplerianElements)],
+    points: &[(Epoch, MeanElements)],
 ) -> Result<Vec<CelestialSnapshot>, ConversionError> {
     let mut snapshots = Vec::with_capacity(points.len());
 
     for (epoch, elements) in points {
-        let state = keplerian_to_state(elements, *epoch)?;
+        let state = mean_to_state(elements, *epoch)?;
         snapshots.push(build_celestial_snapshot(*epoch, &state.position_eci_km));
     }
 
@@ -79,7 +69,7 @@ pub fn compute_celestial_snapshots(
 
 /// Compute celestial body directions and eclipse state from ECI state vectors.
 ///
-/// Unlike [`compute_celestial_snapshots`] which takes `(Epoch, KeplerianElements)`
+/// Unlike [`compute_celestial_snapshots`] which takes `(Epoch, MeanElements)`
 /// and reconstructs ECI positions, this function operates directly on ECI state
 /// vectors. Suitable for trajectories already expressed in ECI (e.g., Lambert
 /// transfer arcs from [`LambertTransfer::densify_arc()`][crate::propagation::lambert::LambertTransfer::densify_arc],
@@ -128,14 +118,13 @@ mod tests {
     const ISS_ECLIPSE_FRACTION_TOL: f64 = 0.05;
 
     /// Sun direction cross-validation tolerance between `compute_eclipse_from_states`
-    /// and `compute_celestial_snapshots`. Both use Meeus Sun, but the slightly
-    /// different spacecraft ECI positions (mean vs osculating) shift the
-    /// Earth→Sun unit vector by O(1e-4) rad. 1e-3 rad (0.06°) provides margin.
+    /// and `compute_celestial_snapshots`. Both use the Meeus Sun from the same
+    /// spacecraft positions. 1e-3 rad (0.06°) provides margin.
     const SUN_DIRECTION_CROSS_VALIDATION_TOL_RAD: f64 = 1e-3;
 
     /// ISS-like orbit has ~35% eclipse fraction per orbit.
     ///
-    /// Cross-phase test: uses `keplerian_to_state()` (elements) and
+    /// Cross-phase test: uses `mean_to_state()` (elements) and
     /// `sun_position_eci_km()` (Phase 2) with `compute_eclipse_state()` (Phase 4).
     /// Samples 360 points around one orbit (1 deg mean anomaly steps).
     ///
@@ -156,7 +145,7 @@ mod tests {
         for k in 0..n_samples {
             elements.mean_anomaly_rad = f64::from(k) / f64::from(n_samples) * TWO_PI;
             let state_vec =
-                keplerian_to_state(&elements, epoch).expect("keplerian_to_state failed");
+                mean_to_state(&elements, epoch).expect("mean_to_state failed");
             let eclipse = compute_eclipse_state(&state_vec.position_eci_km, &sun_pos);
 
             if eclipse != EclipseState::Sunlit {
@@ -192,7 +181,7 @@ mod tests {
     /// Zero points produce empty snapshots and empty summary.
     #[test]
     fn empty_trajectory_returns_empty() {
-        let points: Vec<(Epoch, crate::types::KeplerianElements)> = vec![];
+        let points: Vec<(Epoch, crate::types::MeanElements)> = vec![];
         let snapshots = compute_celestial_snapshots(&points).expect("snapshots failed");
         assert!(snapshots.is_empty(), "Expected empty snapshots for empty input");
 
@@ -241,12 +230,12 @@ mod tests {
         let elements = iss_like_elements();
         let epoch = test_epoch();
 
-        // Generate a short trajectory via keplerian_to_state
+        // Generate a short trajectory via mean_to_state
         let points: Vec<_> = (0..10)
             .map(|i| {
                 let dt_s = f64::from(i) * 60.0;
                 let n = elements.mean_motion().unwrap();
-                let advanced = KeplerianElements {
+                let advanced = MeanElements {
                     mean_anomaly_rad: (elements.mean_anomaly_rad + n * dt_s)
                         .rem_euclid(crate::constants::TWO_PI),
                     ..elements
@@ -259,7 +248,7 @@ mod tests {
         // Convert to StateVectors
         let states: Vec<StateVector> = points
             .iter()
-            .map(|(ep, ke)| crate::elements::keplerian_conversions::keplerian_to_state(ke, *ep).unwrap())
+            .map(|(ep, ke)| crate::elements::mean_osculating::mean_to_state(ke, *ep).unwrap())
             .collect();
 
         let from_keplerian = compute_celestial_snapshots(&points).unwrap();
@@ -295,7 +284,7 @@ mod tests {
         // Propagate one full orbit
         let states: Vec<StateVector> =
             crate::propagation::keplerian::propagate_keplerian(
-                &crate::elements::keplerian_conversions::keplerian_to_state(&elements, epoch).unwrap(),
+                &crate::elements::mean_osculating::mean_to_state(&elements, epoch).unwrap(),
                 period_s,
                 360,
             )

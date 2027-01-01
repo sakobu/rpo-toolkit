@@ -16,7 +16,7 @@
 
 // Core domain types
 pub use crate::types::{
-    DepartureState, KeplerianElements, QuasiNonsingularROE, SpacecraftConfig, StateVector,
+    DepartureState, MeanElements, QuasiNonsingularROE, SpacecraftConfig, StateVector,
 };
 
 // Mission planning

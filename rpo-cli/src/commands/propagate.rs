@@ -5,7 +5,7 @@ use std::path::Path;
 use serde::Deserialize;
 
 use rpo_core::pipeline::{to_propagation_model, PropagatorChoice};
-use rpo_core::types::{DepartureState, KeplerianElements, QuasiNonsingularROE};
+use rpo_core::types::{DepartureState, MeanElements, QuasiNonsingularROE};
 
 use crate::error::CliError;
 use crate::input::load_json;
@@ -15,7 +15,7 @@ use crate::output::io::print_json;
 #[derive(Deserialize)]
 struct PropagateInput {
     roe: QuasiNonsingularROE,
-    chief_mean: KeplerianElements,
+    chief_mean: MeanElements,
     epoch: String,
     dt_s: f64,
     #[serde(default)]

@@ -3,16 +3,16 @@
 use hifitime::Epoch;
 
 use crate::constants::TWO_PI;
-use crate::types::KeplerianElements;
+use crate::types::MeanElements;
 
 /// ISS orbital period ~92.4 min = 5544 s. Published ~15.5 orbits/day.
 pub(super) const ISS_PERIOD_S: f64 = 5544.0;
 
-/// Build an ISS-like trajectory as (Epoch, `KeplerianElements`) pairs.
+/// Build an ISS-like trajectory as (Epoch, `MeanElements`) pairs.
 ///
 /// Generates `n_orbits` orbits at 360 points per orbit (1 deg mean anomaly steps).
 /// Each point advances both the epoch and mean anomaly uniformly.
-pub(super) fn iss_trajectory_points(n_orbits: u32) -> Vec<(Epoch, KeplerianElements)> {
+pub(super) fn iss_trajectory_points(n_orbits: u32) -> Vec<(Epoch, MeanElements)> {
     let base_elements = crate::test_helpers::iss_like_elements();
     let epoch = crate::test_helpers::test_epoch();
     let base_m = base_elements.mean_anomaly_rad;

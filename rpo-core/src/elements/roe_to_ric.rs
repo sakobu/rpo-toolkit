@@ -7,7 +7,7 @@
 use nalgebra::{SMatrix, Vector3};
 
 use crate::elements::keplerian_conversions::ConversionError;
-use crate::types::{KeplerianElements, QuasiNonsingularROE, RICState};
+use crate::types::{MeanElements, QuasiNonsingularROE, RICState};
 
 /// Errors from RIC ↔ ROE operations.
 #[derive(Debug, Clone, thiserror::Error)]
@@ -15,7 +15,7 @@ pub enum RicError {
     /// `T_pos` · `T_pos^T` is singular; cannot compute pseudo-inverse.
     #[error("T_pos · T_pos^T is singular; cannot compute pseudo-inverse")]
     SingularPositionMatrix,
-    /// Chief Keplerian elements are invalid (e.g., `a <= 0` or `e >= 1`).
+    /// Chief mean elements are invalid (e.g., `a <= 0` or `e >= 1`).
     #[error("invalid chief elements: {0}")]
     InvalidChiefElements(#[from] ConversionError),
 }
@@ -25,7 +25,7 @@ pub enum RicError {
 /// Maps `[δa, δλ, δex, δey, δix, δiy]` → `[r_R, r_I, r_C, v_R, v_I, v_C]`.
 ///
 /// # Arguments
-/// * `chief` - Chief Keplerian elements
+/// * `chief` - Chief mean elements
 ///
 /// # Invariants
 /// - `chief.a_km > 0`
@@ -33,7 +33,7 @@ pub enum RicError {
 ///
 /// # Errors
 /// Returns `ConversionError::KeplerFailure` if `chief.a_km <= 0` or `chief.e` is outside [0, 1).
-pub fn compute_t_matrix(chief: &KeplerianElements) -> Result<SMatrix<f64, 6, 6>, ConversionError> {
+pub fn compute_t_matrix(chief: &MeanElements) -> Result<SMatrix<f64, 6, 6>, ConversionError> {
     chief.validate()?;
     let a = chief.a_km;
     let n = chief.mean_motion()?;
@@ -79,7 +79,7 @@ pub fn compute_t_matrix(chief: &KeplerianElements) -> Result<SMatrix<f64, 6, 6>,
 /// Delegates to [`compute_t_matrix`] and extracts rows 0–2.
 ///
 /// # Arguments
-/// * `chief` — chief Keplerian elements
+/// * `chief` — chief mean elements
 ///
 /// # Invariants
 /// - `chief.a_km > 0`
@@ -87,7 +87,7 @@ pub fn compute_t_matrix(chief: &KeplerianElements) -> Result<SMatrix<f64, 6, 6>,
 ///
 /// # Errors
 /// Returns `ConversionError` if `chief` has invalid SMA or eccentricity.
-pub fn compute_t_position(chief: &KeplerianElements) -> Result<SMatrix<f64, 3, 6>, ConversionError> {
+pub fn compute_t_position(chief: &MeanElements) -> Result<SMatrix<f64, 3, 6>, ConversionError> {
     let t = compute_t_matrix(chief)?;
     Ok(t.fixed_rows::<3>(0).into())
 }
@@ -97,7 +97,7 @@ pub fn compute_t_position(chief: &KeplerianElements) -> Result<SMatrix<f64, 3, 6
 /// Delegates to [`compute_t_matrix`] and extracts rows 3–5.
 ///
 /// # Arguments
-/// * `chief` — chief Keplerian elements
+/// * `chief` — chief mean elements
 ///
 /// # Invariants
 /// - `chief.a_km > 0`
@@ -105,7 +105,7 @@ pub fn compute_t_position(chief: &KeplerianElements) -> Result<SMatrix<f64, 3, 6
 ///
 /// # Errors
 /// Returns `ConversionError` if `chief` has invalid SMA or eccentricity.
-pub fn compute_t_velocity(chief: &KeplerianElements) -> Result<SMatrix<f64, 3, 6>, ConversionError> {
+pub fn compute_t_velocity(chief: &MeanElements) -> Result<SMatrix<f64, 3, 6>, ConversionError> {
     let t = compute_t_matrix(chief)?;
     Ok(t.fixed_rows::<3>(3).into())
 }
@@ -117,7 +117,7 @@ pub fn compute_t_velocity(chief: &KeplerianElements) -> Result<SMatrix<f64, 3, 6
 ///
 /// # Arguments
 /// * `ric_pos` - Target position in RIC frame (km)
-/// * `chief` - Chief Keplerian elements
+/// * `chief` - Chief mean elements
 ///
 /// # Invariants
 /// - `chief.a_km > 0`
@@ -134,7 +134,7 @@ pub fn compute_t_velocity(chief: &KeplerianElements) -> Result<SMatrix<f64, 3, 6
 /// Returns `RicError::SingularPositionMatrix` if `T_pos · T_pos^T` is singular.
 pub fn ric_position_to_roe(
     ric_pos: &Vector3<f64>,
-    chief: &KeplerianElements,
+    chief: &MeanElements,
 ) -> Result<QuasiNonsingularROE, RicError> {
     let t_pos = compute_t_position(chief)?;
     // Pseudo-inverse: T^† = Tᵀ(T·Tᵀ)⁻¹
@@ -151,7 +151,7 @@ pub fn ric_position_to_roe(
 ///
 /// # Arguments
 /// * `roe` - Quasi-nonsingular relative orbital elements
-/// * `chief` - Chief Keplerian elements (used for a and mean argument of latitude u)
+/// * `chief` - Chief mean elements (used for a and mean argument of latitude u)
 ///
 /// # Invariants
 /// - `chief.a_km > 0`
@@ -159,7 +159,7 @@ pub fn ric_position_to_roe(
 ///
 /// # Errors
 /// Returns `ConversionError` if `chief` has invalid SMA or eccentricity.
-pub fn roe_to_ric(roe: &QuasiNonsingularROE, chief: &KeplerianElements) -> Result<RICState, ConversionError> {
+pub fn roe_to_ric(roe: &QuasiNonsingularROE, chief: &MeanElements) -> Result<RICState, ConversionError> {
     let t = compute_t_matrix(chief)?;
     let ric_vec = t * roe.to_vector();
     Ok(RICState {
@@ -205,7 +205,7 @@ mod tests {
 
     #[test]
     fn t_matrix_negative_sma_returns_error() {
-        let chief = KeplerianElements {
+        let chief = MeanElements {
             a_km: -100.0,
             e: 0.001,
             i_rad: 0.5,
@@ -224,7 +224,7 @@ mod tests {
 
     #[test]
     fn roe_to_ric_negative_sma_returns_error() {
-        let chief = KeplerianElements {
+        let chief = MeanElements {
             a_km: -100.0,
             e: 0.001,
             i_rad: 0.5,
@@ -246,7 +246,7 @@ mod tests {
 
     #[test]
     fn zero_roe_gives_zero_ric() {
-        let chief = KeplerianElements {
+        let chief = MeanElements {
             a_km: 6786.0,
             e: 0.001,
             i_rad: 51.6_f64.to_radians(),
@@ -263,7 +263,7 @@ mod tests {
     #[test]
     fn pure_da_gives_radial_offset() {
         // A pure δa offset should produce a radial offset at u=0 and along-track drift
-        let chief = KeplerianElements {
+        let chief = MeanElements {
             a_km: 6786.0,
             e: 0.0,
             i_rad: 51.6_f64.to_radians(),
@@ -294,7 +294,7 @@ mod tests {
 
     #[test]
     fn pure_dix_gives_cross_track() {
-        let chief = KeplerianElements {
+        let chief = MeanElements {
             a_km: 6786.0,
             e: 0.0,
             i_rad: 51.6_f64.to_radians(),
@@ -355,7 +355,7 @@ mod tests {
     #[test]
     fn t_matrix_matches_at_multiple_u() {
         for u_deg in [0.0_f64, 45.0, 90.0, 135.0, 180.0, 270.0, 350.0] {
-            let chief = KeplerianElements {
+            let chief = MeanElements {
                 a_km: 6786.0,
                 e: 0.0001,
                 i_rad: 51.6_f64.to_radians(),

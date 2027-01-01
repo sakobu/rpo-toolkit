@@ -17,7 +17,7 @@ use rpo_core::propagation::covariance::types::{
     ManeuverUncertainty, MissionCovarianceReport, NavigationAccuracy,
 };
 use rpo_core::propagation::{PropagatedState, PropagationModel};
-use rpo_core::types::KeplerianElements;
+use rpo_core::types::MeanElements;
 
 use crate::error::WasmError;
 
@@ -113,7 +113,7 @@ fn assess_leg_transit(
 /// # Arguments
 ///
 /// * `mission` — Planned waypoint mission with per-leg maneuver data.
-/// * `chief_at_arrival` — Chief mean Keplerian elements at the arrival epoch.
+/// * `chief_at_arrival` — Chief mean elements at the arrival epoch.
 /// * `navigation_accuracy` — 1-sigma RIC position/velocity uncertainties.
 /// * `maneuver_uncertainty` — Per-burn execution error model. `None` assumes
 ///   perfect maneuver execution (no covariance injection at burn epochs).
@@ -125,7 +125,7 @@ fn assess_leg_transit(
 #[wasm_bindgen]
 pub fn compute_mission_covariance(
     mission: WaypointMission,
-    chief_at_arrival: KeplerianElements,
+    chief_at_arrival: MeanElements,
     navigation_accuracy: NavigationAccuracy,
     maneuver_uncertainty: Option<ManeuverUncertainty>,
     propagator: PropagatorChoice,

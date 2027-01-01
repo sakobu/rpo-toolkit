@@ -39,7 +39,6 @@ use crate::elements::roe_to_ric::roe_to_ric;
 /// # Invariants
 /// - `mission` must be a valid completed waypoint mission (from `plan_waypoint_mission`)
 /// - `initial_covariance` must be symmetric PSD (6×6 ROE-space covariance)
-/// - Chief elements on each leg must be **mean** Keplerian, not osculating
 /// - `n_steps` of 0 produces a single sample at departure per leg; typical values 50–200
 /// - The `propagator` should match the one used to plan the mission
 ///

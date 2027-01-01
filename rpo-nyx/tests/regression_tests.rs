@@ -10,6 +10,8 @@ use nyx_space::md::prelude::{OrbitalDynamics, SpacecraftDynamics};
 use rpo_core::constants::{MU_EARTH, R_EARTH};
 use rpo_core::elements::eci_ric_dcm::eci_to_ric_relative;
 use rpo_core::elements::keplerian_conversions::{keplerian_to_state, state_to_keplerian};
+use rpo_core::elements::mean_osculating::{mean_to_state, state_to_mean};
+use rpo_core::elements::roe::deputy_from_roe;
 use rpo_core::elements::roe::compute_roe;
 use rpo_core::elements::roe_to_ric::roe_to_ric;
 use rpo_core::mission::closest_approach::find_closest_approaches;
@@ -21,13 +23,13 @@ use rpo_core::propagation::lambert::LambertConfig;
 use rpo_core::propagation::propagator::PropagationModel;
 use rpo_core::propagation::stm::propagate_roe_stm;
 use rpo_core::test_helpers::{
-    damico_table21_case1_roe, damico_table21_chief, deputy_from_roe, iss_like_elements,
+    as_osculating, damico_table21_case1_roe, damico_table21_chief, iss_like_elements,
     koenig_table2_case1, koenig_table2_case1_roe, koenig_table2_case2, koenig_table2_case2_roe,
     koenig_table2_case3, koenig_table2_case3_roe, leo_400km_elements, leo_800km_target_elements,
     propagate_test_trajectory_at, rk4_j2_propagate, test_drag_config, test_epoch,
     DMF_RATE_NONZERO_LOWER_BOUND, DMF_RATE_UPPER_BOUND,
 };
-use rpo_core::types::{KeplerianElements, QuasiNonsingularROE, SpacecraftConfig, StateVector};
+use rpo_core::types::{MeanElements, QuasiNonsingularROE, SpacecraftConfig, StateVector};
 
 use rpo_core::propagation::lambert::solve_lambert;
 use rpo_nyx::nyx_bridge;
@@ -91,7 +93,6 @@ const PERCH_ROE_NONZERO_LOWER_BOUND: f64 = 1e-6;
 /// Cross-method ROE agreement tolerance.
 /// When comparing J2 STM against nyx two-body (which lacks J2), da should
 /// remain approximately constant in both. The ~1e-6 threshold accounts for
-/// osculating-to-mean element differences in the two-body baseline and
 /// numerical truncation across the nyx boundary.
 const ROE_CROSS_METHOD_DA_TOL: f64 = 1e-6;
 
@@ -127,7 +128,7 @@ const ROE_DLAMBDA_DRIFT_LOWER_BOUND: f64 = 1e-8;
 
 /// Nyx two-body diy drift tolerance.
 /// Without J2, nyx two-body should produce minimal diy drift. We allow 1e-4
-/// to cover osculating-element mapping noise at the nyx boundary.
+/// to cover numerical truncation at the nyx boundary.
 const ROE_NYX_TWO_BODY_DIY_TOL: f64 = 1e-4;
 
 /// Lambert + nyx two-body position verification tolerance (km).
@@ -141,16 +142,10 @@ const LAMBERT_POSITION_TOL_KM: f64 = 1.0;
 /// accounts for integration truncation and the Lambert Δv residual.
 const LAMBERT_VELOCITY_TOL_KM_S: f64 = 0.01;
 
-/// Koenig Table 4 Case 1 error bounds (meters).
-/// 10x the published QNS J2 STM errors vs. Harris-Priester gravity model.
-/// Our comparison is J2 STM vs. J2-only RK4, so errors are dominated by
-/// linearization rather than unmodeled harmonics; 10x provides generous margin.
-const KOENIG_T4C1_DA_BOUND_M: f64 = 385.0;
-const KOENIG_T4C1_DLAMBDA_BOUND_M: f64 = 18088.0;
-const KOENIG_T4C1_DEX_BOUND_M: f64 = 135.0;
-const KOENIG_T4C1_DEY_BOUND_M: f64 = 113.0;
-const KOENIG_T4C1_DIX_BOUND_M: f64 = 9.0;
-const KOENIG_T4C1_DIY_BOUND_M: f64 = 25.0;
+/// Largest J2 STM error after 10 orbits, relative to the initial separation.
+/// Chief and deputy are integrated with J2 alone and converted to mean elements,
+/// so only terms of order `J2^2` and the linearization are left.
+const KOENIG_STM_RELATIVE_TOL: f64 = 1e-3;
 
 /// Eccentricity vector magnitude conservation tolerance.
 /// The STM rotates the eccentricity vector by ω̇τ without growth.
@@ -217,7 +212,7 @@ const LEO_COPLANAR_TOF_S: f64 = 2400.0;
 fn rk4_j2_integrator_self_validation() {
     let epoch = test_epoch();
     let chief_ke = iss_like_elements();
-    let sv = keplerian_to_state(&chief_ke, epoch).unwrap();
+    let sv = mean_to_state(&chief_ke, epoch).unwrap();
 
     let period = chief_ke.period().unwrap();
     let sv_1orbit = rk4_j2_propagate(&sv, period, 10.0);
@@ -279,7 +274,7 @@ fn full_mission_scenario() {
     //
     // Earlier (M=2.0, Δi=0.05, TOF 3600 s) forced a 29.87 km/s solution
     // — see docs/nyx-lambert-bug-report.md and the parent diagnostic plan.
-    let deputy_ke = KeplerianElements {
+    let deputy_ke = MeanElements {
         a_km: chief_ke.a_km + 200.0,
         e: 0.0005,
         i_rad: chief_ke.i_rad,
@@ -288,8 +283,9 @@ fn full_mission_scenario() {
         mean_anomaly_rad: 1.12,
     };
 
-    let chief = keplerian_to_state(&chief_ke, epoch).unwrap();
-    let deputy = keplerian_to_state(&deputy_ke, epoch).unwrap();
+    // The numbers above place the osculating orbits, which sets the slop.
+    let chief = keplerian_to_state(&as_osculating(chief_ke), epoch).unwrap();
+    let deputy = keplerian_to_state(&as_osculating(deputy_ke), epoch).unwrap();
     let config = ProximityConfig::default();
 
     // Phase classification
@@ -483,8 +479,8 @@ fn verify_lambert_against_nyx(dep: &StateVector, arr: &StateVector) {
 #[test]
 fn lambert_two_body_verification() {
     let epoch = test_epoch();
-    let dep = keplerian_to_state(&leo_400km_elements(), epoch).unwrap();
-    let arr = keplerian_to_state(
+    let dep = mean_to_state(&leo_400km_elements(), epoch).unwrap();
+    let arr = mean_to_state(
         &leo_800km_target_elements(),
         epoch + hifitime::Duration::from_seconds(LEO_COPLANAR_TOF_S),
     ).unwrap();
@@ -496,8 +492,8 @@ fn lambert_two_body_verification() {
 #[test]
 fn lambert_non_coplanar_verification() {
     let epoch = test_epoch();
-    let dep = keplerian_to_state(&leo_400km_elements(), epoch).unwrap();
-    let arr_ke = KeplerianElements {
+    let dep = mean_to_state(&leo_400km_elements(), epoch).unwrap();
+    let arr_ke = MeanElements {
         a_km: R_EARTH + 500.0,
         e: 0.001,
         i_rad: 51.6_f64.to_radians(),
@@ -505,7 +501,7 @@ fn lambert_non_coplanar_verification() {
         aop_rad: 0.0,
         mean_anomaly_rad: 2.0,
     };
-    let arr = keplerian_to_state(&arr_ke, epoch + hifitime::Duration::from_seconds(3600.0)).unwrap();
+    let arr = mean_to_state(&arr_ke, epoch + hifitime::Duration::from_seconds(3600.0)).unwrap();
 
     verify_lambert_against_nyx(&dep, &arr);
 }
@@ -518,7 +514,7 @@ fn lambert_non_coplanar_verification() {
 ///
 /// Returns physical errors `a * |ROE_stm - ROE_numerical|` in meters per element.
 fn compare_stm_vs_rk4(
-    chief: &KeplerianElements,
+    chief: &MeanElements,
     roe: &QuasiNonsingularROE,
     n_orbits: f64,
 ) -> [f64; 6] {
@@ -528,16 +524,16 @@ fn compare_stm_vs_rk4(
     let duration = n_orbits * period;
 
     // Convert to ECI
-    let chief_sv = keplerian_to_state(chief, epoch).unwrap();
-    let deputy_sv = keplerian_to_state(&deputy, epoch).unwrap();
+    let chief_sv = mean_to_state(chief, epoch).unwrap();
+    let deputy_sv = mean_to_state(&deputy, epoch).unwrap();
 
     // RK4 J2 numerical propagation (dt=10s for all cases)
     let chief_final = rk4_j2_propagate(&chief_sv, duration, 10.0);
     let deputy_final = rk4_j2_propagate(&deputy_sv, duration, 10.0);
 
     // Convert back to Keplerian and compute numerical ROE
-    let chief_ke_final = state_to_keplerian(&chief_final).unwrap();
-    let deputy_ke_final = state_to_keplerian(&deputy_final).unwrap();
+    let chief_ke_final = state_to_mean(&chief_final).unwrap();
+    let deputy_ke_final = state_to_mean(&deputy_final).unwrap();
     let numerical_roe = compute_roe(&chief_ke_final, &deputy_ke_final).unwrap();
 
     // STM propagation
@@ -555,39 +551,30 @@ fn compare_stm_vs_rk4(
     ]
 }
 
-/// Koenig Table 4 Case 1: J2 STM accuracy over 10 orbits vs. RK4 J2 numerical integrator.
+/// J2 STM accuracy over 10 orbits for the three chief orbits of Koenig Table 2
+/// (e = 0.005, 0.2 and 0.5) against J2 numerical integration.
 ///
-/// Chief: a=6812 km, e=0.005, i=30°. ROE: 200m physical separation in each component.
-/// Koenig Table 4 reports QNS J2 STM errors vs. a 20×20 gravity model:
-///   aδa=38.5m, aδλ=1808.8m, aδex'=13.5m, aδey'=11.3m, aδix=0.9m, aδiy=2.5m.
-/// Our comparison is J2 STM vs. J2-only RK4, so errors should be dominated by
-/// linearization rather than unmodeled harmonics, yielding much smaller values.
-/// We use 10× Table 4 as generous bounds.
+/// Koenig Table 4 compares with a 20x20 gravity field and reports kilometers in
+/// δλ. Here both sides have the same force model, so the errors are far smaller.
 #[test]
-fn koenig_table4_j2_stm_accuracy_case1() {
-    let chief = koenig_table2_case1();
-    let roe = koenig_table2_case1_roe();
-    let errors = compare_stm_vs_rk4(&chief, &roe, 10.0);
-
-    // Bounds: 10× Koenig Table 4 QNS J2 values (Harris-Priester)
-    assert!(errors[0] < KOENIG_T4C1_DA_BOUND_M,      "aδa  = {:.1}m (bound {KOENIG_T4C1_DA_BOUND_M}m)", errors[0]);
-    assert!(errors[1] < KOENIG_T4C1_DLAMBDA_BOUND_M,  "aδλ  = {:.1}m (bound {KOENIG_T4C1_DLAMBDA_BOUND_M}m)", errors[1]);
-    assert!(errors[2] < KOENIG_T4C1_DEX_BOUND_M,      "aδex = {:.1}m (bound {KOENIG_T4C1_DEX_BOUND_M}m)", errors[2]);
-    assert!(errors[3] < KOENIG_T4C1_DEY_BOUND_M,      "aδey = {:.1}m (bound {KOENIG_T4C1_DEY_BOUND_M}m)", errors[3]);
-    assert!(errors[4] < KOENIG_T4C1_DIX_BOUND_M,      "aδix = {:.1}m (bound {KOENIG_T4C1_DIX_BOUND_M}m)", errors[4]);
-    assert!(errors[5] < KOENIG_T4C1_DIY_BOUND_M,      "aδiy = {:.1}m (bound {KOENIG_T4C1_DIY_BOUND_M}m)", errors[5]);
-
-    // Print actual errors for diagnostic purposes
-    eprintln!("Case 1 STM vs RK4 J2 errors (m): da={:.2}, dλ={:.2}, dex={:.2}, dey={:.2}, dix={:.2}, diy={:.2}",
-        errors[0], errors[1], errors[2], errors[3], errors[4], errors[5]);
+fn koenig_table2_j2_stm_accuracy() {
+    for (label, chief, roe) in [
+        ("Case 1", koenig_table2_case1(), koenig_table2_case1_roe()),
+        ("Case 2", koenig_table2_case2(), koenig_table2_case2_roe()),
+        ("Case 3", koenig_table2_case3(), koenig_table2_case3_roe()),
+    ] {
+        let errors_m = compare_stm_vs_rk4(&chief, &roe, 10.0);
+        let separation_m = chief.a_km * 1e3 * roe.to_vector().norm();
+        let worst = errors_m.iter().copied().fold(0.0, f64::max) / separation_m;
+        eprintln!("{label}: STM vs RK4 J2 {errors_m:.2?} m over {separation_m:.0} m");
+        assert!(worst < KOENIG_STM_RELATIVE_TOL, "{label}: {worst:e} of the separation");
+    }
 }
 
 /// Koenig Table 2 Cases 2-3: verify RK4 J2 integrator correctly propagates
 /// eccentric orbits (energy conservation, orbit stability).
 ///
-/// Direct ROE comparison between the mean-element STM and osculating-element
-/// numerical integration is not meaningful for eccentric orbits (e=0.2, 0.5)
-/// without osculating-to-mean averaging (Koenig Fig. 4). Instead, we verify:
+/// The STM itself is checked in `koenig_table2_j2_stm_accuracy`. Here:
 /// 1. The RK4 integrator maintains energy conservation for eccentric orbits
 /// 2. The orbit remains bound after 10 orbits
 /// 3. The STM preserves δa and eccentricity vector magnitude (structural)
@@ -598,7 +585,7 @@ fn rk4_j2_eccentric_orbit_stability() {
         ("Case 3 (e=0.5)", koenig_table2_case3()),
     ] {
         let epoch = test_epoch();
-        let sv = keplerian_to_state(chief, epoch).unwrap();
+        let sv = mean_to_state(chief, epoch).unwrap();
         let duration = 10.0 * chief.period().unwrap();
 
         let sv_final = rk4_j2_propagate(&sv, duration, 10.0);
@@ -615,7 +602,7 @@ fn rk4_j2_eccentric_orbit_stability() {
         );
 
         // Orbit should remain bound (can convert back to Keplerian)
-        let ke_final = state_to_keplerian(&sv_final).unwrap();
+        let ke_final = state_to_mean(&sv_final).unwrap();
         assert!(
             ke_final.e < 1.0 && ke_final.a_km > 0.0,
             "{label}: orbit became unbound (a={}, e={})", ke_final.a_km, ke_final.e
@@ -640,7 +627,7 @@ fn rk4_j2_eccentric_orbit_stability() {
 /// 4. Propagation completes without error
 #[test]
 fn stm_structural_properties_eccentric() {
-    let cases: [(&str, KeplerianElements, QuasiNonsingularROE); 2] = [
+    let cases: [(&str, MeanElements, QuasiNonsingularROE); 2] = [
         ("Case 2 (e=0.2)", koenig_table2_case2(), koenig_table2_case2_roe()),
         ("Case 3 (e=0.5)", koenig_table2_case3(), koenig_table2_case3_roe()),
     ];
@@ -688,8 +675,8 @@ fn damico_roe_to_ric_trajectory_accuracy() {
     let roe = damico_table21_case1_roe();
     let deputy = deputy_from_roe(&chief, &roe);
 
-    let chief_sv = keplerian_to_state(&chief, epoch).unwrap();
-    let deputy_sv = keplerian_to_state(&deputy, epoch).unwrap();
+    let chief_sv = mean_to_state(&chief, epoch).unwrap();
+    let deputy_sv = mean_to_state(&deputy, epoch).unwrap();
 
     let period = chief.period().unwrap();
     let dt_sample = 30.0; // sample every 30 seconds
@@ -742,8 +729,9 @@ fn j2_stm_vs_nyx_two_body() {
     deputy_ke.a_km += 1.0;
     deputy_ke.i_rad += 0.001;
 
-    let chief_sv = keplerian_to_state(&chief_ke, epoch).unwrap();
-    let deputy_sv = keplerian_to_state(&deputy_ke, epoch).unwrap();
+    // Without J2 the osculating elements are constant, so they are their own means.
+    let chief_sv = keplerian_to_state(&as_osculating(chief_ke), epoch).unwrap();
+    let deputy_sv = keplerian_to_state(&as_osculating(deputy_ke), epoch).unwrap();
 
     let period = std::f64::consts::TAU / chief_ke.mean_motion().unwrap();
     let duration = 10.0 * period;
@@ -765,8 +753,19 @@ fn j2_stm_vs_nyx_two_body() {
     let deputy_nyx = deputy_results.last().unwrap().state;
 
     // Compute ROEs from nyx final states
-    let chief_ke_final = state_to_keplerian(&chief_nyx).unwrap();
-    let deputy_ke_final = state_to_keplerian(&deputy_nyx).unwrap();
+    let two_body_elements = |state| {
+        let ke = state_to_keplerian(state).unwrap();
+        MeanElements {
+            a_km: ke.a_km,
+            e: ke.e,
+            i_rad: ke.i_rad,
+            raan_rad: ke.raan_rad,
+            aop_rad: ke.aop_rad,
+            mean_anomaly_rad: ke.mean_anomaly_rad,
+        }
+    };
+    let chief_ke_final = two_body_elements(&chief_nyx);
+    let deputy_ke_final = two_body_elements(&deputy_nyx);
     let nyx_roe = compute_roe(&chief_ke_final, &deputy_ke_final).unwrap();
 
     // Propagate with J2 STM
@@ -829,7 +828,7 @@ fn full_physics_propagate_one_orbit() {
     let almanac = nyx_bridge::shared_almanac_for_tests();
     let epoch = test_epoch();
     let chief_ke = iss_like_elements();
-    let sv = keplerian_to_state(&chief_ke, epoch).unwrap();
+    let sv = mean_to_state(&chief_ke, epoch).unwrap();
     let period = chief_ke.period().unwrap();
 
     let dynamics = nyx_bridge::build_full_physics_dynamics(&almanac)
@@ -884,7 +883,7 @@ fn extract_dmf_rates_nonzero() {
     let almanac = nyx_bridge::shared_almanac_for_tests();
     let epoch = test_epoch();
     let chief_ke = iss_like_elements();
-    let sv = keplerian_to_state(&chief_ke, epoch).unwrap();
+    let sv = mean_to_state(&chief_ke, epoch).unwrap();
 
     // Deputy on same orbit — differential drag comes from different B*
     let chief_config = SpacecraftConfig::SERVICER_500KG;
@@ -934,7 +933,7 @@ fn extract_dmf_rates_identical() {
     let almanac = nyx_bridge::shared_almanac_for_tests();
     let epoch = test_epoch();
     let chief_ke = iss_like_elements();
-    let sv = keplerian_to_state(&chief_ke, epoch).unwrap();
+    let sv = mean_to_state(&chief_ke, epoch).unwrap();
 
     let config = SpacecraftConfig::SERVICER_500KG;
     let drag = nyx_bridge::extract_dmf_rates(
@@ -968,7 +967,7 @@ fn extract_dmf_rates_identical() {
 #[test]
 fn poca_refined_leq_grid_sampled_sweep() {
     let epoch = test_epoch();
-    let cases: &[(&str, KeplerianElements, QuasiNonsingularROE)] = &[
+    let cases: &[(&str, MeanElements, QuasiNonsingularROE)] = &[
         ("Koenig Case 1", koenig_table2_case1(), koenig_table2_case1_roe()),
         ("Koenig Case 2", koenig_table2_case2(), koenig_table2_case2_roe()),
         ("Koenig Case 3", koenig_table2_case3(), koenig_table2_case3_roe()),

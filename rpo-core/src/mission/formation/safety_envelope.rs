@@ -40,7 +40,7 @@ use nalgebra::{SVector, Vector3};
 use crate::elements::roe_to_ric::{compute_t_matrix, ric_position_to_roe, RicError};
 use crate::elements::wrap_angle;
 use crate::mission::safety::{compute_ei_separation, ROE_MAG_EPSILON};
-use crate::types::{KeplerianElements, QuasiNonsingularROE};
+use crate::types::{MeanElements, QuasiNonsingularROE};
 
 use super::{
     EiAlignment, EnrichedWaypoint, EnrichmentMode, FormationDesignError,
@@ -135,7 +135,7 @@ fn resolve_alignment(
 #[allow(clippy::similar_names)] // x/y component pairs (dex/dey, dix/diy) are standard orbital mechanics
 pub(crate) fn compute_safety_projection(
     baseline: &QuasiNonsingularROE,
-    chief_mean: &KeplerianElements,
+    chief_mean: &MeanElements,
     requirements: &SafetyRequirements,
     ei_pre_rotation_rad: f64,
 ) -> Result<(QuasiNonsingularROE, EiAlignment), FormationDesignError> {
@@ -272,7 +272,7 @@ pub(crate) fn compute_safety_projection(
 pub fn enrich_waypoint(
     position_ric_km: &Vector3<f64>,
     velocity_ric_km_s: Option<&Vector3<f64>>,
-    chief_mean: &KeplerianElements,
+    chief_mean: &MeanElements,
     requirements: &SafetyRequirements,
 ) -> Result<EnrichedWaypoint, FormationDesignError> {
     // Velocity-constrained path has 0 DOF (T⁻¹·[r,v] uniquely determines
@@ -298,7 +298,7 @@ pub fn enrich_waypoint(
 fn build_enriched_result(
     baseline: &QuasiNonsingularROE,
     position_ric_km: &Vector3<f64>,
-    chief_mean: &KeplerianElements,
+    chief_mean: &MeanElements,
     requirements: &SafetyRequirements,
     mode: EnrichmentMode,
     ei_pre_rotation_rad: f64,
@@ -325,7 +325,7 @@ fn build_enriched_result(
 fn enrich_velocity_constrained(
     position_ric_km: &Vector3<f64>,
     velocity_ric_km_s: &Vector3<f64>,
-    chief_mean: &KeplerianElements,
+    chief_mean: &MeanElements,
     requirements: &SafetyRequirements,
 ) -> Result<EnrichedWaypoint, FormationDesignError> {
     // Full 6×6 T-matrix inverse → unique ROE
@@ -398,7 +398,7 @@ fn enrich_velocity_constrained(
 #[must_use = "enrichment result should be inspected"]
 pub fn enrich_waypoint_with_pre_rotation(
     position_ric_km: &Vector3<f64>,
-    chief_mean: &KeplerianElements,
+    chief_mean: &MeanElements,
     requirements: &SafetyRequirements,
     ei_pre_rotation_rad: f64,
 ) -> Result<EnrichedWaypoint, FormationDesignError> {
@@ -478,7 +478,7 @@ mod tests {
     /// # References
     ///
     /// - D'Amico Eq. 2.17 (`T_pos` matrix structure — derivation source)
-    fn compute_null_space_basis(chief_mean: &KeplerianElements) -> SMatrix<f64, 6, 3> {
+    fn compute_null_space_basis(chief_mean: &MeanElements) -> SMatrix<f64, 6, 3> {
         let u = chief_mean.mean_arg_of_lat();
         let (sin_u, cos_u) = u.sin_cos();
 

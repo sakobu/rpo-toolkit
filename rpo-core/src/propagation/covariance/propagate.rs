@@ -13,7 +13,7 @@ use crate::propagation::drag_stm::{compute_j2_drag_stm, compute_j2_drag_stm_with
 use crate::propagation::j2_params::J2Params;
 use crate::propagation::propagator::PropagationModel;
 use crate::propagation::stm::{compute_stm, compute_stm_with_params};
-use crate::types::{KeplerianElements, Matrix6, Matrix9};
+use crate::types::{MeanElements, Matrix6, Matrix9};
 
 use super::types::{ManeuverUncertainty, NavigationAccuracy};
 use super::CovarianceError;
@@ -28,19 +28,18 @@ use super::CovarianceError;
 ///
 /// # Invariants
 /// - `chief.a_km > 0` and `0 <= chief.e < 1`
-/// - `chief` must be **mean** Keplerian elements, not osculating
 /// - Navigation sigma values must be positive (zero sigma produces singular covariance)
 ///
 /// # Arguments
 /// * `nav` - Navigation accuracy in RIC frame (1-sigma per axis)
-/// * `chief` - Chief mean Keplerian elements (for T matrix computation)
+/// * `chief` - Chief mean elements (for T matrix computation)
 ///
 /// # Errors
 /// Returns `CovarianceError::SingularTMatrix` if T is not invertible.
 /// Returns `CovarianceError::InvalidChiefElements` if chief elements are invalid.
 pub fn ric_accuracy_to_roe_covariance(
     nav: &NavigationAccuracy,
-    chief: &KeplerianElements,
+    chief: &MeanElements,
 ) -> Result<Matrix6, CovarianceError> {
     // Build diagonal 6×6 P_ric from sigma² values
     let sigmas = [
@@ -71,20 +70,19 @@ pub fn ric_accuracy_to_roe_covariance(
 ///
 /// # Invariants
 /// - `chief_mean.a_km > 0` and `0 <= chief_mean.e < 1`
-/// - `chief_mean` must be **mean** Keplerian elements, not osculating
 /// - `covariance_roe` should be symmetric positive semi-definite (PSD)
 /// - `tau_s` must be finite
 ///
 /// # Arguments
 /// * `covariance_roe` - Initial 6×6 ROE covariance (symmetric PSD)
-/// * `chief_mean` - Chief mean Keplerian elements at initial epoch
+/// * `chief_mean` - Chief mean elements at initial epoch
 /// * `tau_s` - Propagation time (seconds)
 ///
 /// # Errors
 /// Returns `CovarianceError::StmFailure` if STM computation fails.
 pub fn propagate_covariance(
     covariance_roe: &Matrix6,
-    chief_mean: &KeplerianElements,
+    chief_mean: &MeanElements,
     tau_s: f64,
 ) -> Result<Matrix6, CovarianceError> {
     let phi = compute_stm(chief_mean, tau_s)?;
@@ -100,14 +98,13 @@ pub fn propagate_covariance(
 ///
 /// # Invariants
 /// - `j2p` must correspond to `chief_mean` (caller responsibility)
-/// - `chief_mean` must be **mean** Keplerian elements, not osculating
 /// - `covariance_roe` should be symmetric PSD
 /// - `tau_s` must be finite
 #[must_use]
 pub fn propagate_covariance_with_params(
     covariance_roe: &Matrix6,
     j2p: &J2Params,
-    chief_mean: &KeplerianElements,
+    chief_mean: &MeanElements,
     tau_s: f64,
 ) -> Matrix6 {
     let phi = compute_stm_with_params(j2p, chief_mean, tau_s);
@@ -124,21 +121,20 @@ pub fn propagate_covariance_with_params(
 ///
 /// # Invariants
 /// - `chief_mean.a_km > 0` and `0 <= chief_mean.e < 1`
-/// - `chief_mean` must be **mean** Keplerian elements, not osculating
 /// - `covariance_roe` should be symmetric PSD
 /// - `tau_s` must be finite
 /// - Drag rates are treated as deterministic (no uncertainty on drag state)
 ///
 /// # Arguments
 /// * `covariance_roe` - Initial 6×6 ROE covariance
-/// * `chief_mean` - Chief mean Keplerian elements
+/// * `chief_mean` - Chief mean elements
 /// * `tau_s` - Propagation time (seconds)
 ///
 /// # Errors
 /// Returns `CovarianceError::StmFailure` if STM computation fails.
 pub fn propagate_covariance_with_drag(
     covariance_roe: &Matrix6,
-    chief_mean: &KeplerianElements,
+    chief_mean: &MeanElements,
     tau_s: f64,
 ) -> Result<Matrix6, CovarianceError> {
     let phi9 = compute_j2_drag_stm(chief_mean, tau_s)?;
@@ -163,18 +159,17 @@ pub fn propagate_covariance_with_drag(
 ///
 /// # Invariants
 /// - `chief.a_km > 0` and `0 <= chief.e < 1`
-/// - `chief` must be **mean** Keplerian elements, not osculating
 /// - `covariance_roe` should be symmetric PSD
 ///
 /// # Arguments
 /// * `covariance_roe` - 6×6 ROE covariance
-/// * `chief` - Chief mean Keplerian elements (for T matrix)
+/// * `chief` - Chief mean elements (for T matrix)
 ///
 /// # Errors
 /// Returns `CovarianceError::InvalidChiefElements` if T matrix computation fails.
 pub fn roe_covariance_to_ric_position(
     covariance_roe: &Matrix6,
-    chief: &KeplerianElements,
+    chief: &MeanElements,
 ) -> Result<SMatrix<f64, 3, 3>, CovarianceError> {
     let t_pos = compute_t_position(chief)?;
     let p_ric_pos = t_pos * covariance_roe * t_pos.transpose();
@@ -198,7 +193,6 @@ pub fn roe_covariance_to_ric_position(
 ///
 /// # Invariants
 /// - `chief.a_km > 0` and `0 <= chief.e < 1`
-/// - `chief` must be **mean** Keplerian elements, not osculating
 /// - `uncertainty.magnitude_sigma >= 0` and `uncertainty.pointing_sigma_rad >= 0`
 /// - `covariance_roe` should be symmetric PSD
 ///
@@ -206,7 +200,7 @@ pub fn roe_covariance_to_ric_position(
 /// * `covariance_roe` - Pre-maneuver 6×6 ROE covariance
 /// * `uncertainty` - Maneuver execution uncertainty model
 /// * `nominal_dv_ric_km_s` - Nominal Δv vector in RIC frame
-/// * `chief` - Chief mean Keplerian elements (for B matrix)
+/// * `chief` - Chief mean elements (for B matrix)
 ///
 /// # Errors
 /// Returns `CovarianceError::InvalidChiefElements` if B matrix computation fails.
@@ -214,7 +208,7 @@ pub fn update_covariance_at_maneuver(
     covariance_roe: &Matrix6,
     uncertainty: &ManeuverUncertainty,
     nominal_dv_ric_km_s: &Vector3<f64>,
-    chief: &KeplerianElements,
+    chief: &MeanElements,
 ) -> Result<Matrix6, CovarianceError> {
     let dv_norm = nominal_dv_ric_km_s.norm();
     if dv_norm < DV_NORM_ZERO_THRESHOLD_KM_S {
@@ -284,7 +278,6 @@ pub fn compute_mahalanobis_distance(
 ///
 /// # Invariants
 /// - `j2p` must correspond to `chief_mean` (caller responsibility)
-/// - `chief_mean` must be **mean** Keplerian elements, not osculating
 /// - `p_post_dep` should be symmetric PSD
 /// - `tau_s` must be finite
 ///
@@ -292,7 +285,7 @@ pub fn compute_mahalanobis_distance(
 /// * `p_post_dep` - Post-departure 6×6 ROE covariance (symmetric PSD)
 /// * `roe_vec_0` - Initial ROE state vector (6×1)
 /// * `j2p` - Pre-computed J2 perturbation parameters
-/// * `chief_mean` - Chief mean Keplerian elements at departure epoch
+/// * `chief_mean` - Chief mean elements at departure epoch
 /// * `propagator` - Propagation model (determines J2 vs J2+drag STM)
 /// * `tau_s` - Propagation time from departure (seconds)
 ///
@@ -302,7 +295,7 @@ pub(crate) fn propagate_sample(
     p_post_dep: &Matrix6,
     roe_vec_0: &nalgebra::SVector<f64, 6>,
     j2p: &J2Params,
-    chief_mean: &KeplerianElements,
+    chief_mean: &MeanElements,
     propagator: &PropagationModel,
     tau_s: f64,
 ) -> (Matrix6, nalgebra::SVector<f64, 6>) {

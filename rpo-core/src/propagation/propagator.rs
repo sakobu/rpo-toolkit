@@ -7,7 +7,7 @@ use crate::elements::keplerian_conversions::ConversionError;
 use crate::propagation::drag_stm::propagate_roe_j2_drag;
 use crate::elements::roe_to_ric::roe_to_ric;
 use crate::propagation::stm::propagate_roe_stm;
-use crate::types::{KeplerError, KeplerianElements, QuasiNonsingularROE, RICState};
+use crate::types::{KeplerError, MeanElements, QuasiNonsingularROE, RICState};
 
 /// Density-model-free (DMF) differential drag configuration (Koenig Sec. VIII).
 ///
@@ -49,8 +49,8 @@ pub struct PropagatedState {
     pub epoch: Epoch,
     /// Propagated quasi-nonsingular ROE
     pub roe: QuasiNonsingularROE,
-    /// Propagated chief mean Keplerian elements
-    pub chief_mean: KeplerianElements,
+    /// Propagated chief mean elements
+    pub chief_mean: MeanElements,
     /// Relative state in RIC frame
     pub ric: RICState,
     /// Elapsed time from epoch (seconds)
@@ -105,7 +105,6 @@ impl PropagationModel {
     ///
     /// # Invariants
     /// - `chief_mean_0.a_km > 0` and `0 <= chief_mean_0.e < 1`
-    /// - `chief_mean_0` must be **mean** Keplerian elements, not osculating
     /// - `dt_s` must be finite (seconds)
     ///
     /// # Errors
@@ -118,7 +117,7 @@ impl PropagationModel {
     pub fn propagate(
         &self,
         roe_0: &QuasiNonsingularROE,
-        chief_mean_0: &KeplerianElements,
+        chief_mean_0: &MeanElements,
         epoch_0: Epoch,
         dt_s: f64,
     ) -> Result<PropagatedState, PropagationError> {
@@ -139,7 +138,6 @@ impl PropagationModel {
     ///
     /// # Invariants
     /// - `chief_mean_0.a_km > 0` and `0 <= chief_mean_0.e < 1`
-    /// - `chief_mean_0` must be **mean** Keplerian elements, not osculating
     /// - `n_steps > 0`
     /// - `dt_s` must be finite (seconds)
     ///
@@ -153,7 +151,7 @@ impl PropagationModel {
     pub fn propagate_with_steps(
         &self,
         roe_0: &QuasiNonsingularROE,
-        chief_mean_0: &KeplerianElements,
+        chief_mean_0: &MeanElements,
         epoch_0: Epoch,
         dt_s: f64,
         n_steps: usize,
@@ -187,7 +185,7 @@ impl PropagationModel {
 /// Build a [`PropagatedState`] from propagated ROE and chief elements.
 fn make_propagated_state(
     roe: QuasiNonsingularROE,
-    chief_mean: KeplerianElements,
+    chief_mean: MeanElements,
     epoch_0: Epoch,
     dt_s: f64,
 ) -> Result<PropagatedState, PropagationError> {

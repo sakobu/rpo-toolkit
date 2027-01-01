@@ -234,9 +234,9 @@ pub(crate) fn propagate_j2_aimed(
 mod tests {
     use super::*;
     use crate::constants::TWO_PI;
-    use crate::elements::keplerian_conversions::keplerian_to_state;
+    use crate::elements::mean_osculating::mean_to_state;
     use crate::test_helpers::{eccentric_elements, iss_like_elements, rk4_j2_propagate, test_epoch};
-    use crate::types::KeplerianElements;
+    use crate::types::MeanElements;
 
     /// Step for the independent reference integrator (s). Its own error at this
     /// step is well below a millimeter over the arcs tested.
@@ -252,8 +252,8 @@ mod tests {
     /// gradient, so agreement is of order J2 times the arc angle.
     const SENSITIVITY_RELATIVE_TOL: f64 = 0.02;
 
-    fn state(elements: &KeplerianElements) -> StateVector {
-        keplerian_to_state(elements, test_epoch()).unwrap()
+    fn state(elements: &MeanElements) -> StateVector {
+        mean_to_state(elements, test_epoch()).unwrap()
     }
 
     /// Specific energy including the J2 potential, conserved because the field

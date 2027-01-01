@@ -17,7 +17,7 @@ use rpo_core::pipeline::{compute_transfer, TransferComputationInput, TransferRes
 use rpo_core::propagation::lambert::{LambertConfig, TransferDirection};
 use rpo_core::test_helpers::{far_field_chief, far_field_deputy};
 use rpo_core::types::{SpacecraftConfig, StateVector};
-use rpo_nyx::nyx_bridge::{load_full_almanac, nyx_propagate_segment};
+use rpo_nyx::nyx_bridge::{build_full_physics_dynamics, load_full_almanac, nyx_propagate_segment};
 
 /// Largest arrival miss when nyx applies J2 about the same axis as the planner,
 /// the J2000 pole (km). Both then solve the same problem, so 1 m covers only the
@@ -29,6 +29,13 @@ const SAME_POLE_MISS_TOL_KM: f64 = 1e-3;
 /// kilometers-sized J2 effect by 20 to 260 m over these transfers, growing with
 /// time of flight.
 const POLE_OF_DATE_MISS_TOL_KM: f64 = 0.5;
+
+/// Largest along-track drift per orbit of a deputy holding at the 5 km perch
+/// (km). Placed on osculating instead of mean elements it drifts 20 to 80 m,
+/// depending on where in the orbit it arrives.
+const HOLD_DRIFT_TOL_KM: f64 = 0.002;
+/// Orbits flown at the perch.
+const HOLD_ORBITS: u32 = 3;
 
 fn sample_input(tof_s: f64, direction: TransferDirection, revolutions: u8) -> TransferComputationInput {
     TransferComputationInput {
@@ -97,6 +104,34 @@ fn transfer_reaches_perch_under_nyx_j2() {
             let miss_km = arrival_miss_km(&input, &result, dynamics, &almanac);
             eprintln!("{tof_s} s, {direction}, {revolutions} rev, {pole}: {miss_km:.6} km");
             assert!(miss_km < *tol_km, "{tof_s} s, {direction}, {pole}: {miss_km} km");
+        }
+    }
+}
+
+/// The arrival state must be a hold: once the arrival burn is done, the deputy
+/// keeps its distance without further burns.
+#[test]
+#[ignore = "requires MetaAlmanac (network on first run)"]
+fn deputy_holds_at_the_perch() {
+    let almanac = load_full_almanac().expect("almanac");
+    let models = [
+        ("J2, pole of date", j2_dynamics(&almanac, IAU_EARTH_FRAME)),
+        ("full physics", build_full_physics_dynamics(&almanac).expect("dynamics")),
+    ];
+    for tof_s in [1800.0, 2700.0, 3600.0, 4500.0, 5400.0] {
+        let result = compute_transfer(&sample_input(tof_s, TransferDirection::Auto, 0))
+            .expect("transfer");
+        let period_s = result.plan.chief_at_arrival.period().expect("period");
+        for (model, dynamics) in &models {
+            let in_track_km = |chief: &StateVector, deputy: &StateVector| {
+                eci_to_ric_relative(chief, deputy).expect("RIC").position_ric_km.y
+            };
+            let fly = |state| fly(state, f64::from(HOLD_ORBITS) * period_s, dynamics, &almanac);
+            let (chief, deputy) = (&result.perch_chief, &result.perch_deputy);
+            let moved_km = in_track_km(&fly(chief), &fly(deputy)) - in_track_km(chief, deputy);
+            let drift_km = moved_km / f64::from(HOLD_ORBITS);
+            eprintln!("{tof_s} s, {model}: {:.2} m per orbit", drift_km * 1e3);
+            assert!(drift_km.abs() < HOLD_DRIFT_TOL_KM, "{tof_s} s, {model}: {drift_km} km");
         }
     }
 }

@@ -7,7 +7,7 @@
 use crate::elements::eclipse::{
     build_celestial_snapshot, compute_eclipse_state, extract_eclipse_intervals, is_deeper_shadow,
 };
-use crate::elements::{keplerian_to_state, ric_to_eci_position};
+use crate::elements::{mean_to_state, ric_to_eci_position};
 use crate::mission::types::ManeuverLeg;
 use crate::types::{EclipseInterval, EclipseSummary, LegEclipseData, MissionEclipseData};
 
@@ -15,7 +15,7 @@ use super::errors::MissionEclipseError;
 
 /// Compute eclipse data across all mission legs (chief and deputy).
 ///
-/// Single-pass per leg: calls [`keplerian_to_state`] once per trajectory
+/// Single-pass per leg: calls [`mean_to_state`] once per trajectory
 /// point, then reuses the chief ECI state for both the chief
 /// [`CelestialSnapshot`](crate::types::CelestialSnapshot) (via `build_celestial_snapshot`) and the deputy
 /// eclipse state (via [`ric_to_eci_position`] + [`compute_eclipse_state`]).
@@ -55,7 +55,7 @@ use super::errors::MissionEclipseError;
 /// # Deputy eclipse
 ///
 /// Deputy ECI position at each point is reconstructed via:
-/// 1. [`keplerian_to_state`]`(&chief_mean)` → chief [`StateVector`](crate::types::StateVector)
+/// 1. [`mean_to_state`]`(&chief_mean)` → chief [`StateVector`](crate::types::StateVector)
 /// 2. [`ric_to_eci_position`]`(&chief_sv, &ric.position_ric_km)` → deputy ECI
 /// 3. [`compute_eclipse_state`]`(&deputy_eci, &sun_eci)` → deputy shadow state
 ///
@@ -77,13 +77,13 @@ pub fn compute_mission_eclipse(
             continue;
         }
 
-        // Single pass: keplerian_to_state once per point, reuse for both
+        // Single pass: mean_to_state once per point, reuse for both
         // chief snapshot and deputy RIC-to-ECI conversion.
         let mut chief_snapshots = Vec::with_capacity(leg.trajectory.len());
         let mut deputy_states = Vec::with_capacity(leg.trajectory.len());
 
         for state in &leg.trajectory {
-            let chief_sv = keplerian_to_state(&state.chief_mean, state.epoch)?;
+            let chief_sv = mean_to_state(&state.chief_mean, state.epoch)?;
 
             // Chief celestial snapshot (Sun + Moon ephemeris + shadow)
             let snapshot = build_celestial_snapshot(state.epoch, &chief_sv.position_eci_km);
@@ -315,10 +315,10 @@ mod tests {
         use crate::elements::eclipse::EclipseGeometryError;
         use crate::elements::keplerian_conversions::ConversionError;
         use crate::propagation::propagator::PropagatedState;
-        use crate::types::{KeplerianElements, QuasiNonsingularROE, RICState};
+        use crate::types::{MeanElements, QuasiNonsingularROE, RICState};
         use nalgebra::Vector3;
 
-        let bad_chief = KeplerianElements {
+        let bad_chief = MeanElements {
             a_km: -1.0, // invalid SMA → KeplerError::InvalidSemiMajorAxis
             e: 0.0,
             i_rad: 0.0,

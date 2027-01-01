@@ -11,7 +11,7 @@ import type {
 } from 'rpo-wasm';
 import { compute_mission_covariance } from 'rpo-wasm';
 
-import { stateToKeplerian } from './elements';
+import { stateToMean } from './elements';
 import { callWasm } from './error';
 
 export type MissionCovarianceInput = {
@@ -29,7 +29,9 @@ export function computeMissionCovariance({
   maneuver,
   propagator,
 }: MissionCovarianceInput): Result<MissionCovarianceReport, WasmError> {
-  return flatMap(stateToKeplerian(chief), (elements) =>
-    callWasm(() => compute_mission_covariance(mission, elements, navigation, maneuver, propagator)),
+  return flatMap(stateToMean(chief), (chiefMean) =>
+    callWasm(() =>
+      compute_mission_covariance(mission, chiefMean, navigation, maneuver, propagator),
+    ),
   );
 }

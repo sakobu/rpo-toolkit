@@ -382,7 +382,7 @@ mod tests {
     use crate::test_helpers::{
         damico_table21_case1_roe, damico_table21_chief, propagate_test_trajectory_at,
     };
-    use crate::types::{KeplerianElements, QuasiNonsingularROE};
+    use crate::types::{MeanElements, QuasiNonsingularROE};
     use hifitime::Epoch;
     use nalgebra::Vector3;
 
@@ -396,7 +396,7 @@ mod tests {
     /// motion, giving predictable geometry for testing.
     fn build_free_coast_leg(
         roe: &QuasiNonsingularROE,
-        chief: &KeplerianElements,
+        chief: &MeanElements,
         epoch: Epoch,
         tof_periods: f64,
         model: &PropagationModel,
@@ -445,7 +445,7 @@ mod tests {
     /// Build a single-leg free-coast mission.
     fn build_free_coast_mission(
         roe: &QuasiNonsingularROE,
-        chief: &KeplerianElements,
+        chief: &MeanElements,
         tof_periods: f64,
         model: &PropagationModel,
     ) -> WaypointMission {

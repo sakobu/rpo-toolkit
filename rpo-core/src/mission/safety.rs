@@ -27,7 +27,7 @@ use nalgebra::Vector3;
 use serde::{Deserialize, Serialize};
 
 use crate::propagation::propagator::PropagatedState;
-use crate::types::{KeplerianElements, QuasiNonsingularROE};
+use crate::types::{MeanElements, QuasiNonsingularROE};
 
 use super::config::SafetyConfig;
 use super::types::{OperationalSafety, PassiveSafety, SafetyMetrics};
@@ -99,7 +99,7 @@ pub struct EiSeparation {
 #[must_use]
 pub fn compute_ei_separation(
     roe: &QuasiNonsingularROE,
-    chief_mean: &KeplerianElements,
+    chief_mean: &MeanElements,
 ) -> EiSeparation {
     let sma = chief_mean.a_km;
 
@@ -245,7 +245,7 @@ pub fn assess_safety(metrics: &SafetyMetrics, config: &SafetyConfig) -> SafetyAs
 ///
 /// # Arguments
 /// * `roe` - Quasi-nonsingular ROE state
-/// * `chief` - Chief Keplerian elements (provides semi-major axis `a`)
+/// * `chief` - Chief mean elements (provides semi-major axis `a`)
 /// * `ric_position` - Relative position in RIC frame (km)
 ///
 /// # Invariants
@@ -254,7 +254,7 @@ pub fn assess_safety(metrics: &SafetyMetrics, config: &SafetyConfig) -> SafetyAs
 #[must_use]
 pub fn analyze_safety(
     roe: &QuasiNonsingularROE,
-    chief: &KeplerianElements,
+    chief: &MeanElements,
     ric_position: &Vector3<f64>,
 ) -> SafetyMetrics {
     let ei = compute_ei_separation(roe, chief);
@@ -738,7 +738,7 @@ mod tests {
     /// δex=d1, δiy=d2 → dot product = d1·0 + 0·d2 = 0.
     #[test]
     fn damico_eq222_perpendicular_unequal_gives_zero() {
-        let chief = KeplerianElements {
+        let chief = MeanElements {
             a_km: 6892.945,
             e: 0.001,
             i_rad: 97.44_f64.to_radians(),

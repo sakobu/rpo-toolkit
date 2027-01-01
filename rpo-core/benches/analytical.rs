@@ -7,7 +7,7 @@ use criterion::{criterion_group, criterion_main, Criterion};
 use hifitime::Epoch;
 use nalgebra::Vector3;
 
-use rpo_core::elements::{keplerian_to_state, roe_to_ric, state_to_keplerian};
+use rpo_core::elements::{mean_to_state, roe_to_ric, state_to_mean};
 use rpo_core::mission::{
     analyze_safety, assess_cola, classify_separation, compute_ei_separation, compute_free_drift,
     compute_mission_eclipse, compute_transfer_eclipse, find_closest_approaches,
@@ -16,14 +16,14 @@ use rpo_core::mission::{
 };
 use rpo_core::propagation::lambert::{LambertTransfer, TransferDirection};
 use rpo_core::propagation::{DragConfig, PropagationModel};
-use rpo_core::types::{DepartureState, KeplerianElements, QuasiNonsingularROE, StateVector};
+use rpo_core::types::{DepartureState, MeanElements, QuasiNonsingularROE, StateVector};
 
 // ---------------------------------------------------------------------------
 // Inline fixtures (ISS-like chief, ~200 m deputy offset)
 // ---------------------------------------------------------------------------
 
-fn iss_chief() -> KeplerianElements {
-    KeplerianElements {
+fn iss_chief() -> MeanElements {
+    MeanElements {
         a_km: 6786.0,
         e: 0.0001,
         i_rad: 51.6_f64.to_radians(),
@@ -37,7 +37,7 @@ fn epoch() -> Epoch {
     Epoch::from_gregorian_utc_hms(2024, 1, 1, 0, 0, 0)
 }
 
-fn small_roe(chief: &KeplerianElements) -> QuasiNonsingularROE {
+fn small_roe(chief: &MeanElements) -> QuasiNonsingularROE {
     QuasiNonsingularROE {
         da: 1.0 / chief.a_km,
         dlambda: 0.001,
@@ -48,7 +48,7 @@ fn small_roe(chief: &KeplerianElements) -> QuasiNonsingularROE {
     }
 }
 
-fn departure(chief: &KeplerianElements) -> DepartureState {
+fn departure(chief: &MeanElements) -> DepartureState {
     DepartureState {
         roe: small_roe(chief),
         chief: *chief,
@@ -63,7 +63,7 @@ fn departure(chief: &KeplerianElements) -> DepartureState {
 fn bench_classify_separation(c: &mut Criterion) {
     let chief = iss_chief();
     let ep = epoch();
-    let chief_sv = keplerian_to_state(&chief, ep).unwrap();
+    let chief_sv = mean_to_state(&chief, ep).unwrap();
 
     // Deputy ~200 m in-track offset
     let deputy_sv = StateVector {
@@ -270,14 +270,14 @@ fn bench_compute_free_drift(c: &mut Criterion) {
 fn bench_keplerian_conversions(c: &mut Criterion) {
     let chief = iss_chief();
     let ep = epoch();
-    let sv = keplerian_to_state(&chief, ep).unwrap();
+    let sv = mean_to_state(&chief, ep).unwrap();
 
-    c.bench_function("keplerian_to_state", |b| {
-        b.iter(|| keplerian_to_state(&chief, ep));
+    c.bench_function("mean_to_state", |b| {
+        b.iter(|| mean_to_state(&chief, ep));
     });
 
-    c.bench_function("state_to_keplerian", |b| {
-        b.iter(|| state_to_keplerian(&sv));
+    c.bench_function("state_to_mean", |b| {
+        b.iter(|| state_to_mean(&sv));
     });
 }
 
@@ -310,11 +310,11 @@ fn bench_compute_mission_eclipse(c: &mut Criterion) {
 fn bench_compute_transfer_eclipse(c: &mut Criterion) {
     let chief = iss_chief();
     let ep = epoch();
-    let chief_sv = keplerian_to_state(&chief, ep).unwrap();
+    let chief_sv = mean_to_state(&chief, ep).unwrap();
 
     // Synthetic Lambert transfer: deputy ~5 km ahead, 1-orbit TOF
     let period = chief.period().unwrap();
-    let arrival_sv = keplerian_to_state(&chief, ep + hifitime::Duration::from_seconds(period))
+    let arrival_sv = mean_to_state(&chief, ep + hifitime::Duration::from_seconds(period))
         .unwrap();
     let departure_sv = StateVector {
         epoch: ep,
