@@ -5,15 +5,25 @@ import { useShallow } from 'zustand/react/shallow';
 
 import { PRESETS, type SpacecraftConfig } from '@/domain/spacecraft';
 import { loadedVector, useConfig } from '@/stores/configuration';
-import { selectTransfer, usePlanner } from '@/stores/planner';
+import { planVerdict, selectTransfer, usePlanner } from '@/stores/planner';
 import type { Vec3 } from '@/viewport3d/types';
 
 import CelestialIndicator from './CelestialIndicator';
 import { CELESTIAL_TINTS, ORBIT_CONTROLS } from './constants';
 import Grid from './Grid';
+import KeepOutSphere from './KeepOutSphere';
+import PlacementPlane from './PlacementPlane';
+import PlannedTrajectory from './PlannedTrajectory';
 import RICAxes from './RICAxes';
-import { computeCelestialDirsRic, computeDeputyPositionRicM, computeScale } from './scene';
+import {
+  computeCelestialDirsRic,
+  computeDeputyPositionRicM,
+  computePlanGeometry,
+  computeScale,
+  ricKmToM,
+} from './scene';
 import VehicleMesh from './VehicleMesh';
+import WaypointMarkers from './WaypointMarkers';
 
 const CHIEF_ORIGIN_RIC_M: Vec3 = [0, 0, 0];
 
@@ -32,6 +42,14 @@ export default function ProximityViewport() {
     })),
   );
   const transfer = usePlanner(selectTransfer);
+  const { plan, waypoints, keepOutKm, canPlace } = usePlanner(
+    useShallow((s) => ({
+      plan: s.missionPlan,
+      waypoints: s.waypoints,
+      keepOutKm: s.safetyConfig.min_distance_3d_km,
+      canPlace: s.phases.px.state === 'active',
+    })),
+  );
 
   // Post-Lambert, render the perch (arrival) geometry. Before Accept (or in
   // the direct-to-proximity branch where no Lambert runs), fall back to the
@@ -43,7 +61,21 @@ export default function ProximityViewport() {
     () => computeDeputyPositionRicM(chiefVector, deputyVector),
     [chiefVector, deputyVector],
   );
-  const scale = useMemo(() => computeScale(deputyRicM), [deputyRicM]);
+  const waypointsRicM = useMemo(
+    () => waypoints.map((w) => ({ id: w.id, positionRicM: ricKmToM(w.position_ric_km) })),
+    [waypoints],
+  );
+  const geometry = useMemo(() => computePlanGeometry(plan), [plan]);
+  const verdict = useMemo(() => planVerdict(plan), [plan]);
+  const scale = useMemo(
+    () =>
+      computeScale([
+        ...(deputyRicM ? [deputyRicM] : []),
+        ...waypointsRicM.map((w) => w.positionRicM),
+        ...geometry.legPathsRicM.flat(),
+      ]),
+    [deputyRicM, waypointsRicM, geometry],
+  );
   const celestials = useMemo(() => computeCelestialDirsRic(chiefVector), [chiefVector]);
 
   return (
@@ -84,6 +116,21 @@ export default function ProximityViewport() {
             scale={scale.spacecraftScale}
             labelFontSizeM={scale.labelFontSizeM}
           />
+        )}
+
+        {canPlace && <PlacementPlane sizeM={scale.extentM} sectionM={scale.sectionM} />}
+        <PlannedTrajectory
+          geometry={geometry}
+          closest={verdict?.closest ?? null}
+          sectionM={scale.sectionM}
+        />
+        <WaypointMarkers
+          waypoints={waypointsRicM}
+          sectionM={scale.sectionM}
+          labelFontSizeM={scale.labelFontSizeM}
+        />
+        {waypoints.length > 0 && (
+          <KeepOutSphere radiusM={keepOutKm * 1000} violated={verdict?.keepOutViolated ?? false} />
         )}
 
         {celestials.earth && (

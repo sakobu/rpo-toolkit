@@ -1,8 +1,10 @@
 import { match, type Result } from '@railway-ts/pipelines/result';
 
-import type { WasmError } from 'rpo-wasm';
+import type { PropagatedState, WasmError } from 'rpo-wasm';
 
+import type { MissionPlan } from '@/domain/missionPlan';
 import type { StateVectorInput } from '@/domain/stateVector';
+import { vectorMag } from '@/utils/math';
 import type { Vec3 } from '@/viewport3d/types';
 import { moonPositionEciKm, sunPositionEciKm } from '@/wasm/ephemeris';
 import { eciToRicDcm, eciToRicRelativeState } from '@/wasm/ric';
@@ -37,8 +39,51 @@ export function computeDeputyPositionRicM(
   });
 }
 
-export function computeScale(deputyRicM: Vec3 | null): ProximityScale {
-  return deputyRicM ? pickScale(deputyDMaxM(deputyRicM)) : fallbackScale();
+/// Frame every point of interest: the deputy, the waypoints and the planned path.
+export function computeScale(pointsRicM: readonly Vec3[]): ProximityScale {
+  if (pointsRicM.length === 0) return fallbackScale();
+  return pickScale(pointsRicM.reduce((max, p) => Math.max(max, deputyDMaxM(p)), 0));
+}
+
+export function ricKmToM([r, i, c]: Vec3): Vec3 {
+  return [r * KM_TO_M, i * KM_TO_M, c * KM_TO_M];
+}
+
+export type BurnArrow = { positionRicM: Vec3; directionRic: Vec3 };
+
+export type PlanGeometry = {
+  legPathsRicM: Vec3[][];
+  abortPathsRicM: Vec3[][];
+  burns: BurnArrow[];
+};
+
+const EMPTY_PLAN_GEOMETRY: PlanGeometry = { legPathsRicM: [], abortPathsRicM: [], burns: [] };
+
+function toBurnArrow(positionRicKm: Vec3, dvRicKmS: Vec3): BurnArrow[] {
+  const magnitude = vectorMag(dvRicKmS);
+  if (magnitude === 0) return [];
+  const [r, i, c] = dvRicKmS;
+  return [
+    {
+      positionRicM: ricKmToM(positionRicKm),
+      directionRic: [r / magnitude, i / magnitude, c / magnitude],
+    },
+  ];
+}
+
+export function computePlanGeometry(plan: MissionPlan): PlanGeometry {
+  if (plan.status !== 'ok') return EMPTY_PLAN_GEOMETRY;
+  const { legs } = plan.slot.mission;
+  const toPath = (states: readonly PropagatedState[]): Vec3[] =>
+    states.map((s) => ricKmToM(s.ric.position_ric_km));
+  return {
+    legPathsRicM: legs.map((leg) => toPath(leg.trajectory)),
+    abortPathsRicM: (plan.safety.free_drift ?? []).map((drift) => toPath(drift.trajectory)),
+    burns: legs.flatMap((leg) => [
+      ...toBurnArrow(leg.from_position_ric_km, leg.departure_maneuver.dv_ric_km_s),
+      ...toBurnArrow(leg.to_position_ric_km, leg.arrival_maneuver.dv_ric_km_s),
+    ]),
+  };
 }
 
 // Earth direction is `-r_chief_eci` rotated into RIC. Sun and Moon use

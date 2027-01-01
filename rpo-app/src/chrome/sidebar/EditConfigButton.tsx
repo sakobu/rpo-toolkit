@@ -15,7 +15,9 @@ const TOOLTIP_WARN = 'Edit configuration — editing inputs will reset downstrea
 
 export function EditConfigButton({ variant = 'inline' }: EditConfigButtonProps) {
   const navigate = useNavigate();
-  const hasDownstreamToLose = usePlanner((s) => s.phases.xfr.state === 'done');
+  const hasDownstreamToLose = usePlanner(
+    (s) => s.phases.xfr.state === 'done' || s.waypoints.length > 0,
+  );
 
   const onClick = withBlur(() => {
     void navigate('/');

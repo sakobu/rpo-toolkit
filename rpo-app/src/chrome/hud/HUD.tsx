@@ -3,14 +3,14 @@ import { GripHorizontal } from 'lucide-react';
 
 import { HUD_WIDTH_CLASS } from '@/chrome/constants';
 import { ConnectionIndicator } from '@/chrome/hud/ConnectionIndicator';
+import { FarFieldReadout } from '@/chrome/hud/FarFieldReadout';
 import { HUDCollapsed } from '@/chrome/hud/HUDCollapsed';
+import { ProximityReadout } from '@/chrome/hud/ProximityReadout';
 import { PanelHeader } from '@/chrome/PanelHeader';
 import { useHotkey } from '@/hooks/useHotkey';
-import { type HudReadoutFrame, useUI } from '@/stores/ui';
+import { useUI } from '@/stores/ui';
 import { Caps } from '@/ui/Caps';
 import { Chip } from '@/ui/Chip';
-import { KV } from '@/ui/KV';
-import { SegControl } from '@/ui/SegControl';
 
 export function HUD() {
   const hud = useUI((s) => s.hud);
@@ -52,42 +52,5 @@ export function HUD() {
         )}
       </div>
     </aside>
-  );
-}
-
-function FarFieldReadout() {
-  return (
-    <div className="flex flex-col gap-2 font-mono text-[11px] text-text-dim">
-      <KV k="range to chief" v="—" />
-      <KV k="transfer elapsed" v="—" />
-      <KV k="Δv spent / total" v="— / —" />
-    </div>
-  );
-}
-
-function ProximityReadout({
-  frame,
-  onFrameChange,
-}: {
-  frame: HudReadoutFrame;
-  onFrameChange: (f: HudReadoutFrame) => void;
-}) {
-  return (
-    <div className="flex flex-col gap-2 font-mono text-[11px] text-text-dim">
-      <div className="flex items-center justify-between">
-        <Caps>frame</Caps>
-        <div className="flex gap-0.5 text-[9px]">
-          <SegControl active={frame === 'ric'} onClick={() => onFrameChange('ric')}>
-            RIC
-          </SegControl>
-          <SegControl active={frame === 'roe'} onClick={() => onFrameChange('roe')}>
-            ROE
-          </SegControl>
-        </div>
-      </div>
-      <KV k="range" v="—" />
-      <KV k="traveled" v="—" />
-      <KV k="min d3d" v="—" />
-    </div>
   );
 }
