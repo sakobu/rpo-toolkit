@@ -4,9 +4,11 @@ import { useShallow } from 'zustand/react/shallow';
 
 import type { MissionPlan, SafetyVerdict } from '@/domain/missionPlan';
 import { AnalysisPanel } from '@/features/analysis/AnalysisPanel';
+import { PropagatorSwitch } from '@/features/drag/PropagatorSwitch';
 import { PlanViewSwitch } from '@/features/safety/PlanViewSwitch';
 import {
   planVerdict,
+  selectIsAwaitingDrag,
   selectMissionSlot,
   selectProximityConfig,
   selectWaypointRequirements,
@@ -62,6 +64,7 @@ export function WaypointsPanel() {
   return (
     <div className="flex flex-col gap-2.5">
       <PlanViewSwitch />
+      <PropagatorSwitch chiefSmaKm={start?.departure.chief.a_km ?? null} />
       <div className="flex items-center justify-between">
         <Caps>waypoints</Caps>
         <div className="flex gap-1">
@@ -182,12 +185,17 @@ function AcceptPlanButton({
   keepOutViolated: boolean;
 }) {
   const acceptProximity = usePlanner((s) => s.acceptProximity);
-  const disabledReason = keepOutViolated ? 'trajectory enters the keep-out distance' : undefined;
+  const awaitingDrag = usePlanner(selectIsAwaitingDrag);
+  const disabledReason = keepOutViolated
+    ? 'trajectory enters the keep-out distance'
+    : awaitingDrag
+      ? 'wait for the drag estimate, or switch to J2'
+      : undefined;
   return (
     <button
       type="button"
       onClick={withBlur(acceptProximity)}
-      disabled={!ready || keepOutViolated}
+      disabled={!ready || keepOutViolated || awaitingDrag}
       title={disabledReason}
       className="mt-1 flex cursor-pointer items-center justify-center gap-1.5 rounded-xs border border-accent bg-accent-dim px-2 py-1.5 font-mono text-[10px] tracking-wider text-accent uppercase transition-colors hover:bg-accent/10 disabled:cursor-not-allowed disabled:border-border disabled:bg-surface-2 disabled:text-text-dim disabled:hover:bg-surface-2"
     >

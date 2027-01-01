@@ -5,6 +5,7 @@ import { shallow } from 'zustand/shallow';
 import { match } from '@railway-ts/pipelines/result';
 
 import type {
+  DragConfig,
   MissionConfig,
   MissionPhase,
   PerchGeometry,
@@ -87,6 +88,10 @@ export type PerchEnrichment =
 /// Which of the two transfers the rest of the mission is planned from.
 export type PlanView = 'baseline' | 'enriched';
 
+/// Dynamics the analytical plan is solved with. `j2_drag` takes effect once the
+/// server has estimated the drag rates; until then the plan stays on J2.
+export type PropagatorModel = 'j2' | 'j2_drag';
+
 type MissionSlice = {
   classification: Classification;
   // `null` until the user edits the threshold. Reads go through
@@ -99,7 +104,12 @@ type MissionSlice = {
   // the bottom of this file. Never set directly.
   perchEnrichment: PerchEnrichment;
   planView: PlanView;
+  propagatorModel: PropagatorModel;
+  // Written by the drag estimate store, `null` while there is no estimate.
+  dragRates: DragConfig | null;
   setPlanView: (view: PlanView) => void;
+  setPropagatorModel: (model: PropagatorModel) => void;
+  setDragRates: (rates: DragConfig | null) => void;
   setProximityConfig: (config: ProximityConfig) => void;
   setSafetyRequirements: (r: SafetyRequirements | null) => void;
   setTransfer: (transfer: TransferResult, perch: PerchGeometry) => void;
@@ -117,7 +127,7 @@ type PhaseSlice = {
 type WaypointSlice = {
   waypoints: readonly WaypointDraft[];
   safetyConfig: SafetyConfig;
-  // Derived from the waypoints, thresholds and mission start by the
+  // Derived from the waypoints, thresholds, dynamics and mission start by the
   // subscription at the bottom of this file. Never set directly.
   missionPlan: MissionPlan;
   addWaypoint: (positionRicKm: WaypointDraft['position_ric_km']) => void;
@@ -192,6 +202,16 @@ export function selectTransferSubSurface(s: PlannerState): TransferFeasibility |
   return feasibility?.kind === 'sub_surface' ? feasibility : null;
 }
 
+/// Drag rates the plan is solved with, or `null` when it is J2 only.
+const selectActiveDragRates = (
+  s: Pick<PlannerState, 'propagatorModel' | 'dragRates'>,
+): DragConfig | null => (s.propagatorModel === 'j2_drag' ? s.dragRates : null);
+
+/// True when J2 + drag is selected but the plan is still J2. Accepting now would
+/// let the plan change under the user once the estimate arrives.
+export const selectIsAwaitingDrag = (s: PlannerState): boolean =>
+  s.propagatorModel === 'j2_drag' && s.dragRates === null;
+
 /// Read the planned mission (or `null` when there are no waypoints, the plan
 /// failed, or the start state was reset). A new reference on every replan.
 export const selectMissionSlot = (s: PlannerState): MissionSlot | null =>
@@ -248,7 +268,17 @@ const createMissionSlice: StateCreator<
   transferSlot: null,
   perchEnrichment: NO_ENRICHMENT,
   planView: 'baseline',
+  propagatorModel: 'j2',
+  dragRates: null,
   setPlanView: (planView) => set({ planView }, false, 'setPlanView'),
+  setPropagatorModel: (propagatorModel) => set({ propagatorModel }, false, 'setPropagatorModel'),
+  setDragRates: (dragRates) => {
+    // A plan accepted on these rates has to be looked at again without them.
+    const { dragRates: previous, propagatorModel, phases, editPhase } = get();
+    if (dragRates === previous) return;
+    if (propagatorModel === 'j2_drag' && phases.px.state === 'done') editPhase('px');
+    set({ dragRates }, false, 'setDragRates');
+  },
   setProximityConfig: (config) => set({ proximityConfig: config }, false, 'setProximityConfig'),
   setSafetyRequirements: (r) => {
     // An enriched start moves with the requirements, so a plan accepted on it
@@ -279,7 +309,11 @@ const createPhaseSlice: StateCreator<
     // This also covers a transfer that was computed but never accepted, which
     // would otherwise survive a switch to a deputy already in proximity.
     const next = isProximity ? INITIAL_PROXIMITY : INITIAL_FAR_FIELD;
-    set({ phases: next, planView: 'baseline' }, false, 'initFromClassification');
+    set(
+      { phases: next, planView: 'baseline', propagatorModel: 'j2' },
+      false,
+      'initFromClassification',
+    );
     get().clearTransfer();
     get().clearWaypoints();
   },
@@ -481,9 +515,8 @@ usePlanner.subscribe(
 // store instead of a component because the sidebar, HUD and 3D view all read
 // it, and any of them can be unmounted.
 
-// Differential drag needs rates from the server's full-physics model, so the
-// in-browser plan is J2 only for now.
-const PROPAGATOR: PropagatorChoice = 'j2';
+const toPropagator = (drag: DragConfig | null): PropagatorChoice =>
+  drag === null ? 'j2' : { j2_drag: { drag } };
 
 function deriveMissionPlan(s: PlannerState): MissionPlan {
   if (s.waypoints.length === 0) return IDLE_PLAN;
@@ -492,12 +525,13 @@ function deriveMissionPlan(s: PlannerState): MissionPlan {
   if (start === null) return IDLE_PLAN;
 
   const config: MissionConfig = { safety: s.safetyConfig };
+  const propagator = toPropagator(selectActiveDragRates(s));
   return match(
     planMission({
       departure: start.departure,
       waypoints: s.waypoints.map(toWaypointInput),
       config,
-      propagator: PROPAGATOR,
+      propagator,
     }),
     {
       ok: ({ mission, safety }): MissionPlan => ({
@@ -505,7 +539,7 @@ function deriveMissionPlan(s: PlannerState): MissionPlan {
         slot: {
           mission,
           config,
-          propagator: PROPAGATOR,
+          propagator,
           chief: start.chief,
           deputy: start.deputy,
         },
@@ -518,7 +552,14 @@ function deriveMissionPlan(s: PlannerState): MissionPlan {
 
 usePlanner.subscribe(
   (s) =>
-    [s.waypoints, s.safetyConfig, selectTransfer(s), s.classification, s.phases.xfr.state] as const,
+    [
+      s.waypoints,
+      s.safetyConfig,
+      selectTransfer(s),
+      s.classification,
+      s.phases.xfr.state,
+      selectActiveDragRates(s),
+    ] as const,
   () =>
     usePlanner.setState(
       { missionPlan: deriveMissionPlan(usePlanner.getState()) },
