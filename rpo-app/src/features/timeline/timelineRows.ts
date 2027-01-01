@@ -1,6 +1,11 @@
 import type { ManeuverLeg } from 'rpo-wasm';
 
-import { legStartsS, type ShadowBand, type ShadowKind } from '@/domain/missionAnalysis';
+import {
+  avoidanceManeuvers,
+  legStartsS,
+  type ShadowBand,
+  type ShadowKind,
+} from '@/domain/missionAnalysis';
 import { legBurnsKmS } from '@/domain/missionPlan';
 import type { MissionAnalysis } from '@/stores/analysis';
 import { secondsBetween } from '@/utils/epoch';
@@ -90,13 +95,13 @@ function plannedBurns({ mission }: MissionAnalysis, starts: readonly number[]): 
 function avoidanceBurns({ avoidance, mission }: MissionAnalysis): Burn[] {
   if (avoidance.status === 'err') return [];
   const missionStart = mission.legs[0].departure_maneuver.epoch;
-  return avoidance.value.burns.usable.map((m) => {
+  return avoidanceManeuvers(avoidance.value.assessment).map((m) => {
     const atS = secondsBetween(missionStart, m.epoch);
     return {
       key: `avoid-${m.leg_index}`,
       atS,
       dvKmS: m.fuel_cost_km_s,
-      text: 'avoid',
+      text: 'suggested avoid',
       edge: 'top',
       color: 'bg-signal-go',
       title: `suggested avoidance on leg ${m.leg_index + 1}, ${formatDvKmS(m.fuel_cost_km_s)}, ${at(atS)}`,

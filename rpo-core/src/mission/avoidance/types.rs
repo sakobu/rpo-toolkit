@@ -41,14 +41,12 @@ pub(super) const COLA_MIN_ROE_MAGNITUDE: f64 = 1e-10;
 /// uncertainty.
 pub(super) const COLA_DOMINANCE_RATIO: f64 = 2.0;
 
+/// Angle below which a burn location counts as already reached (rad).
+/// Wrapping accumulates O(1e-15) rad; 1e-9 rad is about a microsecond in LEO.
+pub(super) const COLA_LOCATION_TOL_RAD: f64 = 1e-9;
+
 /// Number of trajectory samples for post-avoidance POCA verification.
 pub(super) const COLA_VERIFICATION_STEPS: usize = 200;
-
-/// Clamp factor for COLA burn time within a leg's TOF.
-/// When the computed burn location wraps past the leg boundary due to
-/// floating-point rounding, the burn time is clamped to this fraction
-/// of the leg TOF to keep it within bounds.
-pub(crate) const BURN_TIME_CLAMP_FRACTION: f64 = 0.99;
 
 // ---------------------------------------------------------------------------
 // Public types
@@ -93,7 +91,8 @@ pub struct AvoidanceManeuver {
     pub dv_ric_km_s: Vector3<f64>,
     /// Mean argument of latitude at burn (rad).
     pub maneuver_location_rad: f64,
-    /// POCA distance after avoidance (km), verified by re-propagation.
+    /// Closest distance on the rest of the leg after the burn (km), verified by
+    /// re-propagation. The burn comes before every pass that was too close.
     pub post_avoidance_poca_km: f64,
     /// Total fuel cost (km/s).
     pub fuel_cost_km_s: f64,
@@ -131,6 +130,12 @@ pub enum AvoidanceError {
         iterations: usize,
         /// Final residual distance (km).
         residual_km: f64,
+    },
+    /// The leg passes too close before any effective burn location comes up.
+    #[error("no burn location comes up before the pass at {first_pass_s:.0} s into the leg")]
+    NoBurnOpportunity {
+        /// Time of the first violating pass, from leg departure (s).
+        first_pass_s: f64,
     },
     /// ROE geometry is too small for meaningful correction direction.
     #[error("degenerate ROE geometry: |de| = {de_mag:.6e}, |di| = {di_mag:.6e}")]

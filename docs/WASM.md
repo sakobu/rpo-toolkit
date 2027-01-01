@@ -318,7 +318,7 @@ compute_avoidance(poca: ClosestApproach, roe: QuasiNonsingularROE, chief_mean: K
 
 `assess_cola` evaluates COLA threat level from pre-computed POCA data. The `poca` parameter accepts a plain `ClosestApproach[][]` array, deserialized internally via `serde_wasm_bindgen` -- see [JsValue Parameters](#jsvalue-parameters).
 
-`compute_avoidance` solves a single avoidance maneuver for a POCA violation using inverse GVE (Gauss Variational Equations). The `departure_epoch` is an ISO 8601 string parsed internally. ROE (Relative Orbital Elements) describes the deputy's relative orbit geometry.
+`compute_avoidance` solves a single avoidance maneuver for a POCA violation using inverse GVE (Gauss Variational Equations). The `departure_epoch` is an ISO 8601 string parsed internally. ROE (Relative Orbital Elements) describes the deputy's relative orbit geometry. The burn always comes before the first pass of the leg that is closer than the target. If neither of the two effective burn locations per orbit comes up in time, it throws, and `assess_cola` lists the leg under `skipped`.
 
 ```typescript
 // Full safety analysis

@@ -271,10 +271,11 @@ pub fn fmt_velocity_target(v: &nalgebra::Vector3<f64>) -> String {
 
 // ── COLA helpers ────────────────────────────────────────────────────────
 
-/// Compute total COLA Δv and burn count from avoidance maneuvers.
+/// Compute total COLA Δv and burn count from avoidance maneuvers, or `None`
+/// when there are none.
 #[must_use]
 pub fn cola_dv_summary(cola: Option<&[AvoidanceManeuver]>) -> Option<(f64, usize)> {
-    cola.map(|maneuvers| {
+    cola.filter(|maneuvers| !maneuvers.is_empty()).map(|maneuvers| {
         let total: f64 = maneuvers.iter().map(|m| m.fuel_cost_km_s).sum();
         (total, maneuvers.len())
     })
