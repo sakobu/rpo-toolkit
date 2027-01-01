@@ -1,5 +1,7 @@
 import { type ChangeEvent, useEffect, useState } from 'react';
 
+import { match } from '@railway-ts/pipelines/result';
+import { validate } from '@railway-ts/pipelines/schema';
 import { useForm } from '@railway-ts/use-form';
 
 import {
@@ -14,7 +16,7 @@ import {
   spacecraftSchema,
 } from '@/domain/spacecraft';
 import { type Vehicle, VEHICLE_LABELS } from '@/domain/vehicle';
-import { useConfig } from '@/stores/configuration';
+import { useConfig, type VehicleState } from '@/stores/configuration';
 import { FormField } from '@/ui/FormField';
 import { Input } from '@/ui/Input';
 import { Panel } from '@/ui/Panel';
@@ -43,6 +45,14 @@ function isPresetName(value: string): value is PresetName {
   return (PRESET_NAMES as readonly string[]).includes(value);
 }
 
+/// An edited number field holds text until the schema parses it, and the server
+/// rejects text. Store the parsed values.
+const toVehicleState = (values: SpacecraftConfig): VehicleState =>
+  match(validate(values, spacecraftSchema), {
+    ok: (parsed): VehicleState => ({ values: parsed, isValid: true }),
+    err: (): VehicleState => ({ values, isValid: false }),
+  });
+
 export function SpacecraftPanel({ vehicle }: SpacecraftPanelProps) {
   const [initialValues] = useState(() => initialConfig(vehicle));
   const form = useForm<SpacecraftConfig>(spacecraftSchema, {
@@ -66,8 +76,8 @@ export function SpacecraftPanel({ vehicle }: SpacecraftPanelProps) {
   const setter = vehicle === 'chief' ? setChiefConfig : setDeputyConfig;
 
   useEffect(() => {
-    setter({ values: form.values, isValid: form.isValid });
-  }, [form.values, form.isValid, setter]);
+    setter(toVehicleState(form.values));
+  }, [form.values, setter]);
 
   const handlePresetChange = (e: ChangeEvent<HTMLSelectElement>) => {
     const name = e.target.value;
