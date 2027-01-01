@@ -228,13 +228,12 @@ fn find_brackets(range_rates: &[f64]) -> Vec<Bracket> {
         // Grazing: grid point with near-zero range-rate.
         // Only emit when the previous point was NOT also grazing, to collapse
         // runs of constant-distance points into a single representative.
+        // A sign change into or out of this point is never bracketed below,
+        // because both of its ends must clear the tolerance.
         if range_rates[i].abs() < POCA_GRAZING_TOL_KM_S {
             let prev_was_grazing =
                 i > 0 && range_rates[i - 1].abs() < POCA_GRAZING_TOL_KM_S;
-            let already_bracketed = i > 0
-                && range_rates[i - 1] < 0.0
-                && range_rates[i] >= 0.0;
-            if !already_bracketed && !prev_was_grazing {
+            if !prev_was_grazing {
                 brackets.push(Bracket::Grazing { index: i });
             }
         }
@@ -512,6 +511,22 @@ mod tests {
     const POCA_DISTANCE_TOL_KM: f64 = 1e-6;
 
     // ── Test 1: Bounded circular motion (D'Amico Eq. 2.23) ──────────
+
+    /// A minimum that lands on a grid point leaves no sign change that clears
+    /// the tolerance on both sides, whichever sign the roundoff takes.
+    #[test]
+    fn minimum_on_grid_point_is_found_once() {
+        let approach = 1e3 * POCA_GRAZING_TOL_KM_S;
+        for residual in [-0.5, 0.0, 0.5] {
+            let rates = [-approach, residual * POCA_GRAZING_TOL_KM_S, approach];
+            let brackets = find_brackets(&rates);
+            assert!(
+                matches!(brackets[..], [Bracket::Grazing { index: 1 }]),
+                "residual {residual}: expected one grazing bracket at index 1, got {}",
+                brackets.len(),
+            );
+        }
+    }
 
     #[test]
     fn test_bounded_motion_poca() {
