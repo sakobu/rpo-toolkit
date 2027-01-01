@@ -3,8 +3,8 @@ import { useShallow } from 'zustand/react/shallow';
 import type { TransferResult } from 'rpo-wasm';
 
 import { type PlanView, usePlanner } from '@/stores/planner';
-import { Caps } from '@/ui/Caps';
 import { Chip } from '@/ui/Chip';
+import { Label } from '@/ui/Label';
 import { SegControl } from '@/ui/SegControl';
 import { formatDistanceKm, formatDvKmS } from '@/utils/format';
 
@@ -35,11 +35,11 @@ export function PlanViewSwitch() {
     return (
       <div className="flex flex-col gap-1 rounded-xs border border-border bg-surface-2 px-2 py-1.5">
         <div className="flex items-center justify-between">
-          <Caps>start perch</Caps>
+          <Label>Start perch</Label>
           <Chip tone="hold">fallback</Chip>
         </div>
-        <span className="font-mono text-xs text-signal-hold lowercase">
-          {`using the baseline perch. ${enrichment.message}`}
+        <span className="text-xs text-signal-hold">
+          {`Using the baseline perch. ${enrichment.message}`}
         </span>
       </div>
     );
@@ -54,7 +54,7 @@ export function PlanViewSwitch() {
   return (
     <div className="flex flex-col gap-1 rounded-xs border border-border bg-surface-2 px-2 py-1.5">
       <div className="flex items-center justify-between">
-        <Caps>start perch</Caps>
+        <Label>Start perch</Label>
         <div className="flex gap-0.5 text-xs">
           {PLAN_VIEWS.map((view) => (
             <SegControl
@@ -69,10 +69,10 @@ export function PlanViewSwitch() {
           ))}
         </div>
       </div>
-      <span className="font-mono text-xs leading-relaxed text-text-dim">
+      <span className="text-xs leading-relaxed text-text-dim">
         {planView === 'enriched'
-          ? `${formatDistanceKm(separation)} passive separation, ${ALIGNMENT_LABELS[alignment].toLowerCase()}. transfer ${formatDvKmS(transfers.enriched.lambert_dv_km_s)}, baseline ${formatDvKmS(transfers.baseline.lambert_dv_km_s)}.`
-          : 'requested perch, without the safety adjustment.'}
+          ? `${formatDistanceKm(separation)} passive separation, ${ALIGNMENT_LABELS[alignment].toLowerCase()}. Transfer ${formatDvKmS(transfers.enriched.lambert_dv_km_s)}, baseline ${formatDvKmS(transfers.baseline.lambert_dv_km_s)}.`
+          : 'Requested perch, without the safety adjustment.'}
       </span>
     </div>
   );

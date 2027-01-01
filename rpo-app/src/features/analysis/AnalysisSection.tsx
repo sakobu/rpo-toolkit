@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 
-import { Caps } from '@/ui/Caps';
+import { Label } from '@/ui/Label';
 import { SegControl } from '@/ui/SegControl';
 
 type AnalysisSectionProps = {
@@ -21,7 +21,7 @@ export function AnalysisSection({
     <details className="rounded-xs border border-border bg-surface-2 px-2 py-1.5">
       <summary className="cursor-pointer">
         <span className="inline-flex w-[calc(100%-1rem)] items-baseline justify-between gap-2 align-baseline">
-          <Caps>{title}</Caps>
+          <Label>{title}</Label>
           <span className={`font-mono text-xs ${headlineColor}`}>{headline}</span>
         </span>
       </summary>
@@ -41,10 +41,10 @@ export function OverlayToggle({
 }) {
   return (
     <div className="flex items-center justify-between">
-      <Caps>{label}</Caps>
+      <Label>{label}</Label>
       <div className="text-xs">
         <SegControl active={shown} onClick={onToggle}>
-          {shown ? 'shown' : 'hidden'}
+          {shown ? 'Shown' : 'Hidden'}
         </SegControl>
       </div>
     </div>
@@ -52,5 +52,5 @@ export function OverlayToggle({
 }
 
 export function Note({ children }: { children: ReactNode }) {
-  return <p className="font-mono text-xs leading-relaxed text-text-dim">{children}</p>;
+  return <p className="text-xs leading-relaxed text-text-dim">{children}</p>;
 }

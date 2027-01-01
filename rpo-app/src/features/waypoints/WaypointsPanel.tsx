@@ -17,7 +17,6 @@ import {
 import { STEP_PATHS } from '@/stores/steps';
 import { useMissionStart } from '@/stores/useMissionStart';
 import { ActionButton } from '@/ui/ActionButton';
-import { Caps } from '@/ui/Caps';
 import { InlineActionButton } from '@/ui/InlineActionButton';
 import { formatDurationShort, formatDvKmS } from '@/utils/format';
 import { relativePositionRicKm } from '@/wasm/ric';
@@ -47,6 +46,8 @@ export function WaypointsPanel() {
         clearWaypoints: s.clearWaypoints,
       })),
     );
+  const selectedId = usePlanner((s) => s.selectedWaypointId);
+  const selectWaypoint = usePlanner((s) => s.selectWaypoint);
   const slot = usePlanner(selectMissionSlot);
   const start = useMissionStart();
   const requirements = usePlanner(selectWaypointRequirements);
@@ -68,45 +69,43 @@ export function WaypointsPanel() {
       }
       footer={<PlanFooter plan={plan} accepted={accepted} />}
     >
-      {/* Disables every control inside once the plan is accepted. */}
-      <fieldset disabled={accepted} className="flex min-w-0 flex-col gap-3">
-        <div className="flex items-center justify-between">
-          <Caps>waypoints</Caps>
-          <div className="flex gap-1">
-            <InlineActionButton
-              icon={<Plus size={10} strokeWidth={1.75} />}
-              label="add"
-              onClick={handleAdd}
-              aria-label="add waypoint"
+      {waypoints.length > 0 ? (
+        <ol className="flex flex-col gap-1.5">
+          {waypoints.map((waypoint, index) => (
+            <WaypointCard
+              key={waypoint.id}
+              waypoint={waypoint}
+              number={index + 1}
+              expanded={waypoint.id === selectedId}
+              onToggle={() => selectWaypoint(waypoint.id === selectedId ? null : waypoint.id)}
+              locked={accepted}
+              leg={slot?.mission.legs[index] ?? null}
+              requirements={requirements}
+              onChange={(patch) => updateWaypoint(waypoint.id, patch)}
+              onRemove={() => removeWaypoint(waypoint.id)}
             />
-            {waypoints.length > 0 ? (
-              <InlineActionButton
-                label="× clear"
-                tone="abort"
-                onClick={clearWaypoints}
-                aria-label="clear all waypoints"
-              />
-            ) : null}
-          </div>
-        </div>
+          ))}
+        </ol>
+      ) : null}
+      <fieldset disabled={accepted} className="flex items-center justify-between">
+        <InlineActionButton
+          icon={<Plus size={12} strokeWidth={1.75} />}
+          label="Add waypoint"
+          onClick={handleAdd}
+        />
         {waypoints.length > 0 ? (
-          <ol className="flex flex-col gap-1.5">
-            {waypoints.map((waypoint, index) => (
-              <WaypointCard
-                key={waypoint.id}
-                waypoint={waypoint}
-                number={index + 1}
-                leg={slot?.mission.legs[index] ?? null}
-                requirements={requirements}
-                onChange={(patch) => updateWaypoint(waypoint.id, patch)}
-                onRemove={() => removeWaypoint(waypoint.id)}
-              />
-            ))}
-          </ol>
+          <InlineActionButton
+            label="Clear all"
+            tone="abort"
+            onClick={clearWaypoints}
+            aria-label="Clear all waypoints"
+          />
         ) : null}
-        <h3 className="border-t border-border pt-3 text-sm font-semibold text-text">
-          Applies to the whole plan
-        </h3>
+      </fieldset>
+      <h3 className="border-t border-border pt-3 text-sm font-semibold text-text">
+        Applies to the whole plan
+      </h3>
+      <fieldset disabled={accepted} className="flex min-w-0 flex-col gap-3">
         <MissionSafetyCard />
         <PlanViewSwitch />
         <PropagatorSwitch chiefSmaKm={start?.departure.chief.a_km ?? null} />

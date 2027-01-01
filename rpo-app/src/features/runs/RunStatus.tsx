@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { cancelRun, type RunKey, type RunState } from '@/stores/runs';
 import { Button } from '@/ui/Button';
 import { Callout } from '@/ui/Callout';
-import { Caps } from '@/ui/Caps';
+import { Label } from '@/ui/Label';
 import { withBlur } from '@/utils/blur';
 import { formatDurationShort } from '@/utils/format';
 import { useConnection } from '@/ws/connection';
@@ -26,16 +26,16 @@ function RunningStatus({ runKey, run }: { runKey: RunKey; run: Running }) {
   return (
     <div className="flex flex-col gap-1.5 rounded-xs border border-border bg-surface-2 px-2 py-2">
       <div className="flex items-center justify-between gap-2">
-        <Caps color="text-text-muted">
-          {run.cancelling ? 'cancelling' : (run.progress.detail ?? 'waiting for server')}
-        </Caps>
+        <Label color="text-text-muted">
+          {run.cancelling ? 'Cancelling' : (run.progress.detail ?? 'Waiting for server')}
+        </Label>
         <span className="font-mono text-xs text-text tabular-nums">
           {formatDurationShort(elapsed)}
         </span>
       </div>
       <div
         role="progressbar"
-        aria-label="run progress"
+        aria-label="Run progress"
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={percent}
@@ -47,9 +47,9 @@ function RunningStatus({ runKey, run }: { runKey: RunKey; run: Running }) {
         />
       </div>
       <div className="flex items-center justify-between">
-        <Caps color={slow ? 'text-signal-hold' : 'text-text-dim'}>
-          {slow ? 'no word from server for 60s' : `server stage ${percent}%`}
-        </Caps>
+        <Label color={slow ? 'text-signal-hold' : 'text-text-dim'}>
+          {slow ? 'No word from server for 60s' : `Server stage ${percent}%`}
+        </Label>
         <Button
           variant="ghost"
           disabled={run.cancelling}
@@ -72,13 +72,13 @@ export function RunStatus({ runKey, run }: { runKey: RunKey; run: RunState<unkno
       return (
         <Callout tone="abort">
           <div className="flex flex-col gap-1">
-            <span className="tracking-wider uppercase">run failed</span>
+            <span className="font-semibold">Run failed</span>
             <span className="text-xs break-words">{run.error.message}</span>
           </div>
         </Callout>
       );
     case 'cancelled':
-      return <Caps>run cancelled · no results</Caps>;
+      return <Label>Run cancelled · no results</Label>;
     case 'idle':
     case 'done':
       return null;

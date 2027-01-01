@@ -3,8 +3,8 @@ import { useShallow } from 'zustand/react/shallow';
 import { type DragEstimate, retryDragEstimate, useDragEstimate } from '@/stores/dragEstimate';
 import { type PropagatorModel, usePlanner } from '@/stores/planner';
 import { selectIsAnyRunning, useRuns } from '@/stores/runs';
-import { Caps } from '@/ui/Caps';
 import { InlineActionButton } from '@/ui/InlineActionButton';
+import { Label } from '@/ui/Label';
 import { SegControl } from '@/ui/SegControl';
 import { formatDistanceKm } from '@/utils/format';
 import { useConnection } from '@/ws/connection';
@@ -18,26 +18,26 @@ function useWaitReason(): string {
     (s) => s.connection.status === 'IDLE' || s.connection.status === 'BUSY',
   );
   const anyRunning = useRuns(selectIsAnyRunning);
-  if (!online) return 'drag estimate needs the server. start rpo-api.';
-  return anyRunning ? 'drag estimate continues after the current run.' : 'estimating drag.';
+  if (!online) return 'Drag estimate needs the server. Start rpo-api.';
+  return anyRunning ? 'Drag estimate continues after the current run.' : 'Estimating drag.';
 }
 
 function describe(estimate: DragEstimate, chiefSmaKm: number | null, waitReason: string): string {
   switch (estimate.status) {
     case 'idle':
-      return 'drag estimate needs a start state and valid spacecraft.';
+      return 'Drag estimate needs a start state and valid spacecraft.';
     case 'skipped':
-      return 'both spacecraft are the same. click edit above and change one to plan with drag.';
+      return 'Both spacecraft are the same. Change one in Setup to plan with drag.';
     case 'pending':
       return waitReason;
     case 'running':
-      return 'estimating drag. you can keep planning on j2.';
+      return 'Estimating drag. You can keep planning on J2.';
     case 'failed':
-      return `drag estimate failed. ${estimate.message}`;
+      return `Drag estimate failed. ${estimate.message}`;
     case 'ready':
       return chiefSmaKm === null
-        ? 'drag estimate ready.'
-        : `drag changes the relative semi-major axis by ${formatDistanceKm(estimate.rates.da_dot * chiefSmaKm * 3600)} per hour.`;
+        ? 'Drag estimate ready.'
+        : `Drag changes the relative semi-major axis by ${formatDistanceKm(estimate.rates.da_dot * chiefSmaKm * 3600)} per hour.`;
   }
 }
 
@@ -56,7 +56,7 @@ export function PropagatorSwitch({ chiefSmaKm }: { chiefSmaKm: number | null }) 
   return (
     <div className="flex flex-col gap-1 rounded-xs border border-border bg-surface-2 px-2 py-1.5">
       <div className="flex items-center justify-between">
-        <Caps>dynamics</Caps>
+        <Label>Dynamics</Label>
         <div className="flex gap-0.5 text-xs">
           {MODELS.map((option) => (
             <SegControl
@@ -73,11 +73,11 @@ export function PropagatorSwitch({ chiefSmaKm }: { chiefSmaKm: number | null }) 
       <div className="flex items-start justify-between gap-2">
         <span
           role="status"
-          className={`font-mono text-xs leading-relaxed lowercase ${failed ? 'text-signal-hold' : 'text-text-dim'}`}
+          className={`text-xs leading-relaxed ${failed ? 'text-signal-hold' : 'text-text-dim'}`}
         >
           {describe(estimate, chiefSmaKm, waitReason)}
         </span>
-        {failed ? <InlineActionButton label="retry" onClick={retryDragEstimate} /> : null}
+        {failed ? <InlineActionButton label="Retry" onClick={retryDragEstimate} /> : null}
       </div>
     </div>
   );

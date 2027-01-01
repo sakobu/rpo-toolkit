@@ -1,8 +1,8 @@
 import type { SafetyMetrics, TransferValidation, ValidationReport } from 'rpo-wasm';
 
 import { Callout } from '@/ui/Callout';
-import { Caps } from '@/ui/Caps';
 import { KV } from '@/ui/KV';
+import { Label } from '@/ui/Label';
 import { LineChart, type LinePoint } from '@/ui/LineChart';
 import { StatTable } from '@/ui/StatTable';
 import {
@@ -13,9 +13,9 @@ import {
 } from '@/utils/format';
 
 const SAFETY_ROWS: readonly { label: string; read: (s: SafetyMetrics) => number }[] = [
-  { label: 'min 3D', read: (s) => s.operational.min_distance_3d_km },
-  { label: 'min R/C', read: (s) => s.operational.min_rc_separation_km },
-  { label: 'min e/i', read: (s) => s.passive.min_ei_separation_km },
+  { label: 'Min 3D', read: (s) => s.operational.min_distance_3d_km },
+  { label: 'Min R/C', read: (s) => s.operational.min_rc_separation_km },
+  { label: 'Min e/i', read: (s) => s.passive.min_ei_separation_km },
 ];
 
 export function ValidationReportView({
@@ -36,25 +36,25 @@ export function ValidationReportView({
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-col gap-1 rounded-xs border border-border bg-surface-2 px-2 py-1.5">
-        <Caps>analytical vs full physics</Caps>
-        <KV k="max position error" v={formatDistanceKm(report.max_position_error_km)} />
-        <KV k="rms position error" v={formatDistanceKm(report.rms_position_error_km)} />
-        <KV k="max velocity error" v={formatVelocityErrorKmS(report.max_velocity_error_km_s)} />
-        <KV k="run time" v={formatDurationShort(elapsedMs / 1000)} />
+        <Label>Analytical vs full physics</Label>
+        <KV k="Max position error" v={formatDistanceKm(report.max_position_error_km)} />
+        <KV k="Rms position error" v={formatDistanceKm(report.rms_position_error_km)} />
+        <KV k="Max velocity error" v={formatVelocityErrorKmS(report.max_velocity_error_km_s)} />
+        <KV k="Run time" v={formatDurationShort(elapsedMs / 1000)} />
       </div>
       {report.transfer ? <TransferArrival result={report.transfer} /> : null}
       <LineChart
-        title="position error"
+        title="Position error"
         series={[{ label: 'error', color: 'var(--color-viz-analytical)', points: errorPoints }]}
         markers={legBoundaries}
         formatX={formatDurationShort}
         formatY={formatDistanceKm}
       />
       <StatTable
-        caption="position error by leg"
+        caption="Position error by leg"
         columns={['max', 'mean', 'rms']}
         rows={(report.leg_summaries ?? []).map((leg, i) => ({
-          label: `leg ${i + 1}`,
+          label: `Leg ${i + 1}`,
           cells: [
             formatDistanceKm(leg.max_position_error_km),
             formatDistanceKm(leg.mean_position_error_km),
@@ -63,8 +63,8 @@ export function ValidationReportView({
         }))}
       />
       <StatTable
-        caption="separation"
-        columns={['analytical', 'full physics']}
+        caption="Separation"
+        columns={['Analytical', 'Full physics']}
         rows={SAFETY_ROWS.map(({ label, read }) => ({
           label,
           cells: [
@@ -75,14 +75,14 @@ export function ValidationReportView({
       />
       {eclipse ? (
         <div className="flex flex-col gap-1 rounded-xs border border-border bg-surface-2 px-2 py-1.5">
-          <Caps>eclipse model vs ephemeris</Caps>
+          <Label>Eclipse model vs ephemeris</Label>
           <KV
-            k="max sun direction error"
+            k="Max sun direction error"
             v={`${formatNumber((eclipse.max_sun_direction_error_rad * 180) / Math.PI, 3)}°`}
           />
-          <KV k="max entry/exit error" v={`${formatNumber(eclipse.max_timing_error_s, 1)} s`} />
+          <KV k="Max entry/exit error" v={`${formatNumber(eclipse.max_timing_error_s, 1)} s`} />
           <KV
-            k="intervals matched"
+            k="Intervals matched"
             v={`${eclipse.matched_interval_count} of ${eclipse.matched_interval_count + eclipse.unmatched_interval_count}`}
           />
         </div>
@@ -108,13 +108,13 @@ function TransferArrival({ result }: { result: TransferValidation }) {
   return (
     <div className="flex flex-col gap-1.5">
       <div className="flex flex-col gap-1 rounded-xs border border-border bg-surface-2 px-2 py-1.5">
-        <Caps>transfer arrival at perch</Caps>
-        <KV k="position error" v={formatDistanceKm(result.position_error_km)} />
-        <KV k="velocity error" v={formatVelocityErrorKmS(result.velocity_error_km_s)} />
+        <Label>Transfer arrival at perch</Label>
+        <KV k="Position error" v={formatDistanceKm(result.position_error_km)} />
+        <KV k="Velocity error" v={formatVelocityErrorKmS(result.velocity_error_km_s)} />
       </div>
       <StatTable
-        caption="arrival position"
-        columns={['plan', 'full physics']}
+        caption="Arrival position"
+        columns={['Plan', 'Full physics']}
         rows={RIC_AXES.map((label, i) => ({
           label,
           cells: [

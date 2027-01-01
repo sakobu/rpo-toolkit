@@ -57,7 +57,7 @@ export function StepBar() {
       <h1 className="text-base font-semibold tracking-tight whitespace-nowrap text-text">
         RPO Toolkit
       </h1>
-      <nav aria-label="mission steps" className="flex flex-1 items-center gap-1">
+      <nav aria-label="Mission steps" className="flex flex-1 items-center gap-1">
         {STEPS.map((step, index) => {
           const progress = stepProgress(planner, runs, step);
           const blocker = stepBlocker(planner, step);
@@ -66,7 +66,7 @@ export function StepBar() {
               <StepBadge progress={progress} number={index + 1} />
               {STEP_TITLES[step]}
               {progress === 'skipped' ? (
-                <span className="text-xs font-normal text-text-dim">not needed</span>
+                <span className="text-xs font-normal text-text-dim">Not needed</span>
               ) : null}
             </>
           );
@@ -114,7 +114,7 @@ function StepBadge({ progress, number }: { progress: Progress; number: number })
 function StepMark({ progress, number }: { progress: Progress; number: number }) {
   switch (progress) {
     case 'done':
-      return <Check size={12} strokeWidth={2.5} aria-label="done" />;
+      return <Check size={12} strokeWidth={2.5} aria-label="Done" />;
     case 'skipped':
       return <Minus size={12} strokeWidth={2} aria-hidden />;
     case 'running':

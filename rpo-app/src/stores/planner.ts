@@ -118,11 +118,14 @@ type PhaseSlice = {
 
 type WaypointSlice = {
   waypoints: readonly WaypointDraft[];
+  /// The waypoint shown with its inputs. The others are listed as one line each.
+  selectedWaypointId: number | null;
   safetyConfig: SafetyConfig;
   // Derived from the waypoints, thresholds, dynamics and mission start by the
   // subscription at the bottom of this file. Never set directly.
   missionPlan: MissionPlan;
   addWaypoint: (positionRicKm: WaypointDraft['position_ric_km']) => void;
+  selectWaypoint: (id: number | null) => void;
   updateWaypoint: (id: number, patch: WaypointPatch) => void;
   removeWaypoint: (id: number) => void;
   clearWaypoints: () => void;
@@ -383,25 +386,26 @@ const createWaypointSlice: StateCreator<
   WaypointSlice
 > = (set, get) => ({
   waypoints: [],
+  selectedWaypointId: null,
   safetyConfig: DEFAULT_SAFETY_CONFIG,
   missionPlan: IDLE_PLAN,
   addWaypoint: (positionRicKm) =>
     set(
-      (s) => ({
-        waypoints: [
-          ...s.waypoints,
-          {
-            id: Math.max(0, ...s.waypoints.map((w) => w.id)) + 1,
-            position_ric_km: positionRicKm,
-            arrival: 'transit',
-            tof_s: null,
-            alternative_dismissed: false,
-          },
-        ],
-      }),
+      (s) => {
+        const id = Math.max(0, ...s.waypoints.map((w) => w.id)) + 1;
+        const added: WaypointDraft = {
+          id,
+          position_ric_km: positionRicKm,
+          arrival: 'transit',
+          tof_s: null,
+          alternative_dismissed: false,
+        };
+        return { waypoints: [...s.waypoints, added], selectedWaypointId: id };
+      },
       false,
       'addWaypoint',
     ),
+  selectWaypoint: (id) => set({ selectedWaypointId: id }, false, 'selectWaypoint'),
   updateWaypoint: (id, patch) =>
     set(
       (s) => ({ waypoints: s.waypoints.map((w) => (w.id === id ? patchWaypoint(w, patch) : w)) }),
@@ -410,7 +414,7 @@ const createWaypointSlice: StateCreator<
     ),
   removeWaypoint: (id) =>
     set((s) => ({ waypoints: s.waypoints.filter((w) => w.id !== id) }), false, 'removeWaypoint'),
-  clearWaypoints: () => set({ waypoints: [] }, false, 'clearWaypoints'),
+  clearWaypoints: () => set({ waypoints: [], selectedWaypointId: null }, false, 'clearWaypoints'),
   setSafetyConfig: (patch) => {
     const { safetyConfig: previous, safetyRequirements, phases, editPhase } = get();
     const safetyConfig = { ...previous, ...patch };

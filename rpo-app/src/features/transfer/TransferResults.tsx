@@ -21,8 +21,8 @@ export function TransferResults() {
   return (
     <SidePanel title="Transfer cost">
       <div className="flex flex-col gap-1 rounded-xs border border-border bg-surface-2 px-2 py-1.5">
-        <KV k="range to chief" v={formatDistanceKm(separationKm)} />
-        <KV k="transfer time" v={tof === undefined ? '—' : formatDurationShort(tof)} />
+        <KV k="Range to chief" v={formatDistanceKm(separationKm)} />
+        <KV k="Transfer time" v={tof === undefined ? '—' : formatDurationShort(tof)} />
       </div>
       <DeltaVReadout />
     </SidePanel>

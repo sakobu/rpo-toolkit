@@ -19,7 +19,7 @@ type ChipProps = {
 export function Chip({ tone = 'muted', children }: ChipProps) {
   return (
     <span
-      className={`inline-flex items-center rounded-xs border px-1.5 py-0.5 font-mono text-xs tracking-wider uppercase ${TONE_CLASSES[tone]}`}
+      className={`inline-flex items-center rounded-xs border px-1.5 py-0.5 text-xs ${TONE_CLASSES[tone]}`}
     >
       {children}
     </span>

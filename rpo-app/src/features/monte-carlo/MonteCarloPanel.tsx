@@ -8,9 +8,9 @@ import { useRunReadiness } from '@/features/runs/useRunReadiness';
 import { readFormDraft, useSaveFormDraft } from '@/stores/formDrafts';
 import { trackRun, useRuns } from '@/stores/runs';
 import { ActionButton } from '@/ui/ActionButton';
-import { Caps } from '@/ui/Caps';
 import { FormField } from '@/ui/FormField';
 import { Input } from '@/ui/Input';
+import { Label } from '@/ui/Label';
 import { SegControl } from '@/ui/SegControl';
 import { send } from '@/ws/client';
 import { nextRequestId } from '@/ws/wsProtocol';
@@ -95,7 +95,7 @@ export function MonteCarloPanel() {
           ))}
         </div>
         <div className="grid grid-cols-2 items-end gap-1.5">{MC_RUN_FIELDS.map(renderField)}</div>
-        <Caps>dispersions (1 sigma)</Caps>
+        <Label>Dispersions (1 sigma)</Label>
         <div className="grid grid-cols-2 items-end gap-1.5">{MC_SIGMA_FIELDS.map(renderField)}</div>
       </form>
       <RunStatus runKey="mc" run={run} />

@@ -11,8 +11,8 @@ export const ARRIVAL_LABELS: Record<ArrivalMode, string> = {
 };
 
 export const ARRIVAL_HINTS: Record<ArrivalMode, string> = {
-  transit: 'arrive with the cheapest velocity for this position',
-  hold: 'arrive with zero relative velocity',
+  transit: 'Arrive with the cheapest velocity for this position',
+  hold: 'Arrive with zero relative velocity',
 };
 
 /// Arrive with a chosen velocity, taken from an accepted safe alternative. Only

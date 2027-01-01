@@ -1,7 +1,7 @@
 import { type PointerEvent, type ReactNode, useId, useMemo, useState } from 'react';
 
 import { useAnalysis } from '@/stores/analysis';
-import { Caps } from '@/ui/Caps';
+import { Label } from '@/ui/Label';
 import { formatDurationShort } from '@/utils/format';
 
 import { PlayheadLine, PlayheadSlider } from './Playhead';
@@ -24,13 +24,13 @@ const TRACK_LEFT_CLASS = 'left-44';
 export function MissionTimeline() {
   const analysis = useAnalysis((s) => s.analysis);
   const rows = useMemo(() => (analysis ? timelineRows(analysis) : []), [analysis]);
-  if (analysis === null) return <p>add a waypoint to see the plan on a timeline.</p>;
+  if (analysis === null) return <p>Add a waypoint to see the plan on a timeline.</p>;
   const totalS = analysis.mission.total_duration_s;
 
   return (
     <div className="flex flex-col gap-1.5">
       <div className="relative flex flex-col gap-1.5">
-        <Track label="playhead" className="h-5 bg-surface-3">
+        <Track label="Playhead" className="h-5 bg-surface-3">
           <PlayheadSlider totalS={totalS} />
         </Track>
         {rows.map((row) => (
@@ -47,8 +47,8 @@ export function MissionTimeline() {
           ))}
         </div>
         <ul className="mt-1 flex gap-4 text-xs text-text-muted">
-          <LegendItem swatch={SHADOW_COLORS.umbra} label="umbra" />
-          <LegendItem swatch={SHADOW_COLORS.penumbra} label="penumbra" />
+          <LegendItem swatch={SHADOW_COLORS.umbra} label="Umbra" />
+          <LegendItem swatch={SHADOW_COLORS.penumbra} label="Penumbra" />
         </ul>
       </Track>
     </div>
@@ -92,7 +92,7 @@ function Track({
   return (
     <div className="flex items-center">
       <div className={`${LABEL_WIDTH_CLASS} flex shrink-0 flex-col`}>
-        {label ? <Caps>{label}</Caps> : null}
+        {label ? <Label>{label}</Label> : null}
         {value ? <span className="text-xs text-text">{value}</span> : null}
       </div>
       <div className={`relative flex-1 rounded-xs ${className}`}>{children}</div>

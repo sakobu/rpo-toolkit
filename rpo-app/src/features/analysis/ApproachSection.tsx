@@ -30,12 +30,12 @@ export function ApproachSection({ approaches, keepOutKm }: Props) {
   );
   return (
     <AnalysisSection
-      title="closest approach"
+      title="Closest approach"
       headline={formatDistanceKm(minimum?.distanceKm)}
       headlineColor={minimum && minimum.distanceKm < keepOutKm ? 'text-signal-abort' : 'text-text'}
     >
-      <LegTable columns={['leg', 'range', 'into leg']} rows={rows} />
-      <LegTable columns={['leg', 'R (m)', 'I (m)', 'C (m)']} rows={positions} />
+      <LegTable columns={['Leg', 'Range', 'Into leg']} rows={rows} />
+      <LegTable columns={['Leg', 'R (m)', 'I (m)', 'C (m)']} rows={positions} />
       <Note>* closest point of the whole plan</Note>
     </AnalysisSection>
   );

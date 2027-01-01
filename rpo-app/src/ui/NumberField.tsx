@@ -3,9 +3,9 @@ import { type ChangeEvent, useState } from 'react';
 import { match } from '@railway-ts/pipelines/result';
 import { validate, type Validator } from '@railway-ts/pipelines/schema';
 
-import { Caps } from './Caps';
 import { FieldErrorContext } from './FieldErrorContext';
 import { Input } from './Input';
+import { Label } from './Label';
 
 type NumberFieldProps = {
   id: string;
@@ -64,7 +64,7 @@ export function NumberField({
         }
       >
         <label htmlFor={id}>
-          <Caps>{label}</Caps>
+          <Label>{label}</Label>
         </label>
         <FieldErrorContext value={error}>
           <Input

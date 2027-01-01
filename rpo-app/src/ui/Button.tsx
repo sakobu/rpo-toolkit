@@ -8,7 +8,7 @@ type ButtonProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'type'> & {
   ref?: Ref<HTMLButtonElement>;
 };
 
-const BASE = 'duration-fast font-mono text-xs tracking-wider uppercase transition-colors';
+const BASE = 'duration-fast text-xs transition-colors';
 
 const VARIANT_CLASSES: Record<ButtonVariant, { enabled: string; disabled: string }> = {
   primary: {

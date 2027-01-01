@@ -19,11 +19,11 @@ export function LoadedPreview({ slot, onClear }: LoadedPreviewProps) {
         </Button>
       </div>
       <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 font-mono text-xs">
-        <dt className="text-text-dim uppercase">epoch</dt>
+        <dt className="text-text-muted">Epoch</dt>
         <dd className="text-text">{vector.epoch}</dd>
-        <dt className="text-text-dim uppercase">r [km]</dt>
+        <dt className="text-text-muted">r [km]</dt>
         <dd className="text-text tabular-nums">{formatVec(vector.position_eci_km)}</dd>
-        <dt className="text-text-dim uppercase">v [km/s]</dt>
+        <dt className="text-text-muted">v [km/s]</dt>
         <dd className="text-text tabular-nums">{formatVec(vector.velocity_eci_km_s)}</dd>
       </dl>
     </div>

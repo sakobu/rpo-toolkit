@@ -18,13 +18,13 @@ export function MissedBurnSection({ missedBurns, keepOutKm }: Props) {
 
   return (
     <AnalysisSection
-      title="if a burn is missed"
+      title="If a burn is missed"
       headline={formatDistanceKm(worst?.distanceKm)}
       headlineColor={missedBurns.some(inside) ? 'text-signal-hold' : 'text-text'}
     >
-      <OverlayToggle label="free-drift paths" shown={showAbortPaths} onToggle={toggleAbortPaths} />
+      <OverlayToggle label="Free-drift paths" shown={showAbortPaths} onToggle={toggleAbortPaths} />
       <LegTable
-        columns={['burn', 'closest', 'min e/i', 'drift/orb']}
+        columns={['Burn', 'Closest', 'Min e/i', 'Drift/orb']}
         rows={missedBurns.map((m, i) => ({
           key: `burn-${i}`,
           cells: [

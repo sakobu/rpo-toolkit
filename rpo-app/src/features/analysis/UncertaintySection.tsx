@@ -41,7 +41,7 @@ export function UncertaintySection({ uncertainty, mission }: Props) {
 
   if (uncertainty.status === 'err') {
     return (
-      <AnalysisSection title="uncertainty" headline="unavailable" headlineColor="text-signal-hold">
+      <AnalysisSection title="Uncertainty" headline="unavailable" headlineColor="text-signal-hold">
         <SigmaInputs />
         <Note>{uncertainty.message}</Note>
       </AnalysisSection>
@@ -50,7 +50,7 @@ export function UncertaintySection({ uncertainty, mission }: Props) {
   const { report, summary } = uncertainty.value;
   return (
     <AnalysisSection
-      title="uncertainty"
+      title="Uncertainty"
       headline={formatSigma(summary.minSigmaDistance)}
       headlineColor={sigmaColor(summary.minSigmaDistance)}
     >
@@ -63,7 +63,7 @@ export function UncertaintySection({ uncertainty, mission }: Props) {
       <SummaryReadout summary={summary} />
       <SpreadChart report={report} mission={mission} />
       <LegTable
-        columns={['leg', 'min distance', 'max 3σ']}
+        columns={['Leg', 'Min distance', 'Max 3σ']}
         rows={report.legs.map((leg, i) => ({
           key: `leg-${i}`,
           cells: [
@@ -106,15 +106,15 @@ function SummaryReadout({ summary }: { summary: UncertaintySummary }) {
   const { miss } = summary;
   return (
     <div className="flex flex-col gap-1">
-      <KV k="min sigma distance" v={formatSigma(summary.minSigmaDistance)} />
+      <KV k="Min sigma distance" v={formatSigma(summary.minSigmaDistance)} />
       {miss ? (
         <>
-          <KV k="planned miss" v={formatDistanceKm(miss.distanceKm)} />
+          <KV k="Planned miss" v={formatDistanceKm(miss.distanceKm)} />
           <KV k="3-sigma on miss" v={`± ${formatDistanceKm(miss.threeSigmaKm)}`} />
         </>
       ) : null}
-      <KV k="chance in keep-out" v={formatBound(summary.insideKeepOutBound)} />
-      <Note>upper bound at the worst single moment, not over the whole plan.</Note>
+      <KV k="Chance in keep-out" v={formatBound(summary.insideKeepOutBound)} />
+      <Note>Upper bound at the worst single moment, not over the whole plan.</Note>
     </div>
   );
 }

@@ -20,7 +20,7 @@ export function TimelineDock() {
 
   return (
     <aside
-      aria-label="timeline"
+      aria-label="Timeline"
       style={open ? { height } : undefined}
       className="z-30 flex shrink-0 flex-col border-t border-border bg-surface-1"
     >

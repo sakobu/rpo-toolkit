@@ -36,6 +36,8 @@ export default function WaypointMarkers({
   onDragEnd,
 }: Props) {
   const updateWaypoint = usePlanner((s) => s.updateWaypoint);
+  const selectedId = usePlanner((s) => s.selectedWaypointId);
+  const selectWaypoint = usePlanner((s) => s.selectWaypoint);
   const [hoveredId, setHoveredId] = useState<number | null>(null);
   const activeId = editable ? (draggingId ?? hoveredId) : null;
   useCursor(
@@ -46,7 +48,10 @@ export default function WaypointMarkers({
   const handlePointerDown = useWaypointDrag({
     viewPlane: plane,
     draggingId,
-    onDragStart,
+    onDragStart: (id) => {
+      selectWaypoint(id);
+      onDragStart(id);
+    },
     onDragEnd,
     onDrag: (id, positionRicM) => {
       const current = usePlanner.getState().waypoints.find((w) => w.id === id)?.position_ric_km;
@@ -63,7 +68,8 @@ export default function WaypointMarkers({
   return (
     <group>
       {waypoints.map(({ id, positionRicM }, index) => {
-        const color = id === activeId ? PLAN_COLORS.waypointActive : PLAN_COLORS.waypoint;
+        const color =
+          id === activeId || id === selectedId ? PLAN_COLORS.waypointActive : PLAN_COLORS.waypoint;
         return (
           <group key={id} position={ricToPosition(positionRicM)}>
             <Sphere args={[PLAN_MARKER_RATIOS.waypointRadius * sectionM, 16, 16]}>

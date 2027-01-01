@@ -39,10 +39,7 @@ export function FormField<TValues extends Record<string, unknown>>(props: FormFi
 
   return (
     <div className="flex flex-col gap-1">
-      <label
-        htmlFor={htmlFor}
-        className="text-xs font-medium tracking-wide text-text-muted uppercase"
-      >
+      <label htmlFor={htmlFor} className="text-xs text-text-muted">
         {label}
       </label>
       <FieldErrorContext value={error}>{children}</FieldErrorContext>

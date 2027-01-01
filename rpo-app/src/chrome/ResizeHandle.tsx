@@ -23,7 +23,7 @@ export function ResizeHandle({ initialHeight, minHeight, maxHeight, onResize }: 
       className={`flex h-3 shrink-0 cursor-ns-resize items-center justify-center border-b border-border ${
         isDragging ? 'bg-surface-3' : 'bg-surface-2 hover:bg-surface-3'
       }`}
-      aria-label="resize timeline"
+      aria-label="Resize timeline"
     >
       <GripHorizontal size={14} strokeWidth={1.5} className="text-text-dim" />
     </div>

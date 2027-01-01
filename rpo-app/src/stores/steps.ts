@@ -31,15 +31,15 @@ export function stepBlocker(
   step: Step,
 ): string | null {
   if (step === 'setup') return null;
-  if (classification.status !== 'ok') return 'load both states first';
+  if (classification.status !== 'ok') return 'Load both states first';
   switch (step) {
     case 'xfr':
-      return phases.xfr.state === 'skipped' ? 'not needed, already in proximity' : null;
+      return phases.xfr.state === 'skipped' ? 'Not needed, already in proximity' : null;
     case 'px':
-      return phases.px.state === 'locked' ? 'accept a transfer first' : null;
+      return phases.px.state === 'locked' ? 'Accept a transfer first' : null;
     case 'val':
     case 'mc':
-      return phases.px.state === 'done' ? null : 'accept a plan first';
+      return phases.px.state === 'done' ? null : 'Accept a plan first';
   }
 }
 
