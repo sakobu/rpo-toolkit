@@ -35,7 +35,7 @@ The J2 STM is independently validated against the per-component error bounds in 
 - `KOENIG_T4C1_DIX_BOUND_M = 9 m`
 - (full set in `rpo-nyx/tests/regression_tests.rs`)
 
-The regression test `koenig_table4_j2_stm_accuracy_case1` lives in `rpo-nyx/tests/regression_tests.rs` and runs as part of the ignored-by-default full-physics suite (needs ANISE kernels).
+The regression test `koenig_table4_j2_stm_accuracy_case1` lives in `rpo-nyx/tests/regression_tests.rs` and runs in the default suite (no ANISE kernels needed).
 
 ## Eclipse validation
 
