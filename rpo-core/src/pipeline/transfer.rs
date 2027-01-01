@@ -33,7 +33,8 @@ use super::types::{
 
 /// Plan a complete mission with Lambert transfer support.
 ///
-/// If the spacecraft are in proximity, computes the perch ROE directly. If
+/// If the spacecraft are in proximity, the plan starts from the deputy's own ROE
+/// and `perch` is not used: it only says where a transfer should end. If
 /// far-field, advances the chief to the arrival epoch with J2, derives a target
 /// orbit from the perch geometry, solves the two-body Lambert problem from the
 /// deputy to that target, and corrects the solution for J2.
@@ -68,17 +69,12 @@ pub fn plan_mission(
     let phase = classify_separation(chief, deputy, &config)?;
 
     match phase {
-        MissionPhase::Proximity { ref chief_elements, .. } => {
-            let chief_at_arrival = *chief_elements;
-            let perch_roe = perch_to_roe(perch, chief_elements)?;
-
-            Ok(MissionPlan {
-                phase,
-                transfer: None,
-                perch_roe,
-                chief_at_arrival,
-            })
-        }
+        MissionPhase::Proximity { roe, chief_elements, .. } => Ok(MissionPlan {
+            phase,
+            transfer: None,
+            perch_roe: roe,
+            chief_at_arrival: chief_elements,
+        }),
         MissionPhase::FarField { .. } => {
             // The perch is defined relative to where the chief really is at
             // arrival, so the chief is flown with J2 as well.
@@ -388,6 +384,7 @@ mod tests {
     use crate::elements::eci_ric_dcm::eci_to_ric_relative;
     use crate::elements::mean_osculating::mean_to_state;
     use crate::elements::roe::compute_roe;
+    use crate::elements::roe_to_ric::roe_to_ric;
     use crate::mission::config::MissionConfig;
     use crate::mission::errors::MissionError;
     use crate::mission::formation::safety_envelope::enrich_waypoint;
@@ -413,10 +410,6 @@ mod tests {
 
     /// Tolerance for the perch ROE→Keplerian→ROE roundtrip.
     const PERCH_ROE_ROUNDTRIP_TOL: f64 = 1e-10;
-    /// Tolerance for structural zeros (no arithmetic).
-    const STRUCTURAL_ZERO_TOL: f64 = 1e-15;
-    /// Tolerance for perch ROE expected-value comparison (single division).
-    const PERCH_ROE_EXPECTED_TOL: f64 = 1e-12;
     /// Tolerance for serde JSON roundtrip of ROE values.
     const SERDE_ROUNDTRIP_TOL: f64 = 1e-12;
     /// Minimum Δv difference (km/s) between 0-rev and 1-rev solutions.
@@ -479,6 +472,10 @@ mod tests {
     const PROXIMITY_SMA_OFFSET_KM: f64 = 1.0;
     /// Proximity in-track phase offset (rad).
     const PROXIMITY_PHASE_OFFSET_RAD: f64 = 0.01;
+
+    /// Largest offset between the planned start and the deputy (km): rounding of
+    /// the mean element conversion there and back, 1 cm.
+    const PROXIMITY_START_TOL_KM: f64 = 1e-5;
 
     /// Number of transfer-eclipse samples.
     const TRANSFER_ECLIPSE_SAMPLES: u32 = 200;
@@ -704,52 +701,39 @@ mod tests {
         );
     }
 
-    fn run_proximity_plan_mission(perch: &PerchGeometry) -> (MissionPlan, MeanElements) {
+    /// A deputy already in proximity is where it is: a perch only says where a
+    /// transfer should end, so it must not move the start of the plan.
+    #[test]
+    fn proximity_mission_starts_from_the_deputy() {
         let epoch = test_epoch();
         let chief_ke = iss_like_elements();
         let mut deputy_ke = chief_ke;
         deputy_ke.a_km += PROXIMITY_SMA_OFFSET_KM;
         deputy_ke.mean_anomaly_rad += PROXIMITY_PHASE_OFFSET_RAD;
-
         let chief = mean_to_state(&chief_ke, epoch).unwrap();
         let deputy = mean_to_state(&deputy_ke, epoch).unwrap();
 
-        let plan = plan_mission(
-            &chief,
-            &deputy,
-            perch,
-            ProximityConfig::default(),
-            TEST_LAMBERT_TOF_S,
-            &LambertConfig::default(),
-        )
-        .expect("proximity mission should succeed");
-        (plan, chief_ke)
-    }
+        for perch in [
+            PerchGeometry::VBar { along_track_km: FAR_FIELD_PERCH_ALONG_TRACK_KM },
+            PerchGeometry::RBar { radial_km: 2.0 },
+        ] {
+            let plan = plan_mission(
+                &chief,
+                &deputy,
+                &perch,
+                ProximityConfig::default(),
+                TEST_LAMBERT_TOF_S,
+                &LambertConfig::default(),
+            )
+            .expect("proximity mission should succeed");
 
-    #[test]
-    fn proximity_mission_uses_perch_roe() {
-        let perch = PerchGeometry::VBar { along_track_km: FAR_FIELD_PERCH_ALONG_TRACK_KM };
-        let (plan, chief_ke) = run_proximity_plan_mission(&perch);
-
-        assert!(matches!(plan.phase, MissionPhase::Proximity { .. }));
-        assert!(plan.transfer.is_none());
-
-        let expected_dlambda = FAR_FIELD_PERCH_ALONG_TRACK_KM / chief_ke.a_km;
-        assert!(plan.perch_roe.da.abs() < STRUCTURAL_ZERO_TOL);
-        assert!((plan.perch_roe.dlambda - expected_dlambda).abs() < PERCH_ROE_EXPECTED_TOL);
-    }
-
-    #[test]
-    fn proximity_mission_uses_rbar_perch() {
-        let perch = PerchGeometry::RBar { radial_km: 2.0 };
-        let (plan, chief_ke) = run_proximity_plan_mission(&perch);
-
-        assert!(matches!(plan.phase, MissionPhase::Proximity { .. }));
-        assert!(plan.transfer.is_none());
-
-        let expected_da = 2.0 / chief_ke.a_km;
-        assert!((plan.perch_roe.da - expected_da).abs() < PERCH_ROE_EXPECTED_TOL);
-        assert!(plan.perch_roe.dlambda.abs() < STRUCTURAL_ZERO_TOL);
+            assert!(matches!(plan.phase, MissionPhase::Proximity { .. }));
+            assert!(plan.transfer.is_none());
+            let start = roe_to_ric(&plan.perch_roe, &plan.chief_at_arrival).unwrap();
+            let actual = eci_to_ric_relative(&chief, &deputy).unwrap();
+            let offset_km = (start.position_ric_km - actual.position_ric_km).norm();
+            assert!(offset_km < PROXIMITY_START_TOL_KM, "{perch:?}: {offset_km} km off");
+        }
     }
 
     #[test]
@@ -776,10 +760,7 @@ mod tests {
         let json = serde_json::to_string(&plan).unwrap();
         let deserialized: MissionPlan = serde_json::from_str(&json).unwrap();
 
-        let expected_dlambda = FAR_FIELD_PERCH_ALONG_TRACK_KM / chief_ke.a_km;
-        assert!(
-            (deserialized.perch_roe.dlambda - expected_dlambda).abs() < SERDE_ROUNDTRIP_TOL
-        );
+        assert!((deserialized.perch_roe.da - plan.perch_roe.da).abs() < SERDE_ROUNDTRIP_TOL);
     }
 
     #[test]
