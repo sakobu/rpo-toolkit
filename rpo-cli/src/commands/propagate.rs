@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use rpo_core::pipeline::{to_propagation_model, PropagatorChoice};
 use rpo_core::types::{DepartureState, MeanElements, QuasiNonsingularROE};
@@ -12,7 +12,7 @@ use crate::input::load_json;
 use crate::output::io::print_json;
 
 /// Epoch string that we parse manually since `epoch_serde` is `pub(crate)`.
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 struct PropagateInput {
     roe: QuasiNonsingularROE,
     chief_mean: MeanElements,
