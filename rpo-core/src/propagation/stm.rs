@@ -1,13 +1,12 @@
 //! J2-perturbed quasi-nonsingular state transition matrix (Koenig Eq. A6).
 //!
-//! Implements the closed-form STM for propagating relative orbital elements
-//! under J2-perturbed motion, directly from the Koenig et al. (JGCD 2017)
+//! Implements the closed-form STM for small deviations of the relative orbital
+//! elements under J2-perturbed motion, directly from the Koenig et al. (JGCD 2017)
 //! Appendix A formulas.
 
-use crate::constants::TWO_PI;
 use crate::propagation::j2_params::{compute_j2_params, J2Params};
 use crate::propagation::propagator::PropagationError;
-use crate::types::{MeanElements, Matrix6, QuasiNonsingularROE};
+use crate::types::{MeanElements, Matrix6};
 
 /// Compute the closed-form J2-perturbed QNS STM (Koenig Eq. A6).
 ///
@@ -133,73 +132,6 @@ pub fn compute_stm_with_params(j2p: &J2Params, chief_mean: &MeanElements, tau_s:
     phi
 }
 
-/// Propagate ROE using the J2-perturbed STM.
-///
-/// Returns the propagated ROE and the propagated chief mean elements.
-///
-/// # Arguments
-/// * `roe` - Initial quasi-nonsingular ROE
-/// * `chief_mean` - Chief mean elements at epoch
-/// * `tau_s` - Propagation time (seconds)
-///
-/// # Invariants
-/// - `chief_mean.a_km > 0`
-/// - `0 <= chief_mean.e < 1`
-/// - ROE linearization validity: `dimensionless_norm()` should be ≪ 1.
-///   The STM is derived by linearizing about the chief orbit (Koenig Sec. III),
-///   so propagation error scales as O(‖δα‖²). Empirically, accuracy degrades
-///   noticeably above ‖δα‖ ≈ 0.01 (1% of chief SMA in relative separation).
-///   This is an order-of-magnitude guideline, not a sharp threshold.
-///
-/// # Singularities and regime boundaries
-/// Inherits the STM regime behavior from [`compute_stm`]. Additionally:
-/// - **Large ROE:** For ‖δα‖ approaching or exceeding 0.01, the propagated
-///   state will diverge from the true nonlinear relative motion. The function
-///   does not enforce this bound; the caller is responsible.
-/// - **Long arcs:** Linearization error accumulates with propagation time.
-///   For multi-orbit arcs with non-negligible ROE, validate against
-///   full nonlinear propagation.
-///
-/// # Errors
-/// Returns `PropagationError` if eccentricity or SMA are out of range.
-pub fn propagate_roe_stm(
-    roe: &QuasiNonsingularROE,
-    chief_mean: &MeanElements,
-    tau_s: f64,
-) -> Result<(QuasiNonsingularROE, MeanElements), PropagationError> {
-    let j2p = compute_j2_params(chief_mean)?;
-    let stm = compute_stm_with_params(&j2p, chief_mean, tau_s);
-    let roe_vec = roe.to_vector();
-    let propagated = stm * roe_vec;
-
-    let chief_prop = propagate_chief_mean(chief_mean, &j2p, tau_s);
-
-    Ok((QuasiNonsingularROE::from_vector(&propagated), chief_prop))
-}
-
-/// Advance chief mean elements by secular J2 rates.
-///
-/// Updates M, ω, Ω using the secular rates from J2 perturbations.
-///
-/// # Invariants
-/// - `j2p` must correspond to `chief` (caller responsibility)
-/// - `tau_s` must be finite
-#[must_use]
-pub fn propagate_chief_mean(
-    chief: &MeanElements,
-    j2p: &J2Params,
-    tau_s: f64,
-) -> MeanElements {
-    MeanElements {
-        a_km: chief.a_km,
-        e: chief.e,
-        i_rad: chief.i_rad,
-        raan_rad: (chief.raan_rad + j2p.raan_dot_rad_s * tau_s).rem_euclid(TWO_PI),
-        aop_rad: (chief.aop_rad + j2p.aop_dot_rad_s * tau_s).rem_euclid(TWO_PI),
-        mean_anomaly_rad: (chief.mean_anomaly_rad + j2p.m_dot_rad_s * tau_s).rem_euclid(TWO_PI),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     // Tests intentionally mirror Koenig paper symbols (eccentricity vector
@@ -210,10 +142,11 @@ mod tests {
     #![allow(clippy::similar_names)]
 
     use super::*;
-    use crate::elements::{compute_roe, deputy_from_roe, wrap_angle};
+    use crate::elements::{compute_roe, deputy_from_roe};
+    use crate::propagation::secular::advance_mean;
+    use crate::types::QuasiNonsingularROE;
     use crate::test_helpers::{
-        iss_like_elements, koenig_table2_case1, koenig_table2_case1_roe, koenig_table2_case2,
-        koenig_table2_case3,
+        iss_like_elements, koenig_table2_case1, koenig_table2_case2, koenig_table2_case3,
     };
 
 
@@ -221,24 +154,6 @@ mod tests {
     /// J2 auxiliary computations operate on O(1e3) quantities with machine-
     /// epsilon precision (~1e-16 × 1e3 = 1e-13).
     const STM_IDENTITY_TOL: f64 = 1e-10;
-
-    /// Forward-backward ROE recovery tolerance for non-secular components
-    /// (da, dex, dey, dix, diy). STM conditioning over a 1-hour forward
-    /// then 1-hour backward propagation introduces ~O(1e-8) roundtrip error.
-    const ROE_ROUNDTRIP_TOL: f64 = 1e-8;
-
-    /// Forward-backward dlambda recovery tolerance. Secular drift
-    /// accumulation makes dlambda more sensitive than other ROE components,
-    /// requiring a looser tolerance than `ROE_ROUNDTRIP_TOL`.
-    const DLAMBDA_ROUNDTRIP_TOL: f64 = 1e-6;
-
-    /// da conservation tolerance. da is structurally conserved (STM row 0
-    /// is identity), so errors come from matrix-vector multiply noise.
-    const DA_CONSERVATION_TOL: f64 = 1e-8;
-
-    /// Tight da conservation for short-propagation structural tests where
-    /// the matrix entries are smaller and numerical noise is lower.
-    const DA_EXACT_TOL: f64 = 1e-12;
 
     /// Machine-precision tolerance for STM entries that are structurally
     /// exact (0 or 1), e.g. row 0 and row 4 of the J2 STM.
@@ -257,21 +172,9 @@ mod tests {
     /// approximation. The omitted secular term contributes O(1e-4) residual.
     const STM_COS_APPROX_TOL: f64 = 1e-4;
 
-    /// Relative tolerance fraction for along-track drift comparison.
-    /// Combined Keplerian + J2 drift allows 10% relative deviation.
-    const DRIFT_RELATIVE_FRACTION: f64 = 0.1;
-
-    /// Absolute floor in composite drift tolerance max(relative, absolute).
-    /// Prevents division-by-zero when expected drift is near zero.
-    const DRIFT_COMPOSITE_FLOOR: f64 = 1e-10;
-
     /// Minimum STM entry magnitude to confirm a "substantial" contribution
     /// (i.e. the entry is not spuriously near-zero due to geometry).
     const SUBSTANTIAL_ENTRY_FLOOR: f64 = 1e-3;
-
-    /// Relative tolerance on eccentricity vector magnitude conservation.
-    /// Magnitude changes are second-order under J2, so 1% is conservative.
-    const DE_MAGNITUDE_RELATIVE_TOL: f64 = 0.01;
 
     /// Step of the ROE central differences (dimensionless). Truncation is of
     /// order `1e-10` relative, rounding of order `1e-16 / 1e-5`.
@@ -286,7 +189,7 @@ mod tests {
     #[test]
     fn stm_is_the_derivative_of_the_secular_motion() {
         let advance = |mean: &MeanElements, tau_s: f64| {
-            propagate_chief_mean(mean, &compute_j2_params(mean).unwrap(), tau_s)
+            advance_mean(mean, &compute_j2_params(mean).unwrap(), tau_s)
         };
         for chief in [
             iss_like_elements(),
@@ -302,7 +205,8 @@ mod tests {
                     let mut roe = nalgebra::Vector6::zeros();
                     roe[column] = step;
                     let deputy =
-                        deputy_from_roe(&chief, &QuasiNonsingularROE::from_vector(&roe));
+                        deputy_from_roe(&chief, &QuasiNonsingularROE::from_vector(&roe))
+                            .unwrap();
                     compute_roe(&chief_final, &advance(&deputy, tau_s)).unwrap().to_vector()
                 };
                 let derivative = (final_roe(ROE_STEP) - final_roe(-ROE_STEP)) / (2.0 * ROE_STEP);
@@ -329,219 +233,6 @@ mod tests {
         assert!(
             diff < STM_IDENTITY_TOL,
             "STM at tau=0 should be near identity, diff={diff}"
-        );
-    }
-
-    #[test]
-    fn forward_backward_symmetry() {
-        let chief = iss_like_elements();
-        let roe = QuasiNonsingularROE {
-            da: 1.0 / chief.a_km,
-            dlambda: 0.001,
-            dex: 0.0001,
-            dey: 0.0001,
-            dix: 0.0005,
-            diy: 0.0003,
-        };
-
-        let tau = 3600.0; // 1 hour
-        let (roe_fwd, chief_fwd) = propagate_roe_stm(&roe, &chief, tau).unwrap();
-        let (roe_back, _) = propagate_roe_stm(&roe_fwd, &chief_fwd, -tau).unwrap();
-
-        assert!(
-            (roe_back.da - roe.da).abs() < ROE_ROUNDTRIP_TOL,
-            "da not recovered: {} vs {}",
-            roe_back.da,
-            roe.da
-        );
-        assert!(
-            wrap_angle(roe_back.dlambda - roe.dlambda).abs() < DLAMBDA_ROUNDTRIP_TOL,
-            "dlambda not recovered: {} vs {}",
-            roe_back.dlambda,
-            roe.dlambda
-        );
-        assert!(
-            (roe_back.dex - roe.dex).abs() < ROE_ROUNDTRIP_TOL,
-            "dex not recovered"
-        );
-        assert!(
-            (roe_back.dey - roe.dey).abs() < ROE_ROUNDTRIP_TOL,
-            "dey not recovered"
-        );
-        assert!(
-            (roe_back.dix - roe.dix).abs() < ROE_ROUNDTRIP_TOL,
-            "dix not recovered"
-        );
-        assert!(
-            (roe_back.diy - roe.diy).abs() < ROE_ROUNDTRIP_TOL,
-            "diy not recovered"
-        );
-    }
-
-    /// Forward-backward symmetry for near-equatorial orbit with moderate eccentricity
-    /// (Koenig Table 2 Case 2: e=0.2, i=1°). Exercises STM terms that vanish at i=0.
-    #[test]
-    fn forward_backward_symmetry_eccentric() {
-        let chief = koenig_table2_case2();
-        let roe = QuasiNonsingularROE {
-            da: 1.0 / chief.a_km,
-            dlambda: 0.001,
-            dex: 0.0001,
-            dey: 0.0001,
-            dix: 0.0005,
-            diy: 0.0003,
-        };
-
-        let tau = 7200.0; // 2 hours
-        let (roe_fwd, chief_fwd) = propagate_roe_stm(&roe, &chief, tau).unwrap();
-        let (roe_back, _) = propagate_roe_stm(&roe_fwd, &chief_fwd, -tau).unwrap();
-
-        assert!(
-            (roe_back.da - roe.da).abs() < ROE_ROUNDTRIP_TOL,
-            "da not recovered: {} vs {}",
-            roe_back.da,
-            roe.da
-        );
-        assert!(
-            wrap_angle(roe_back.dlambda - roe.dlambda).abs() < DLAMBDA_ROUNDTRIP_TOL,
-            "dlambda not recovered: {} vs {}",
-            roe_back.dlambda,
-            roe.dlambda
-        );
-        assert!(
-            (roe_back.dex - roe.dex).abs() < ROE_ROUNDTRIP_TOL,
-            "dex not recovered"
-        );
-        assert!(
-            (roe_back.dey - roe.dey).abs() < ROE_ROUNDTRIP_TOL,
-            "dey not recovered"
-        );
-        assert!(
-            (roe_back.dix - roe.dix).abs() < ROE_ROUNDTRIP_TOL,
-            "dix not recovered"
-        );
-        assert!(
-            (roe_back.diy - roe.diy).abs() < ROE_ROUNDTRIP_TOL,
-            "diy not recovered"
-        );
-    }
-
-    /// Forward-backward symmetry for high-eccentricity orbit
-    /// (Koenig Table 2 Case 3: e=0.5, i=45°). Large eta corrections in Koenig Eq. A6.
-    #[test]
-    fn forward_backward_symmetry_high_ecc() {
-        let chief = koenig_table2_case3();
-        let roe = QuasiNonsingularROE {
-            da: 1.0 / chief.a_km,
-            dlambda: 0.001,
-            dex: 0.0001,
-            dey: 0.0001,
-            dix: 0.0005,
-            diy: 0.0003,
-        };
-
-        let tau = 10800.0; // 3 hours
-        let (roe_fwd, chief_fwd) = propagate_roe_stm(&roe, &chief, tau).unwrap();
-        let (roe_back, _) = propagate_roe_stm(&roe_fwd, &chief_fwd, -tau).unwrap();
-
-        assert!(
-            (roe_back.da - roe.da).abs() < ROE_ROUNDTRIP_TOL,
-            "da not recovered: {} vs {}",
-            roe_back.da,
-            roe.da
-        );
-        assert!(
-            wrap_angle(roe_back.dlambda - roe.dlambda).abs() < DLAMBDA_ROUNDTRIP_TOL,
-            "dlambda not recovered: {} vs {}",
-            roe_back.dlambda,
-            roe.dlambda
-        );
-        assert!(
-            (roe_back.dex - roe.dex).abs() < ROE_ROUNDTRIP_TOL,
-            "dex not recovered"
-        );
-        assert!(
-            (roe_back.dey - roe.dey).abs() < ROE_ROUNDTRIP_TOL,
-            "dey not recovered"
-        );
-        assert!(
-            (roe_back.dix - roe.dix).abs() < ROE_ROUNDTRIP_TOL,
-            "dix not recovered"
-        );
-        assert!(
-            (roe_back.diy - roe.diy).abs() < ROE_ROUNDTRIP_TOL,
-            "diy not recovered"
-        );
-    }
-
-    #[test]
-    fn pure_da_keplerian_drift() {
-        // Pure δa should produce along-track drift: δλ(t) ≈ δλ(0) - 3/2·n·δa·t
-        let chief = MeanElements {
-            a_km: 7000.0,
-            e: 0.001,
-            i_rad: 0.1_f64.to_radians(), // near-equatorial to minimize J2 coupling
-            raan_rad: 0.0,
-            aop_rad: 0.0,
-            mean_anomaly_rad: 0.0,
-        };
-
-        let da = 0.001 / chief.a_km; // very small δa to stay linear
-        let roe = QuasiNonsingularROE {
-            da,
-            dlambda: 0.0,
-            dex: 0.0,
-            dey: 0.0,
-            dix: 0.0,
-            diy: 0.0,
-        };
-
-        let n = chief.mean_motion().unwrap();
-        let tau = 1000.0; // short enough to stay in linear regime
-
-        let (roe_prop, _) = propagate_roe_stm(&roe, &chief, tau).unwrap();
-
-        // Expected drift includes both Keplerian and J2 terms:
-        // Φ[1,0] = -(3/2·n + 7/2·κ·E·P)·τ
-        let j2p = compute_j2_params(&chief).unwrap();
-        let expected_dlambda =
-            -(1.5 * n + 3.5 * j2p.kappa * j2p.big_e * j2p.big_p) * tau * da;
-
-        assert!(
-            (roe_prop.dlambda - expected_dlambda).abs()
-                < (expected_dlambda.abs() * DRIFT_RELATIVE_FRACTION).max(DRIFT_COMPOSITE_FLOOR),
-            "Along-track drift mismatch: got {}, expected {expected_dlambda}",
-            roe_prop.dlambda
-        );
-
-        // δa should remain constant
-        assert!(
-            (roe_prop.da - da).abs() < DA_EXACT_TOL,
-            "da should be constant: {} vs {da}",
-            roe_prop.da
-        );
-    }
-
-    #[test]
-    fn stm_preserves_da() {
-        let chief = iss_like_elements();
-        let da = 1.0 / chief.a_km;
-        let roe = QuasiNonsingularROE {
-            da,
-            dlambda: 0.0,
-            dex: 0.0,
-            dey: 0.0,
-            dix: 0.0,
-            diy: 0.0,
-        };
-
-        let period = TWO_PI / chief.mean_motion().unwrap();
-        let (roe_prop, _) = propagate_roe_stm(&roe, &chief, period).unwrap();
-
-        assert!(
-            (roe_prop.da - da).abs() < DA_CONSERVATION_TOL,
-            "da should be preserved over one orbit: {} vs {da}",
-            roe_prop.da
         );
     }
 
@@ -688,44 +379,6 @@ mod tests {
         assert!(
             stm[(1, 3)].abs() > SUBSTANTIAL_ENTRY_FLOOR,
             "phi[1,3] should be substantial, got {}", stm[(1, 3)]
-        );
-    }
-
-    /// Koenig Table 4: 10-orbit propagation bounds for Case 1.
-    /// Verifies δa conservation and successful propagation over long intervals.
-    /// Koenig Table 4 reports J2 STM errors of 38.5m (δa), 1808.8m (δλ) over
-    /// 10 orbits vs. 20×20 numerical integrator; our STM is self-consistent
-    /// and these errors represent linearization + truncation limits.
-    #[test]
-    fn koenig_table4_propagation_bounds_case1() {
-        let chief = koenig_table2_case1();
-        let roe = koenig_table2_case1_roe();
-        let period = chief.period().unwrap();
-        let tau = 10.0 * period;
-
-        let (roe_prop, _) = propagate_roe_stm(&roe, &chief, tau).unwrap();
-
-        // δa is a first-order constant in the J2 STM → should be conserved
-        assert!(
-            (roe_prop.da - roe.da).abs() < DA_CONSERVATION_TOL,
-            "δa should be conserved over 10 orbits: initial={}, final={}",
-            roe.da, roe_prop.da
-        );
-
-        // δix is also conserved (row 4 identity)
-        assert!(
-            (roe_prop.dix - roe.dix).abs() < DA_CONSERVATION_TOL,
-            "δix should be conserved over 10 orbits: initial={}, final={}",
-            roe.dix, roe_prop.dix
-        );
-
-        // Eccentricity vector magnitude should be approximately conserved
-        // (it rotates due to J2 but magnitude changes are second-order)
-        let de_initial = roe.de_magnitude();
-        let de_final = roe_prop.de_magnitude();
-        assert!(
-            (de_final - de_initial).abs() / de_initial < DE_MAGNITUDE_RELATIVE_TOL,
-            "δe magnitude should be ~conserved: initial={de_initial}, final={de_final}"
         );
     }
 }

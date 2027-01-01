@@ -15,7 +15,7 @@
 //!
 //! # References
 //! - Brent, "Algorithms for Minimization without Derivatives", 1973, Ch. 4
-//! - Range-rate from RIC state: D'Amico Eq. 2.17 (unperturbed), Eq. 2.31 (J2)
+//! - RIC state for the range-rate: [`roe_to_ric`](mod@crate::elements::roe_to_ric)
 //! - Minimum distance for bounded motion: D'Amico Eq. 2.23
 //!   `δr_nr^min(u = φ, φ + kπ) = a · min{δe, δi}`
 //!
@@ -80,7 +80,7 @@ const POSITION_NORM_EPSILON_KM: f64 = 1e-15;
 ///
 /// # References
 /// - Brent's method: Brent (1973), Ch. 4
-/// - RIC position/velocity: D'Amico Eq. 2.17 (unperturbed), Eq. 2.31 (J2)
+/// - RIC position/velocity: [`roe_to_ric`](mod@crate::elements::roe_to_ric)
 /// - Minimum distance for bounded motion: D'Amico Eq. 2.23
 #[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
 #[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
@@ -513,9 +513,10 @@ mod tests {
     //
     // Categories:
     // - IDENTITY: machine-epsilon accumulation (exact arithmetic)
-    // - STM_LINEARIZATION: J2 STM linearization vs analytic Eq. 2.23 bound
+    // - NEAR_CIRCULAR: exact RIC positions vs the near-circular Eq. 2.23 bound,
+    //   whose relative error is of order e and J2 (1e-3 each): 8e-4 km on 0.4 km
     const RANGE_RATE_IDENTITY_TOL: f64 = 1e-14;
-    const POCA_DISTANCE_TOL_KM: f64 = 1e-6;
+    const POCA_DISTANCE_TOL_KM: f64 = 8e-4;
 
     // ── Test 1: Bounded circular motion (D'Amico Eq. 2.23) ──────────
 

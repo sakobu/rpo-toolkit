@@ -316,7 +316,10 @@ pub fn compute_mission_covariance(
     maneuver_uncertainty: Option<&ManeuverUncertainty>,
     propagator: &PropagationModel,
 ) -> Result<MissionCovarianceReport, CovarianceError> {
-    let initial_p = ric_accuracy_to_roe_covariance(navigation_accuracy, chief_at_arrival)?;
+    let perch_roe =
+        mission.legs.first().map_or_else(QuasiNonsingularROE::default, |leg| leg.pre_departure_roe);
+    let initial_p =
+        ric_accuracy_to_roe_covariance(navigation_accuracy, &perch_roe, chief_at_arrival)?;
     crate::mission::covariance::propagate_mission_covariance(
         mission,
         &initial_p,
@@ -449,8 +452,8 @@ pub fn apply_perch_enrichment(
 
 /// Accept an enriched ROE at a specific waypoint and replan from there.
 ///
-/// Converts the enriched ROE to a concrete RIC velocity via `roe_to_ric`
-/// (D'Amico Eq. 2.17), updates the waypoint's velocity target, and
+/// Converts the enriched ROE to a concrete RIC velocity via the exact
+/// `roe_to_ric`, updates the waypoint's velocity target, and
 /// replans from that waypoint onward.
 ///
 /// This is the waypoint-level analog of [`apply_perch_enrichment`] +
@@ -468,8 +471,6 @@ pub fn apply_perch_enrichment(
 /// # Invariants
 /// - `chief_at_waypoint` must be valid mean elements
 ///   (`a_km > 0`, `0 ≤ e < 1`) at the waypoint epoch.
-/// - ROE linearization assumes small relative separation
-///   (dimensionless ROE norm ≪ 1); see `roe_to_ric` (D'Amico Eq. 2.17).
 /// - `transfer` is modified in-place by enrichment; caller must not
 ///   assume it is unchanged after this call.
 ///
@@ -690,8 +691,7 @@ pub fn build_lean_plan_result(
 ///
 /// # Invariants
 ///
-/// - `transfer.plan.perch_roe` must satisfy ROE linearization validity
-///   (dimensionless norm well below 1); see `roe_to_ric` (D'Amico Eq. 2.17).
+/// - `transfer.plan.perch_roe` must describe a bound deputy orbit.
 /// - `input.waypoints` must be non-empty for a meaningful mission.
 ///
 /// # Errors

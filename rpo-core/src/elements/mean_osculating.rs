@@ -265,7 +265,7 @@ mod tests {
     use crate::elements::roe::{deputy_from_roe, wrap_angle};
     use crate::propagation::j2_numerical::propagate_j2_numerical;
     use crate::propagation::j2_params::compute_j2_params;
-    use crate::propagation::stm::propagate_chief_mean;
+    use crate::propagation::secular::advance_mean;
     use crate::test_helpers::{
         damico_table21_chief, far_field_chief, iss_like_elements, koenig_table2_case1,
         koenig_table2_case2, koenig_table2_case3, test_epoch,
@@ -513,7 +513,7 @@ mod tests {
             let end = *propagate_j2_numerical(&initial, DAY_S, 1).unwrap().last().unwrap();
             let flown = state_to_mean(&end).unwrap();
             let rates = compute_j2_params(&orbit).unwrap();
-            let predicted = propagate_chief_mean(&orbit, &rates, DAY_S);
+            let predicted = advance_mean(&orbit, &rates, DAY_S);
             let raan_error = wrap_angle(flown.raan_rad - predicted.raan_rad);
             assert!(raan_error.abs() < SECULAR_ANGLE_TOL_RAD, "{orbit:?}: RAAN {raan_error:e}");
             // Initial minus flown semi-major axis is of order J2^2, which shows
@@ -542,7 +542,7 @@ mod tests {
         for k in 0..8 {
             let anomaly = f64::from(k) / 8.0 * TWO_PI;
             let chief = with_anomaly(&iss_like_elements(), anomaly);
-            let deputy = deputy_from_roe(&chief, &hold);
+            let deputy = deputy_from_roe(&chief, &hold).unwrap();
             let period_s = chief.period().unwrap();
             let state = |mean: &MeanElements| mean_to_state(mean, test_epoch()).unwrap();
             let drift_km = in_track_drift_km(&state(&chief), &state(&deputy), period_s);

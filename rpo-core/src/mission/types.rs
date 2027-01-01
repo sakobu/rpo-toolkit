@@ -106,8 +106,8 @@ pub struct Waypoint {
     /// Target velocity in RIC frame (km/s): \[radial, in-track, cross-track\].
     ///
     /// - `None`: minimum-norm arrival velocity derived analytically.
-    ///   The solver finds the cheapest velocity consistent with the target
-    ///   position (D'Amico Eq. 2.17 `T_vel` applied to `T_pos` pseudoinverse).
+    ///   The velocity is that of the smallest relative orbit through the target
+    ///   position ([`crate::elements::roe_to_ric::ric_position_to_roe`]).
     ///   For transit waypoints this is typically much cheaper than
     ///   station-keeping. Use `Some([0, 0, 0])` to explicitly request
     ///   station-keeping.

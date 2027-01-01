@@ -7,23 +7,20 @@
 use nalgebra::{SMatrix, Vector3};
 
 use crate::elements::gve::apply_maneuver;
-use crate::elements::roe_to_ric::{compute_t_velocity, ric_position_to_roe};
+use crate::elements::roe_to_ric::{ric_position_to_roe, roe_to_ric};
 use crate::propagation::propagator::{PropagatedState, PropagationModel};
-use crate::types::{DepartureState, MeanElements, QuasiNonsingularROE};
+use crate::types::{DepartureState, QuasiNonsingularROE};
 
 use super::config::{TargetingConfig, TofOptConfig};
 use super::errors::MissionError;
 use super::types::{Maneuver, ManeuverLeg};
 
-/// Dimensionless `n*t` threshold below which the CW short-transfer (linear)
-/// approximation is used.
+/// Step of the central differences over the departure Δv (km/s), 1 cm/s.
 ///
-/// The 0.1 bound is an engineering heuristic: at `n*t = 0.1` the second-order
-/// CW linearization error stays below ~0.5% of the transfer magnitude for
-/// LEO separations, which dominates the `TargetingConfig::position_tol_km =
-/// 1e-6` convergence floor (see `mission::config`). Above 0.1, the full CW
-/// closed-form is used.
-const CW_SHORT_TRANSFER_NT: f64 = 0.1;
+/// Small against orbital speed, so truncation is about 1e-10 of the derivative
+/// per orbit of coast. Moves the arrival by tens of meters or more, against
+/// rounding of about 1e-8 km.
+const DV_DIFFERENCE_STEP_KM_S: f64 = 1e-5;
 
 /// SVD pseudo-inverse regularization epsilon for near-singular Jacobians.
 ///
@@ -33,6 +30,12 @@ const CW_SHORT_TRANSFER_NT: f64 = 0.1;
 /// are numerically indistinguishable from zero relative to the termination
 /// criterion, so zeroing them is safe.
 const JACOBIAN_PINV_TOL: f64 = 1e-10;
+
+/// Most times a Newton step is halved before the solver gives up.
+///
+/// 2^-20 of a step at the 1 km/s cap is 1 mm/s. A direction that does not reduce
+/// the miss distance at that length does not lead to the target.
+const MAX_STEP_HALVINGS: u32 = 20;
 
 /// Golden-section bracket half-width in orbital periods around the best
 /// multi-start TOF.
@@ -54,17 +57,10 @@ const GOLDEN_RATIO: f64 = 0.618_033_988_749_894_9;
 pub enum ArrivalVelocityStrategy {
     /// User-specified fixed velocity target (km/s, RIC).
     Fixed(Vector3<f64>),
-    /// Derive minimum-norm arrival velocity analytically.
+    /// Arrival velocity of the smallest relative orbit through the target.
     ///
-    /// Chains: STM propagation -> `T_pos` pseudoinverse (Eq. 2.17) ->
-    /// ΔROE -> `T_vel` (Eq. 2.17) to find the cheapest arrival
-    /// velocity consistent with the target position.
-    /// Recomputed per TOF evaluation in the golden-section optimizer.
-    ///
-    /// # Validity
-    /// - Near-circular chief orbit (`e < ~0.1`)
-    /// - `T_pos · T_posᵀ` must be non-singular at the arrival epoch's
-    ///   argument of latitude (see [`ric_position_to_roe`] singularity docs)
+    /// Recomputed per TOF evaluation in the golden-section optimizer, because
+    /// it depends on where the chief is at arrival. See [`ric_position_to_roe`].
     MinimumNorm,
 }
 
@@ -73,7 +69,7 @@ impl ArrivalVelocityStrategy {
     ///
     /// For [`Fixed`](Self::Fixed), returns the stored velocity.
     /// For [`MinimumNorm`](Self::MinimumNorm), propagates the departure state
-    /// forward by `tof_s` and derives the cheapest arrival velocity analytically.
+    /// forward by `tof_s` and derives the velocity of the minimum-norm ROE there.
     ///
     /// # Invariants
     /// - For `MinimumNorm`: `tof_s > 0`, `departure.chief` valid mean elements
@@ -81,8 +77,7 @@ impl ArrivalVelocityStrategy {
     ///
     /// # Errors
     ///
-    /// Returns `MissionError::Ric` if `T_pos · T_posᵀ` is singular, or
-    /// `MissionError::Conversion` if chief elements are invalid.
+    /// Returns `MissionError::Ric` if the position has no minimum-norm ROE.
     pub fn resolve(
         &self,
         departure: &DepartureState,
@@ -101,25 +96,16 @@ impl ArrivalVelocityStrategy {
 
 /// Derive the minimum-norm arrival velocity for a position-only waypoint.
 ///
-/// Computes the RIC velocity consistent with being at the target position
-/// on the minimum-norm ROE state that produces that position
-/// (D'Amico Eq. 2.17 velocity rows evaluated on `T_pos`† target):
-///
-/// 1. Compute target ROE from arrival position (Eq. 2.17 `T_pos` pseudoinverse)
-/// 2. Compute velocity at that ROE: `v = T_vel * target_roe`
-///
-/// This gives the natural relative velocity the deputy would have if
-/// orbiting on the minimum-norm ROE matching the target position.
-/// The targeting solver then only needs to correct the small mismatch
-/// between the actual and desired velocity, minimizing the arrival burn.
+/// This is the natural relative velocity of a deputy on the minimum-norm ROE
+/// through the target position ([`ric_position_to_roe`]). Arriving with it
+/// leaves the deputy on the relative orbit closest to the chief's.
 ///
 /// # Invariants
 /// - `tof_s > 0` (non-positive TOF produces undefined propagation)
 /// - `departure.chief.a_km > 0` and `0 <= departure.chief.e < 1`
-/// - Near-circular assumption: `T_pos` pseudoinverse accuracy degrades for `e > 0.1`
 ///
 /// # Errors
-/// Returns `MissionError::Ric` if `T_pos · T_posᵀ` is singular, or
+/// Returns `MissionError::Ric` if the position has no minimum-norm ROE, or
 /// `MissionError::Conversion` if chief elements are invalid.
 fn compute_minimum_norm_arrival_velocity(
     departure: &DepartureState,
@@ -127,14 +113,12 @@ fn compute_minimum_norm_arrival_velocity(
     tof_s: f64,
     propagator: &PropagationModel,
 ) -> Result<Vector3<f64>, MissionError> {
-    // Propagate to get arrival-epoch chief elements (the propagated ROE is discarded —
-    // we want the minimum-norm ROE matching the target position at arrival geometry).
+    // Only the chief at arrival matters here, not the propagated deputy.
     let arrival = propagator.propagate(
         &departure.roe, &departure.chief, departure.epoch, tof_s,
     )?;
     let target_roe = ric_position_to_roe(target_position_ric_km, &arrival.chief_mean)?;
-    let t_vel = compute_t_velocity(&arrival.chief_mean)?;
-    Ok(t_vel * target_roe.to_vector())
+    Ok(roe_to_ric(&target_roe, &arrival.chief_mean)?.velocity_ric_km_s)
 }
 
 /// Clamp each component of a vector to `[-cap, cap]`.
@@ -144,52 +128,6 @@ fn clamp_dv(dv: &Vector3<f64>, cap: f64) -> Vector3<f64> {
         dv.y.clamp(-cap, cap),
         dv.z.clamp(-cap, cap),
     )
-}
-
-/// CW (Clohessy-Wiltshire) initial guess for departure Δv.
-///
-/// For short transfers (`n*t < CW_SHORT_TRANSFER_NT`) uses linear approximation;
-/// for longer transfers uses full CW STM inversion.
-fn cw_initial_guess(
-    chief: &MeanElements,
-    target_pos: &Vector3<f64>,
-    target_vel: &Vector3<f64>,
-    tof_s: f64,
-    cap: f64,
-) -> Result<Vector3<f64>, MissionError> {
-    let n = chief.mean_motion()?;
-    let nt = n * tof_s;
-
-    let dv = if nt.abs() < CW_SHORT_TRANSFER_NT {
-        // Linear approximation for very short transfers
-        Vector3::new(
-            target_pos.x / tof_s,
-            target_pos.y / tof_s,
-            target_pos.z / tof_s,
-        )
-    } else {
-        // Full CW STM inversion: Φ_rv maps initial velocity to final position
-        let (sin_nt, cos_nt) = nt.sin_cos();
-        let phi_rv = SMatrix::<f64, 3, 3>::new(
-            sin_nt / n,
-            2.0 * (1.0 - cos_nt) / n,
-            0.0,
-            -2.0 * (1.0 - cos_nt) / n,
-            (4.0 * sin_nt - 3.0 * nt) / n,
-            0.0,
-            0.0,
-            0.0,
-            sin_nt / n,
-        );
-
-        // Solve: target_pos = Φ_rv · dv₀  →  dv₀ = Φ_rv⁻¹ · target_pos
-        match phi_rv.try_inverse() {
-            Some(inv) => inv * target_pos,
-            None => *target_vel, // fallback
-        }
-    };
-
-    Ok(clamp_dv(&dv, cap))
 }
 
 /// Forward model: apply departure Δv, propagate, compute arrival state.
@@ -206,21 +144,46 @@ fn forward_model(
     Ok((state, post_dv1_roe))
 }
 
-/// Analytical 3×3 position Jacobian: `J = T_pos(chief_arr) · Φ(τ) · B(chief_dep)`.
+/// Derivative of the arrival position with respect to the departure Δv (s).
 ///
-/// Constant w.r.t. Δv because the forward model is affine in Δv.
-/// Uses the J2 STM regardless of propagator type (exact for J2,
-/// excellent approximation for J2+drag over typical 1-3 period legs).
-fn compute_analytical_jacobian(
-    chief_dep: &MeanElements,
+/// Central differences of [`forward_model`], so it matches the model that the
+/// iteration solves for any eccentricity, separation and propagation model.
+fn position_jacobian(
+    departure: &DepartureState,
+    dv1: &Vector3<f64>,
     tof_s: f64,
+    propagator: &PropagationModel,
 ) -> Result<SMatrix<f64, 3, 3>, MissionError> {
-    let j2p = crate::propagation::j2_params::compute_j2_params(chief_dep)?;
-    let phi = crate::propagation::stm::compute_stm_with_params(&j2p, chief_dep, tof_s);
-    let chief_arr = crate::propagation::stm::propagate_chief_mean(chief_dep, &j2p, tof_s);
-    let b = crate::elements::gve::compute_b_matrix(chief_dep)?;
-    let t_pos = crate::elements::roe_to_ric::compute_t_position(&chief_arr)?;
-    Ok(t_pos * phi * b)
+    let mut jacobian = SMatrix::<f64, 3, 3>::zeros();
+    for j in 0..3 {
+        let mut step = Vector3::zeros();
+        step[j] = DV_DIFFERENCE_STEP_KM_S;
+        let (above, _) = forward_model(departure, &(dv1 + step), tof_s, propagator)?;
+        let (below, _) = forward_model(departure, &(dv1 - step), tof_s, propagator)?;
+        let column = (above.ric.position_ric_km - below.ric.position_ric_km)
+            / (2.0 * DV_DIFFERENCE_STEP_KM_S);
+        jacobian.set_column(j, &column);
+    }
+    Ok(jacobian)
+}
+
+/// Newton step that removes a position error (km/s).
+///
+/// Where the arrival position does not respond to some Δv direction, as for
+/// radial and cross-track offsets after a whole number of orbits, the
+/// pseudo-inverse leaves that direction alone.
+fn newton_step(
+    jacobian: &SMatrix<f64, 3, 3>,
+    position_error_km: &Vector3<f64>,
+) -> Result<Vector3<f64>, MissionError> {
+    if let Some(inverse) = jacobian.try_inverse() {
+        return Ok(inverse * position_error_km);
+    }
+    let pseudo_inverse = jacobian
+        .svd(true, true)
+        .pseudo_inverse(JACOBIAN_PINV_TOL)
+        .map_err(|_| MissionError::SingularJacobian)?;
+    Ok(pseudo_inverse * position_error_km)
 }
 
 /// Output of a converged Newton-Raphson iteration.
@@ -251,8 +214,12 @@ struct ConvergedSolution {
 /// - `tof_s > 0` (non-positive TOF produces undefined propagation)
 /// - `departure.chief.a_km > 0` and `0 <= departure.chief.e < 1`
 /// - `config.max_iterations > 0`
-/// - CW STM is singular at integer orbital periods for radial/cross-track
-///   targets; use non-integer period TOFs to avoid singular Jacobian
+/// - `tof_s` away from whole orbital periods for radial and cross-track offsets
+///
+/// # Singularities
+/// After a whole number of orbits a burn hardly changes the radial and
+/// cross-track position. Such an offset is then out of reach at any sensible
+/// cost, and the solver returns `TargetingConvergence` with the miss that is left.
 ///
 /// # Errors
 /// Returns `MissionError::TargetingConvergence` if the solver fails to converge,
@@ -265,60 +232,63 @@ fn newton_raphson_solve(
     config: &TargetingConfig,
     propagator: &PropagationModel,
 ) -> Result<ConvergedSolution, MissionError> {
-    let mut dv1 = cw_initial_guess(
-        &departure.chief,
-        target_position,
-        target_velocity,
-        tof_s,
-        config.dv_cap_km_s,
-    )?;
-
-    // Analytical Jacobian: constant w.r.t. Δv (affine forward model).
-    // Computed once; pre-invert for direct Newton steps.
-    let jac = compute_analytical_jacobian(&departure.chief, tof_s)?;
-    let jac_inv = if let Some(inv) = jac.try_inverse() {
-        inv
-    } else {
-        let svd = jac.svd(true, true);
-        svd.pseudo_inverse(JACOBIAN_PINV_TOL)
-            .map_err(|_| MissionError::SingularJacobian)?
-    };
-
-    let mut last_error = f64::INFINITY;
+    // Start from the coast without a burn: the first step solves the linear problem.
+    let mut dv1 = Vector3::zeros();
+    let (mut arrival, mut post_dep_roe) = forward_model(departure, &dv1, tof_s, propagator)?;
+    let mut position_error_km = (target_position - arrival.ric.position_ric_km).norm();
     let max_iter = f64::from(config.max_iterations.max(1));
 
     for iter in 0..config.max_iterations {
-        let (arrival, post_dep_roe) = forward_model(departure, &dv1, tof_s, propagator)?;
-
-        // Position residual only — velocity corrected by arrival burn
-        let pos_err = target_position - arrival.ric.position_ric_km;
-        let pos_error_km = pos_err.norm();
-        last_error = pos_error_km;
-
-        if pos_error_km < config.position_tol_km {
+        if position_error_km < config.position_tol_km {
             return Ok(ConvergedSolution {
                 dv1,
                 post_dep_roe,
                 arrival,
                 iterations: iter + 1,
-                position_error_km: pos_error_km,
+                position_error_km,
                 target_position: *target_position,
                 target_velocity: *target_velocity,
             });
         }
 
-        let delta_dv = jac_inv * pos_err;
+        // Position residual only: the arrival burn corrects the velocity
+        let residual_km = target_position - arrival.ric.position_ric_km;
+        let jacobian = position_jacobian(departure, &dv1, tof_s, propagator)?;
+        let full_step = newton_step(&jacobian, &residual_km)?;
 
         // Damping: ramp from initial_damping to 1.0
         let progress = f64::from(iter) / max_iter;
-        let damping = config.initial_damping + (1.0 - config.initial_damping) * progress;
+        let mut step_fraction =
+            config.initial_damping + (1.0 - config.initial_damping) * progress;
 
-        dv1 += damping * delta_dv;
-        dv1 = clamp_dv(&dv1, config.dv_cap_km_s);
+        // Halve the step until it brings the arrival closer to the target
+        let mut improved = false;
+        for _ in 0..MAX_STEP_HALVINGS {
+            let trial_dv = clamp_dv(&(dv1 + step_fraction * full_step), config.dv_cap_km_s);
+            step_fraction *= 0.5;
+            // A burn so large that the deputy orbit is not elliptic is only too long a step
+            let Ok((trial, trial_roe)) = forward_model(departure, &trial_dv, tof_s, propagator)
+            else {
+                continue;
+            };
+            let trial_error_km = (target_position - trial.ric.position_ric_km).norm();
+            if trial_error_km < position_error_km {
+                (dv1, arrival, post_dep_roe) = (trial_dv, trial, trial_roe);
+                position_error_km = trial_error_km;
+                improved = true;
+                break;
+            }
+        }
+        if !improved {
+            return Err(MissionError::TargetingConvergence {
+                final_error_km: position_error_km,
+                iterations: iter + 1,
+            });
+        }
     }
 
     Err(MissionError::TargetingConvergence {
-        final_error_km: last_error,
+        final_error_km: position_error_km,
         iterations: config.max_iterations,
     })
 }
@@ -333,8 +303,12 @@ fn newton_raphson_solve(
 /// - `tof_s > 0` (non-positive TOF produces undefined propagation)
 /// - `departure.chief.a_km > 0` and `0 <= departure.chief.e < 1`
 /// - `config.max_iterations > 0`
-/// - CW STM is singular at integer orbital periods for radial/cross-track
-///   targets; use non-integer period TOFs to avoid singular Jacobian
+/// - `tof_s` away from whole orbital periods for radial and cross-track offsets
+///
+/// # Singularities
+/// After a whole number of orbits a burn hardly changes the radial and
+/// cross-track position. Such an offset is then out of reach at any sensible
+/// cost, and the solver returns `TargetingConvergence` with the miss that is left.
 ///
 /// # Arguments
 /// * `departure` — Departure ROE state, chief elements, and epoch
@@ -405,7 +379,7 @@ fn build_leg(
         config.trajectory_steps,
     )?;
 
-    let from_position_ric_km = crate::elements::roe_to_ric::roe_to_ric(&departure.roe, &departure.chief)?.position_ric_km;
+    let from_position_ric_km = roe_to_ric(&departure.roe, &departure.chief)?.position_ric_km;
 
     Ok(ManeuverLeg {
         departure_maneuver: Maneuver {
@@ -561,29 +535,19 @@ pub fn optimize_tof(
 mod tests {
     use super::*;
     use crate::propagation::propagator::PropagationModel;
-    use crate::test_helpers::iss_like_elements;
-    use crate::types::QuasiNonsingularROE;
+    use crate::elements::eci_ric_dcm::{eci_to_ric_relative, ric_to_eci_dv};
+    use crate::elements::roe_to_ric::states_from_roe;
+    use crate::propagation::j2_numerical::propagate_j2_numerical;
+    use crate::test_helpers::{
+        iss_like_elements, koenig_table2_case1, koenig_table2_case2, koenig_table2_case3,
+    };
+    use crate::types::{QuasiNonsingularROE, StateVector};
     use hifitime::Epoch;
 
     /// Tolerance for deterministic Δv reproducibility: same inputs through the
     /// same code path must produce bitwise-identical results.
     /// Limited only by f64 representation noise — no independent evaluation.
     const DETERMINISTIC_DV_TOL: f64 = 1e-14;
-
-    /// Relative tolerance for analytical-vs-finite-difference Jacobian comparison.
-    /// The analytical Jacobian (T·Φ·B) and central-difference FD Jacobian agree
-    /// to ~1e-6 due to FD truncation error; 1e-5 gives comfortable margin.
-    const JACOBIAN_FD_REL_TOL: f64 = 1e-5;
-
-    /// Finite-difference perturbation step size (km/s) for Jacobian verification.
-    /// Small enough for accurate central differences, large enough to avoid
-    /// catastrophic cancellation in f64 subtraction.
-    const JACOBIAN_FD_STEP_KM_S: f64 = 1e-7;
-
-    /// Near-zero threshold for switching from relative to absolute error in
-    /// Jacobian element comparison. When the FD reference value is below this
-    /// magnitude, relative error is meaningless — use absolute error instead.
-    const JACOBIAN_NEAR_ZERO_THRESHOLD: f64 = 1e-10;
 
     /// Extremely tight position tolerance (km) used to force targeting
     /// non-convergence in a single iteration. No real mission would use this;
@@ -601,6 +565,12 @@ mod tests {
     /// Optimality margin for TOF search: 1% slack accounts for golden-section
     /// discretization (bracket half-width = 0.5 periods, ~20 evaluations).
     const TOF_OPT_MARGIN_FACTOR: f64 = 1.01;
+
+    /// Largest distance between a planned and a numerically flown leg (km).
+    /// The cause is the first-order mean to osculating transformation, which
+    /// leaves out terms in J2 squared: the distance falls 100 times when J2 is
+    /// cut 10 times. Largest measured: 0.94 m, on the 20 km hop at `e = 0.005`.
+    const FLOWN_LEG_TOL_KM: f64 = 2e-3;
 
     fn test_epoch() -> Epoch {
         crate::test_helpers::test_epoch()
@@ -711,28 +681,75 @@ mod tests {
         );
     }
 
-    /// CW short transfer (`nt < 0.1`) uses linear approximation.
+    /// Fly planned legs in a numerical J2 propagation of both spacecraft, which
+    /// shares nothing with the planner but the burns, and compare the whole path.
     #[test]
-    fn cw_short_transfer() {
-        let chief = iss_like_elements();
-        let target = Vector3::new(0.0, 1.0, 0.0);
-        let vel = Vector3::zeros();
-        let tof = 0.01 / chief.mean_motion().unwrap();
+    fn planned_leg_is_flown_as_planned() {
+        let hop = |from: f64, to: Vector3<f64>| (from, to);
+        for chief in [
+            iss_like_elements(),
+            koenig_table2_case1(),
+            koenig_table2_case2(),
+            koenig_table2_case3(),
+        ] {
+            for (from_km, target) in [
+                hop(5.0, Vector3::new(0.5, 2.0, 0.5)),
+                hop(-20.0, Vector3::new(-2.0, 10.0, 3.0)),
+            ] {
+                let departure = DepartureState {
+                    roe: QuasiNonsingularROE {
+                        dlambda: from_km / chief.a_km,
+                        ..Default::default()
+                    },
+                    chief,
+                    epoch: test_epoch(),
+                };
+                let tof_s = 0.8 * chief.period().unwrap();
+                let leg = solve_leg(
+                    &departure, &target, &Vector3::zeros(), tof_s,
+                    &TargetingConfig::default(), &PropagationModel::J2Stm,
+                )
+                .unwrap();
 
-        let guess = cw_initial_guess(&chief, &target, &vel, tof, 1.0).unwrap();
-        assert!(guess.norm() > 0.0, "Short transfer should produce nonzero guess");
+                let start = states_from_roe(&departure.roe, &chief).unwrap();
+                let burned = StateVector {
+                    velocity_eci_km_s: start.deputy.velocity_eci_km_s
+                        + ric_to_eci_dv(&leg.departure_maneuver.dv_ric_km_s, &start.chief).unwrap(),
+                    ..start.deputy
+                };
+                let samples = u32::try_from(leg.trajectory.len() - 1).unwrap();
+                let chief_flown = propagate_j2_numerical(&start.chief, tof_s, samples).unwrap();
+                let deputy_flown = propagate_j2_numerical(&burned, tof_s, samples).unwrap();
+                let worst_km = leg
+                    .trajectory
+                    .iter()
+                    .zip(chief_flown.iter().zip(&deputy_flown))
+                    .map(|(planned, (c, d))| {
+                        let flown = eci_to_ric_relative(c, d).unwrap();
+                        (flown.position_ric_km - planned.ric.position_ric_km).norm()
+                    })
+                    .fold(0.0, f64::max);
+                assert!(worst_km < FLOWN_LEG_TOL_KM, "e = {}, from {from_km} km: {worst_km} km", chief.e);
+            }
+        }
     }
 
-    /// CW long transfer uses full STM inversion.
+    /// After a whole orbit a radial offset hardly responds to a burn, so such a
+    /// leg is refused, with the miss that remains, rather than planned with a
+    /// burn of hundreds of m/s that the linear model wrongly called a solution.
     #[test]
-    fn cw_long_transfer() {
+    fn whole_orbit_radial_leg_is_refused() {
         let chief = iss_like_elements();
-        let target = Vector3::new(0.0, 5.0, 0.0);
-        let vel = Vector3::zeros();
-        let period = std::f64::consts::TAU / chief.mean_motion().unwrap();
-
-        let guess = cw_initial_guess(&chief, &target, &vel, period, 1.0).unwrap();
-        assert!(guess.norm() > 0.0, "Long transfer should produce nonzero guess");
+        let departure = DepartureState { roe: zero_roe(), chief, epoch: test_epoch() };
+        let target = Vector3::new(0.5, 0.0, 0.0);
+        let result = solve_leg(
+            &departure, &target, &Vector3::zeros(), chief.period().unwrap(),
+            &TargetingConfig::default(), &PropagationModel::J2Stm,
+        );
+        let Err(MissionError::TargetingConvergence { final_error_km, .. }) = result else {
+            panic!("expected TargetingConvergence, got {result:?}");
+        };
+        assert!(final_error_km <= target.norm(), "miss grew to {final_error_km} km");
     }
 
     /// Deterministic: same inputs produce same outputs.
@@ -836,57 +853,6 @@ mod tests {
         );
     }
 
-    /// Analytical Jacobian matches central-difference FD Jacobian.
-    #[test]
-    fn analytical_jacobian_matches_fd() {
-        let chief = iss_like_elements();
-        let epoch = test_epoch();
-        let period = std::f64::consts::TAU / chief.mean_motion().unwrap();
-        let propagator = PropagationModel::J2Stm;
-        let departure = DepartureState { roe: zero_roe(), chief, epoch };
-
-        let tof_s = period * 0.75;
-        let dv1 = Vector3::new(0.001, 0.002, 0.0005);
-        let fd_step = JACOBIAN_FD_STEP_KM_S;
-
-        // Analytical Jacobian
-        let jac_analytical = compute_analytical_jacobian(&chief, tof_s).unwrap();
-
-        // Central-difference FD Jacobian
-        let mut jac_fd = SMatrix::<f64, 3, 3>::zeros();
-        for j in 0..3 {
-            let mut dv_plus = dv1;
-            let mut dv_minus = dv1;
-            dv_plus[j] += fd_step;
-            dv_minus[j] -= fd_step;
-
-            let (state_p, _) = forward_model(&departure, &dv_plus, tof_s, &propagator).unwrap();
-            let (state_m, _) = forward_model(&departure, &dv_minus, tof_s, &propagator).unwrap();
-
-            let inv_2h = 1.0 / (2.0 * fd_step);
-            for i in 0..3 {
-                jac_fd[(i, j)] = (state_p.ric.position_ric_km[i] - state_m.ric.position_ric_km[i]) * inv_2h;
-            }
-        }
-
-        // Compare element-by-element
-        for i in 0..3 {
-            for j in 0..3 {
-                let a = jac_analytical[(i, j)];
-                let f = jac_fd[(i, j)];
-                let rel_err = if f.abs() > JACOBIAN_NEAR_ZERO_THRESHOLD {
-                    (a - f).abs() / f.abs()
-                } else {
-                    (a - f).abs()
-                };
-                assert!(
-                    rel_err < JACOBIAN_FD_REL_TOL,
-                    "Jacobian mismatch at ({i},{j}): analytical={a:.6e}, fd={f:.6e}, rel_err={rel_err:.2e}"
-                );
-            }
-        }
-    }
-
     /// `TargetingConvergence`: `max_iterations=1` with a large target should not converge.
     #[test]
     fn targeting_convergence_failure() {
@@ -901,7 +867,7 @@ mod tests {
         };
         let departure = DepartureState { roe: zero_roe(), chief, epoch };
 
-        // Large target far from CW initial guess
+        // Large target
         let target_pos = Vector3::new(50.0, 100.0, 20.0);
         let target_vel = Vector3::zeros();
 
@@ -914,18 +880,17 @@ mod tests {
         );
     }
 
-    /// J2 propagator converges in exactly 1 Newton correction (linear system).
-    ///
-    /// `max_iterations: 2` because iteration 0 computes the correction and
-    /// iteration 1 evaluates the corrected guess (verifying convergence).
+    /// Newton converges quadratically from the coast: the first step is off by
+    /// the curvature of the map, meters for a 5 km leg, and the second by less
+    /// than the tolerance. The third pass confirms it.
     #[test]
-    fn j2_converges_in_one_iteration() {
+    fn converges_in_two_newton_steps() {
         let chief = iss_like_elements();
         let epoch = test_epoch();
         let period = std::f64::consts::TAU / chief.mean_motion().unwrap();
         let propagator = PropagationModel::J2Stm;
         let config = TargetingConfig {
-            max_iterations: 2,
+            max_iterations: 3,
             ..TargetingConfig::default()
         };
         let departure = DepartureState { roe: zero_roe(), chief, epoch };
@@ -938,7 +903,7 @@ mod tests {
         );
         assert!(
             result.is_ok(),
-            "J2 targeting should converge in 1 iteration, got: {result:?}"
+            "should converge in 2 steps, got: {result:?}"
         );
     }
 

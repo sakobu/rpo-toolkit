@@ -33,8 +33,7 @@
 //! downstream maneuver boundaries: each leg applies the PLANNED Δv (from the
 //! targeter) to the PERTURBED ROE (from the COLA cascade). The chief orbit is
 //! unaffected by the deputy's avoidance maneuver, so all chief elements remain
-//! as planned. `apply_maneuver` is linear (`new_roe = old_roe + B·Δv`), so the
-//! perturbation cascades correctly through each boundary.
+//! as planned.
 //!
 //! # References
 //! - D'Amico, "Formation Flying" §4.3.4 (AFC mode logic — assessment pattern)
@@ -44,8 +43,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::constants::TWO_PI;
-use crate::elements::gve;
+use crate::elements::gve::apply_maneuver;
 use crate::mission::avoidance::{compute_avoidance, AvoidanceManeuver, ColaConfig};
 use crate::mission::closest_approach::{find_closest_approaches, ClosestApproach};
 use crate::mission::types::{ManeuverLeg, WaypointMission};
@@ -264,7 +262,7 @@ fn verify_downstream(
         let downstream_index = leg_index + 1 + j;
 
         // Apply departure maneuver of downstream leg
-        let Ok(post_departure) = gve::apply_maneuver(
+        let Ok(post_departure) = apply_maneuver(
             &current_roe,
             &downstream_leg.departure_maneuver.dv_ric_km_s,
             &downstream_leg.departure_chief_mean,
@@ -308,7 +306,7 @@ fn verify_downstream(
         };
 
         // Apply arrival maneuver to cascade perturbation to next leg
-        let Ok(next_roe) = gve::apply_maneuver(
+        let Ok(next_roe) = apply_maneuver(
             &state_at_end.roe,
             &downstream_leg.arrival_maneuver.dv_ric_km_s,
             &downstream_leg.arrival_chief_mean,
@@ -331,7 +329,6 @@ fn propagate_cola_to_leg_end(
     leg: &ManeuverLeg,
     propagator: &PropagationModel,
 ) -> Option<crate::types::QuasiNonsingularROE> {
-    let n = leg.departure_chief_mean.mean_motion().ok()?;
     let delta_t = (maneuver.epoch - leg.departure_maneuver.epoch).to_seconds();
 
     // Propagate ROE to burn time
@@ -344,14 +341,11 @@ fn propagate_cola_to_leg_end(
         )
         .ok()?;
 
-    // Advance chief mean anomaly to burn time
-    let mut chief_at_burn = leg.departure_chief_mean;
-    chief_at_burn.mean_anomaly_rad =
-        (leg.departure_chief_mean.mean_anomaly_rad + n * delta_t).rem_euclid(TWO_PI);
+    let chief_at_burn = state_at_burn.chief_mean;
 
     // Apply COLA maneuver
     let post_cola_roe =
-        gve::apply_maneuver(&state_at_burn.roe, &maneuver.dv_ric_km_s, &chief_at_burn).ok()?;
+        apply_maneuver(&state_at_burn.roe, &maneuver.dv_ric_km_s, &chief_at_burn).ok()?;
 
     // Propagate to end of current leg
     let remaining_tof = leg.tof_s - delta_t;
@@ -361,7 +355,7 @@ fn propagate_cola_to_leg_end(
         .ok()?;
 
     // Apply current leg's arrival maneuver
-    gve::apply_maneuver(
+    apply_maneuver(
         &state_at_leg_end.roe,
         &leg.arrival_maneuver.dv_ric_km_s,
         &leg.arrival_chief_mean,

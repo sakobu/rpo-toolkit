@@ -282,7 +282,7 @@ pub const DMF_RATE_UPPER_BOUND: f64 = 1e-6;
 // Trajectory propagation helper
 // =========================================================================
 
-/// Propagate ROE state with J2Stm for testing.
+/// Propagate ROE state with J2 for testing.
 ///
 /// Wraps `PropagationModel::J2Stm.propagate_with_steps()` with a default
 /// epoch (2026-01-01 UTC) for tests that don't depend on epoch.
@@ -299,7 +299,7 @@ pub fn propagate_test_trajectory(
     propagate_test_trajectory_at(roe, chief, epoch, dt_s, n_steps)
 }
 
-/// Propagate ROE state with J2Stm for testing at a specific epoch.
+/// Propagate ROE state with J2 for testing at a specific epoch.
 ///
 /// Same as [`propagate_test_trajectory`] but with caller-specified epoch.
 /// Use when the test needs the epoch value (e.g., passing it to downstream functions).

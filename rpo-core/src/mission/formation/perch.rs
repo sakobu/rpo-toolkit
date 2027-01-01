@@ -13,13 +13,14 @@
 //! - D'Amico Eq. 2.23: `d_min = a · min(|δe|, |δi|)` for parallel e/i
 //! - D'Amico Eq. 2.32: nominal safe formation configuration
 
+use crate::elements::roe_to_ric::roe_to_ric;
 use crate::mission::errors::MissionError;
 use crate::mission::planning::perch_to_roe;
 use crate::mission::safety::compute_ei_separation;
 use crate::mission::types::PerchGeometry;
 use crate::types::{MeanElements, QuasiNonsingularROE};
 
-use super::safety_envelope::compute_safety_projection;
+use super::safety_envelope::enrich_at_position;
 use super::{
     EiAlignment, FormationDesignError, LINEARIZATION_PERTURBATION_BOUND, SafePerch,
     SafetyRequirements,
@@ -163,8 +164,8 @@ fn enrich_simple_perch(
 
 /// Enrich Custom perch via direct safety projection on original ROE.
 ///
-/// Applies `compute_safety_projection` directly to the user's custom ROE,
-/// preserving the original e/i structure when it already meets the safety
+/// Applies `enrich_at_position` directly to the user's custom ROE, keeping the
+/// RIC position it has at the perch epoch and preserving the original e/i structure when it already meets the safety
 /// threshold. This avoids the lossy ROE→RIC→minimum-norm roundtrip that
 /// would discard the original ROE's e/i information.
 fn enrich_custom_perch(
@@ -172,8 +173,10 @@ fn enrich_custom_perch(
     chief_mean: &MeanElements,
     requirements: &SafetyRequirements,
 ) -> Result<SafePerch, FormationDesignError> {
-    let (enriched_roe, resolved) = compute_safety_projection(
+    let position_ric_km = roe_to_ric(custom_roe, chief_mean)?.position_ric_km;
+    let (enriched_roe, resolved) = enrich_at_position(
         custom_roe,
+        &position_ric_km,
         chief_mean,
         requirements,
         0.0, // no J2 pre-rotation: static perch geometry

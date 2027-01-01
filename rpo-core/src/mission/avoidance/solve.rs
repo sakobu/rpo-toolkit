@@ -429,7 +429,7 @@ mod tests {
     #![allow(clippy::similar_names)]
 
     use super::*;
-    use crate::elements::gve;
+    use crate::elements::gve::apply_maneuver;
     use crate::mission::closest_approach::{find_closest_approaches, ClosestApproach};
     use crate::test_helpers::{
         damico_table21_case1_roe, damico_table21_chief, propagate_test_trajectory_at, test_epoch,
@@ -729,7 +729,7 @@ mod tests {
                     chief_at_burn.mean_anomaly_rad =
                         (chief.mean_anomaly_rad + n * burn_s).rem_euclid(TWO_PI);
                     let post_burn =
-                        gve::apply_maneuver(&at_burn.roe, &m.dv_ric_km_s, &chief_at_burn).unwrap();
+                        apply_maneuver(&at_burn.roe, &m.dv_ric_km_s, &chief_at_burn).unwrap();
                     for d in pass_distances(&post_burn, &chief_at_burn, m.epoch, tof_s - burn_s) {
                         assert!(
                             d >= config.target_distance_km - COLA_NEWTON_TOL_KM,

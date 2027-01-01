@@ -1,4 +1,4 @@
-//! Propagation model enum and analytical J2 STM implementations.
+//! Propagation model selection and propagated relative states.
 
 use hifitime::{Duration, Epoch};
 use serde::{Deserialize, Serialize};
@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use crate::elements::keplerian_conversions::ConversionError;
 use crate::propagation::drag_stm::propagate_roe_j2_drag;
 use crate::elements::roe_to_ric::roe_to_ric;
-use crate::propagation::stm::propagate_roe_stm;
+use crate::propagation::secular::propagate_roe_j2;
 use crate::types::{KeplerError, MeanElements, QuasiNonsingularROE, RICState};
 
 /// Density-model-free (DMF) differential drag configuration (Koenig Sec. VIII).
@@ -69,7 +69,7 @@ pub enum PropagationError {
         /// The requested number of steps.
         n_steps: usize,
     },
-    /// ROE→RIC conversion failed (theoretically unreachable after STM validation).
+    /// Conversion between ROE, mean elements and ECI states failed.
     #[error(transparent)]
     RicConversion(#[from] ConversionError),
     /// Kepler equation or derived-quantity failure.
@@ -85,15 +85,15 @@ pub enum PropagationError {
 
 /// Analytical relative-orbit propagator, selected at construction time.
 ///
-/// Dispatches to the appropriate closed-form STM at each call.
+/// Closed form at each call: no numerical integration.
 /// Use [`PropagationModel::J2Stm`] for J2-only and
 /// [`PropagationModel::J2DragStm`] to include density-model-free
 /// differential drag (Koenig Sec. VIII).
 #[derive(Debug, Clone)]
 pub enum PropagationModel {
-    /// J2-perturbed STM propagator (Koenig formulation, Eq. A6).
+    /// Secular J2 motion of both spacecraft (Koenig Eq. 13).
     J2Stm,
-    /// J2 + differential drag STM propagator (Koenig Sec. VIII / Appendix D).
+    /// Secular J2 motion plus differential drag (Koenig Sec. VIII / Appendix D).
     J2DragStm {
         /// DMF differential drag configuration.
         drag: DragConfig,
@@ -112,7 +112,7 @@ impl PropagationModel {
     ///
     /// # References
     /// Per-variant equation citations live on the enum variants themselves:
-    /// see [`Self::J2Stm`] (Koenig Eq. A6) and [`Self::J2DragStm`]
+    /// see [`Self::J2Stm`] (Koenig Eq. 13) and [`Self::J2DragStm`]
     /// (Koenig Sec. VIII / Appendix D).
     pub fn propagate(
         &self,
@@ -123,7 +123,7 @@ impl PropagationModel {
     ) -> Result<PropagatedState, PropagationError> {
         match self {
             Self::J2Stm => {
-                let (roe, chief_mean) = propagate_roe_stm(roe_0, chief_mean_0, dt_s)?;
+                let (roe, chief_mean) = propagate_roe_j2(roe_0, chief_mean_0, dt_s)?;
                 Ok(make_propagated_state(roe, chief_mean, epoch_0, dt_s)?)
             }
             Self::J2DragStm { drag } => {
@@ -146,7 +146,7 @@ impl PropagationModel {
     ///
     /// # References
     /// Per-variant equation citations live on the enum variants themselves:
-    /// see [`Self::J2Stm`] (Koenig Eq. A6) and [`Self::J2DragStm`]
+    /// see [`Self::J2Stm`] (Koenig Eq. 13) and [`Self::J2DragStm`]
     /// (Koenig Sec. VIII / Appendix D).
     pub fn propagate_with_steps(
         &self,

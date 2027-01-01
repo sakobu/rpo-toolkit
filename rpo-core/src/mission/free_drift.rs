@@ -149,12 +149,9 @@ pub fn bounded_motion_residual(
 /// - `num_steps >= 2`
 ///
 /// # Validity regime
-/// - Near-circular chief orbit (`e < ~0.1`): the ROE linearization
-///   and J2 STM assume near-circular orbits. Accuracy degrades for
-///   higher eccentricities.
-/// - Small relative separation (`δr/r << 1`): the ROE-to-RIC mapping
-///   is a first-order linearization. Free-drift trajectories for large
-///   initial separations should be validated with full physics.
+/// - The path holds for any eccentricity and separation, to first order in J2.
+/// - The bounded-motion residual (D'Amico Eq. 2.33) is a near-circular result
+///   (`e < ~0.1`) for small separations.
 /// - `e → 1`: bounded-motion residual's γ diverges (η → 0). The
 ///   propagation itself may still succeed but the diagnostic is
 ///   unreliable for high-eccentricity orbits.

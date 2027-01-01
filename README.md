@@ -155,18 +155,18 @@ See [docs/formation-design.md](docs/formation-design.md) for the primitives (e/i
 
 ## Performance
 
-Analytical engine benchmarks (Apple M-series, single core, `cargo bench -p rpo-core`):
+Analytical engine benchmarks (x86-64 cloud VM, single core, `cargo bench -p rpo-core`):
 
 | Operation                 | Time    | Notes                                        |
 | ------------------------- | ------- | -------------------------------------------- |
-| `roe_to_ric`              | 7.5 ns  | ROE -> RIC mapping                           |
-| `analyze_safety`          | 12.8 ns | passive safety analysis                      |
-| `propagate_j2_drag_stm`   | 87.3 ns | J2+drag STM propagation (1 orbit)            |
-| `classify_separation`     | 133 ns  | ECI -> mean elements -> ROE -> classify      |
-| `find_closest_approaches` | 4.0 us  | Brent-refined POCA (1 leg)                   |
-| `solve_leg`               | 14.6 us | Newton-Raphson dv targeting (1 leg)          |
-| `assess_cola`             | 39.0 us | COLA assessment (2-leg mission)              |
-| `plan_waypoint_mission`   | 198 us  | full 2-waypoint mission plan (incl. eclipse) |
+| `analyze_safety`          | 44 ns   | passive safety analysis                      |
+| `roe_to_ric`              | 0.78 us | ROE -> RIC through both spacecraft states    |
+| `propagate_j2_drag_stm`   | 1.4 us  | J2+drag propagation (1 orbit)                |
+| `classify_separation`     | 2.0 us  | ECI -> mean elements -> ROE -> classify      |
+| `find_closest_approaches` | 74 us   | Brent-refined POCA (1 leg)                   |
+| `solve_leg`               | 285 us  | Newton-Raphson dv targeting (1 leg)          |
+| `plan_waypoint_mission`   | 1.2 ms  | full 2-waypoint mission plan (incl. eclipse) |
+| `assess_cola`             | 7.7 ms  | COLA assessment (2-leg mission)              |
 
 Full benchmark suite (component conversions, intermediate eclipse stages, free-drift, etc.) runs via `cargo bench -p rpo-core`; Criterion HTML reports land in `target/criterion/`.
 
@@ -177,20 +177,21 @@ Validated against nyx-space full-physics propagation — J2 harmonics, US Std At
 The table below shows **actual observed errors** from running the bundled validation example — reproducible with one command:
 
 ```bash
-cargo run -p rpo-cli -- validate --input examples/validate.json              # J2 STM
+cargo run -p rpo-cli -- validate --input examples/validate.json              # J2
 cargo run -p rpo-cli -- validate --input examples/validate.json --auto-drag  # J2 + DMF drag
 ```
 
 | Scenario                                      | Max        | Mean   | RMS  |
 | --------------------------------------------- | ---------- | ------ | ---- |
-| J2 STM, 3 legs, ~4.5 orbits (no drag)         | 205 m      | 71 m   | 95 m |
-| J2 + DMF-drag STM, 3 legs (auto-drag)         | **26 m**   | 9 m    | 10 m |
+| J2, 3 legs, ~4.5 orbits (no drag)             | 215 m      | 68 m   | 93 m |
+| J2 + DMF drag, 3 legs (auto-drag)             | **18 m**   | 11 m   | 12 m |
+| J2, same legs, same spacecraft on both sides  | **0.3 m**  | 0.1 m  | 0.2 m |
 | Eclipse Sun direction (Meeus vs ANISE DE440s) | **0.005°** | 0.005° | —    |
 | Eclipse entry/exit timing                     | 83 s       | 32 s   | —    |
 
-Velocity error stays under 40 mm/s (no-drag) and 20 mm/s (auto-drag) across the same run. The no-drag error is the differential drag that model leaves out: the two example spacecraft have different ballistic coefficients. With the same spacecraft on both sides, the no-drag maximum is 11 m.
+Velocity error stays under 40 mm/s (no-drag) and 10 mm/s (auto-drag) across the same run. The no-drag error is the differential drag that model leaves out: the two example spacecraft have different ballistic coefficients. With the same spacecraft on both sides the maximum is 0.3 m, so what remains in the auto-drag row is the drag model too, not the relative motion or the burns.
 
-Regression tests enforce conservative pass/fail gates with ~10× margin over observed errors, and the J2 STM is checked against numerical J2 propagation for the three test orbits in Koenig et al. (2017), Table 2. See [docs/validation.md](docs/validation.md) for the exact constants and test names.
+Regression tests enforce conservative pass/fail gates with ~10× margin over observed errors, and J2 propagation is checked against numerical J2 propagation for the three test orbits in Koenig et al. (2017), Table 2. See [docs/validation.md](docs/validation.md) for the exact constants and test names.
 
 **Outside this regime:** GEO, HEO, highly eccentric orbits, and formations with `δr/r > 0.5%` are not currently validated against full physics.
 

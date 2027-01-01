@@ -3,11 +3,10 @@
 //! Threads covariance propagation kernels from `propagation::covariance`
 //! across a multi-leg waypoint mission.
 
-use hifitime::Duration;
 use nalgebra::Vector3;
 
 use crate::propagation::covariance::propagate::{
-    compute_mahalanobis_distance, propagate_sample, roe_covariance_to_ric_position,
+    compute_mahalanobis_distance, propagate_covariance, roe_covariance_to_ric_position,
     update_covariance_at_maneuver,
 };
 use crate::propagation::covariance::types::{
@@ -15,14 +14,10 @@ use crate::propagation::covariance::types::{
     NavigationAccuracy,
 };
 use crate::propagation::covariance::CovarianceError;
-use crate::propagation::j2_params::compute_j2_params;
 use crate::propagation::propagator::PropagationModel;
-use crate::propagation::stm::propagate_chief_mean;
-use crate::types::{Matrix6, QuasiNonsingularROE};
+use crate::types::Matrix6;
 
 use super::types::WaypointMission;
-
-use crate::elements::roe_to_ric::roe_to_ric;
 
 /// Propagate covariance across a complete waypoint mission.
 ///
@@ -74,22 +69,20 @@ pub fn propagate_mission_covariance(
                 &current_p,
                 unc,
                 &leg.departure_maneuver.dv_ric_km_s,
+                &leg.pre_departure_roe,
                 &leg.departure_chief_mean,
             )?;
         }
         let p_post_dep = current_p;
 
         // 2. Coast arc setup
-        let j2p = compute_j2_params(&leg.departure_chief_mean)?;
-        let roe_vec_0 = leg.post_departure_roe.to_vector();
         // Convert to u32 for lossless f64 conversion (n_steps is typically 50–200).
         // Rejects absurd inputs rather than silently saturating.
         let n = u32::try_from(n_steps.max(1))
             .map_err(|_| CovarianceError::TooManySteps { n_steps })?;
         let n_div = f64::from(n);
 
-        // 3. Sample loop — compute STM once per sample, reuse for both
-        //    covariance propagation and nominal ROE evolution.
+        // 3. Sample loop
         let mut states = Vec::with_capacity(n as usize + 1); // u32 → usize: always safe (usize ≥ 32 bits)
         let mut leg_max_sigma3 = 0.0_f64;
         let mut leg_min_mahal = f64::INFINITY;
@@ -98,21 +91,16 @@ pub fn propagate_mission_covariance(
         for j in 0..=n {
             let tau_j = leg.tof_s * f64::from(j) / n_div;
 
-            // Compute STM once, reuse for covariance and nominal ROE
-            let (p_j, roe_vec_j) = propagate_sample(
-                &p_post_dep, &roe_vec_0, &j2p, &leg.departure_chief_mean, propagator, tau_j,
-            );
-            let roe_j = QuasiNonsingularROE::from_vector(&roe_vec_j);
-
-            // Advance chief mean elements
-            let chief_j = propagate_chief_mean(&leg.departure_chief_mean, &j2p, tau_j);
-
-            // Convert to RIC position
-            let ric_j = roe_to_ric(&roe_j, &chief_j)?;
-            let ric_position = ric_j.position_ric_km;
-
-            // Project to RIC position covariance
-            let p_ric_pos = roe_covariance_to_ric_position(&p_j, &chief_j)?;
+            let nominal = propagator.propagate(
+                &leg.post_departure_roe,
+                &leg.departure_chief_mean,
+                leg.departure_maneuver.epoch,
+                tau_j,
+            )?;
+            let ric_position = nominal.ric.position_ric_km;
+            let p_j = propagate_covariance(&p_post_dep, &leg.departure_chief_mean, tau_j)?;
+            let p_ric_pos =
+                roe_covariance_to_ric_position(&p_j, &nominal.roe, &nominal.chief_mean)?;
 
             // 3-sigma bounds
             let sigma3 = Vector3::new(
@@ -137,7 +125,7 @@ pub fn propagate_mission_covariance(
             p_last = p_j;
 
             states.push(CovarianceState {
-                epoch: leg.departure_maneuver.epoch + Duration::from_seconds(tau_j),
+                epoch: nominal.epoch,
                 elapsed_s: tau_j,
                 covariance_roe: p_j,
                 covariance_ric_position_km2: p_ric_pos,
@@ -155,6 +143,7 @@ pub fn propagate_mission_covariance(
                 &p_end_coast,
                 unc,
                 &leg.arrival_maneuver.dv_ric_km_s,
+                &leg.pre_arrival_roe,
                 &leg.arrival_chief_mean,
             )?
         } else {
@@ -193,7 +182,7 @@ mod tests {
     use crate::test_helpers::{iss_like_elements, test_epoch};
     use crate::mission::config::MissionConfig;
     use crate::mission::types::Waypoint;
-    use crate::types::DepartureState;
+    use crate::types::{DepartureState, QuasiNonsingularROE};
 
     /// Monotonicity margin: trace differences below this are numerical
     /// noise from symmetrization. Set to ~machine-epsilon level.
@@ -278,7 +267,7 @@ mod tests {
     fn mission_initial_covariance() -> Matrix6 {
         let nav = default_nav();
         let chief = iss_like_elements();
-        ric_accuracy_to_roe_covariance(&nav, &chief).unwrap()
+        ric_accuracy_to_roe_covariance(&nav, &mission_departure().roe, &chief).unwrap()
     }
 
     #[test]

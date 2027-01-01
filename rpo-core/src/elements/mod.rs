@@ -1,15 +1,15 @@
-//! Element conversions, ROE computation, frame mapping, and GVE.
+//! Element conversions, ROE computation, frame mapping, and impulsive burns.
 
 pub mod earth_rotation;
 pub mod eci_ecef;
 pub mod eci_ric_dcm;
 pub mod eclipse;
 pub mod geodetic;
-pub mod gve;
 pub mod keplerian_conversions;
+pub mod gve;
 pub mod mean_osculating;
-pub mod roe;
 pub mod roe_to_ric;
+pub mod roe;
 
 pub use earth_rotation::earth_rotation_angle_rad;
 pub use eci_ecef::{
@@ -25,11 +25,10 @@ pub use eclipse::{
     extract_eclipse_intervals, moon_position_eci_km, sun_position_eci_km, EclipseGeometryError,
 };
 pub use geodetic::{ecef_to_geodetic, geodetic_to_ecef_km, GeodeticError};
-pub use gve::{apply_maneuver, compute_b_matrix};
 pub use keplerian_conversions::{keplerian_to_state, state_to_keplerian, ConversionError};
+pub use gve::{apply_maneuver, maneuver_jacobian};
 pub use mean_osculating::{mean_to_state, state_to_mean};
-pub use roe::{compute_roe, deputy_from_roe, wrap_angle};
 pub use roe_to_ric::{
-    compute_t_matrix, compute_t_position, compute_t_velocity, ric_position_to_roe, roe_to_ric,
-    RicError,
+    ric_position_to_roe, ric_to_roe, roe_to_ric, roe_to_ric_jacobian, RicError,
 };
+pub use roe::{compute_roe, deputy_from_roe, wrap_angle};
