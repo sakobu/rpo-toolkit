@@ -199,6 +199,19 @@ mod tests {
     }
 
     #[test]
+    fn mission_markdown_names_avoidance_burns_that_could_not_be_checked() {
+        let (input, mut output) = load_example_mission();
+        output.safety.cola_unverified = Some(vec![rpo_core::mission::UnverifiedBurn {
+            original_leg_index: 0,
+            first_unchecked_leg_index: 1,
+            error_message: "no closed orbit".into(),
+        }]);
+        let md = mission_to_markdown(&output, &input, false);
+        assert!(md.contains("## COLA Burns Not Fully Checked"), "{md}");
+        assert!(md.contains("| 1 | 2 | no closed orbit |"), "{md}");
+    }
+
+    #[test]
     fn mission_markdown_contains_expected_sections() {
         let input: PipelineInput =
             serde_json::from_str(

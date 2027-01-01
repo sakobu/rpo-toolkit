@@ -49,8 +49,8 @@ use crate::mission::avoidance::{
 };
 use crate::mission::closest_approach::{find_closest_approaches, ClosestApproach};
 use crate::mission::types::{ManeuverLeg, WaypointMission};
-use crate::propagation::propagator::PropagationModel;
-use crate::types::DepartureState;
+use crate::propagation::propagator::{PropagationError, PropagationModel};
+use crate::types::{DepartureState, QuasiNonsingularROE};
 
 // ---------------------------------------------------------------------------
 // Public types
@@ -89,12 +89,27 @@ pub struct SkippedLeg {
     pub error_message: String,
 }
 
+/// An avoidance burn whose effect on the later legs is not fully known.
+#[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
+#[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UnverifiedBurn {
+    /// Leg index where the avoidance maneuver was applied.
+    pub original_leg_index: usize,
+    /// First later leg that could not be checked. The legs after it were not
+    /// checked either, because each one starts from the one before.
+    pub first_unchecked_leg_index: usize,
+    /// Human-readable description of why the check failed.
+    pub error_message: String,
+}
+
 /// Result of COLA assessment.
 ///
 /// Downstream code pattern-matches on this to decide how to present results.
 /// The `skipped` field in `Avoidance` and `SecondaryConjunction` surfaces legs
 /// where COLA failed (budget exceeded, degenerate geometry, etc.) so the
-/// operator can see why a violation was not addressed.
+/// operator can see why a violation was not addressed. `unverified` lists the
+/// burns whose later legs could not all be checked.
 #[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
 #[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -102,12 +117,15 @@ pub struct SkippedLeg {
 pub enum ColaAssessment {
     /// All POCAs satisfy the alert threshold — no action needed.
     Nominal,
-    /// Avoidance maneuvers computed; all downstream legs verified clean.
+    /// Avoidance maneuvers computed. Every downstream leg that was checked is
+    /// clean, which is all of them if `unverified` is empty.
     Avoidance {
         /// Computed avoidance maneuvers (one per violating leg that succeeded).
         maneuvers: Vec<AvoidanceManeuver>,
         /// Legs where COLA was attempted but failed.
         skipped: Vec<SkippedLeg>,
+        /// Burns whose downstream legs could not all be checked.
+        unverified: Vec<UnverifiedBurn>,
     },
     /// Avoidance maneuvers computed, but at least one created a new
     /// conjunction risk on a downstream leg.
@@ -118,6 +136,8 @@ pub enum ColaAssessment {
         secondary_violations: Vec<SecondaryViolation>,
         /// Legs where COLA was attempted but failed.
         skipped: Vec<SkippedLeg>,
+        /// Burns whose downstream legs could not all be checked.
+        unverified: Vec<UnverifiedBurn>,
     },
 }
 
@@ -208,24 +228,33 @@ pub fn assess_cola(
         return ColaAssessment::Avoidance {
             maneuvers: Vec::new(),
             skipped,
+            unverified: Vec::new(),
         };
     }
 
     // Multi-leg post-avoidance verification
     let mut secondary_violations = Vec::new();
+    let mut unverified = Vec::new();
     for m in &maneuvers {
-        let secondaries =
-            verify_downstream(m, &mission.legs, m.leg_index, propagator, config);
-        secondary_violations.extend(secondaries);
+        let check = verify_downstream(
+            m,
+            &mission.legs,
+            m.leg_index,
+            propagator,
+            config,
+            &mut secondary_violations,
+        );
+        unverified.extend(check.err());
     }
 
     if secondary_violations.is_empty() {
-        ColaAssessment::Avoidance { maneuvers, skipped }
+        ColaAssessment::Avoidance { maneuvers, skipped, unverified }
     } else {
         ColaAssessment::SecondaryConjunction {
             maneuvers,
             secondary_violations,
             skipped,
+            unverified,
         }
     }
 }
@@ -235,138 +264,119 @@ pub fn assess_cola(
 // ---------------------------------------------------------------------------
 
 /// Cascade a COLA maneuver's perturbation through downstream legs and check
-/// for secondary conjunctions.
+/// for secondary conjunctions, which are added to `violations`.
 ///
-/// For each downstream leg M after the COLA leg N:
-/// 1. Apply leg M's departure Δv to the perturbed ROE at M's boundary
-/// 2. Propagate through M's coast arc
-/// 3. Find the closest approaches of the perturbed coast, its end included
-/// 4. Apply leg M's arrival Δv to cascade the perturbation to M+1
+/// Each leg starts where the one before it ended, so the check stops at the
+/// first leg that fails. The violations found until then still count.
 ///
 /// The chief orbit is unaffected (COLA only changes the deputy), so all
 /// chief elements use the planned values from the mission.
+///
+/// # Errors
+/// Returns the first leg that could not be checked and why.
 fn verify_downstream(
     maneuver: &AvoidanceManeuver,
     legs: &[ManeuverLeg],
     leg_index: usize,
     propagator: &PropagationModel,
     config: &ColaConfig,
-) -> Vec<SecondaryViolation> {
-    if leg_index + 1 >= legs.len() {
-        return Vec::new();
-    }
-
-    // Propagate COLA perturbation to the end of the current leg
-    let Some(perturbed_post_arrival) =
-        propagate_cola_to_leg_end(maneuver, &legs[leg_index], propagator)
-    else {
-        return Vec::new();
-    };
-
-    // Cascade through downstream legs
-    let mut current_roe = perturbed_post_arrival;
-    let mut violations = Vec::new();
-
-    for (j, downstream_leg) in legs[leg_index + 1..].iter().enumerate() {
-        let downstream_index = leg_index + 1 + j;
-
-        // Apply departure maneuver of downstream leg
-        let Ok(post_departure) = apply_maneuver(
-            &current_roe,
-            &downstream_leg.departure_maneuver.dv_ric_km_s,
-            &downstream_leg.departure_chief_mean,
-        ) else {
-            break;
-        };
-
-        let departure = DepartureState {
-            roe: post_departure,
-            ..downstream_leg.coast_departure()
-        };
-        let Ok(pocas) =
-            find_closest_approaches(&departure, downstream_leg.tof_s, propagator, downstream_index)
-        else {
-            break;
-        };
-        // The start is the end of the leg before, which was checked there.
-        let closest = pocas
-            .iter()
-            .filter(|p| !p.is_at_leg_start())
-            .min_by(|a, b| a.distance_km.total_cmp(&b.distance_km))
-            .filter(|p| p.distance_km < config.target_distance_km);
-        if let Some(closest) = closest {
-            violations.push(SecondaryViolation {
+    violations: &mut Vec<SecondaryViolation>,
+) -> Result<(), UnverifiedBurn> {
+    // A failure at the end of a leg only matters if another leg follows, so it
+    // is kept until then.
+    let mut previous_end = propagate_cola_to_leg_end(maneuver, &legs[leg_index], propagator);
+    for (downstream_index, leg) in legs.iter().enumerate().skip(leg_index + 1) {
+        let check = previous_end
+            .and_then(|roe| check_perturbed_leg(&roe, leg, downstream_index, propagator))
+            .map_err(|error| UnverifiedBurn {
                 original_leg_index: leg_index,
-                violated_leg_index: downstream_index,
-                poca: closest.clone(),
-            });
-        }
-
-        let Ok(state_at_end) = propagator.propagate(
-            &departure.roe,
-            &departure.chief,
-            departure.epoch,
-            downstream_leg.tof_s,
-        ) else {
-            break;
-        };
-
-        // Apply arrival maneuver to cascade perturbation to next leg
-        let Ok(next_roe) = apply_maneuver(
-            &state_at_end.roe,
-            &downstream_leg.arrival_maneuver.dv_ric_km_s,
-            &downstream_leg.arrival_chief_mean,
-        ) else {
-            break;
-        };
-        current_roe = next_roe;
+                first_unchecked_leg_index: downstream_index,
+                error_message: error.to_string(),
+            })?;
+        violations.extend(
+            check.closest.filter(|p| p.distance_km < config.target_distance_km).map(|poca| {
+                SecondaryViolation {
+                    original_leg_index: leg_index,
+                    violated_leg_index: downstream_index,
+                    poca,
+                }
+            }),
+        );
+        previous_end = check.end_roe;
     }
-
-    violations
+    Ok(())
 }
 
-/// Propagate the COLA maneuver's effect to the end of the current leg.
+/// A downstream leg flown from a perturbed start.
+struct PerturbedLeg {
+    /// Closest approach after the start of the leg.
+    closest: Option<ClosestApproach>,
+    /// ROE after the arrival burn.
+    end_roe: Result<QuasiNonsingularROE, PropagationError>,
+}
+
+/// Fly one leg with its planned burns from a perturbed ROE.
 ///
-/// Steps: propagate to burn → apply COLA → propagate to leg end → apply
-/// arrival maneuver. Returns the perturbed post-arrival ROE, which equals
-/// the perturbed pre-departure ROE for the next leg.
+/// 1. Apply the departure Δv to the perturbed ROE
+/// 2. Find the closest approaches of the perturbed coast, its end included
+/// 3. Propagate to the end and apply the arrival Δv
+fn check_perturbed_leg(
+    pre_departure_roe: &QuasiNonsingularROE,
+    leg: &ManeuverLeg,
+    leg_index: usize,
+    propagator: &PropagationModel,
+) -> Result<PerturbedLeg, PropagationError> {
+    let departure = DepartureState {
+        roe: apply_maneuver(
+            pre_departure_roe,
+            &leg.departure_maneuver.dv_ric_km_s,
+            &leg.departure_chief_mean,
+        )?,
+        ..leg.coast_departure()
+    };
+    let closest = find_closest_approaches(&departure, leg.tof_s, propagator, leg_index)?
+        .into_iter()
+        // The start is the end of the leg before, which was checked there.
+        .filter(|p| !p.is_at_leg_start())
+        .min_by(|a, b| a.distance_km.total_cmp(&b.distance_km));
+    Ok(PerturbedLeg {
+        closest,
+        end_roe: coast_and_arrive(&departure, leg.tof_s, leg, propagator),
+    })
+}
+
+/// ROE after the COLA burn, the rest of its leg and the arrival burn. This is
+/// the perturbed pre-departure ROE of the next leg.
 fn propagate_cola_to_leg_end(
     maneuver: &AvoidanceManeuver,
     leg: &ManeuverLeg,
     propagator: &PropagationModel,
-) -> Option<crate::types::QuasiNonsingularROE> {
-    let delta_t = (maneuver.epoch - leg.departure_maneuver.epoch).to_seconds();
+) -> Result<QuasiNonsingularROE, PropagationError> {
+    let burn_elapsed_s = (maneuver.epoch - leg.departure_maneuver.epoch).to_seconds();
+    let at_burn = propagator.propagate(
+        &leg.post_departure_roe,
+        &leg.departure_chief_mean,
+        leg.departure_maneuver.epoch,
+        burn_elapsed_s,
+    )?;
+    let after_burn = DepartureState {
+        roe: apply_maneuver(&at_burn.roe, &maneuver.dv_ric_km_s, &at_burn.chief_mean)?,
+        chief: at_burn.chief_mean,
+        epoch: maneuver.epoch,
+    };
+    coast_and_arrive(&after_burn, leg.tof_s - burn_elapsed_s, leg, propagator)
+}
 
-    // Propagate ROE to burn time
-    let state_at_burn = propagator
-        .propagate(
-            &leg.post_departure_roe,
-            &leg.departure_chief_mean,
-            leg.departure_maneuver.epoch,
-            delta_t,
-        )
-        .ok()?;
-
-    let chief_at_burn = state_at_burn.chief_mean;
-
-    // Apply COLA maneuver
-    let post_cola_roe =
-        apply_maneuver(&state_at_burn.roe, &maneuver.dv_ric_km_s, &chief_at_burn).ok()?;
-
-    // Propagate to end of current leg
-    let remaining_tof = leg.tof_s - delta_t;
-
-    let state_at_leg_end = propagator
-        .propagate(&post_cola_roe, &chief_at_burn, maneuver.epoch, remaining_tof)
-        .ok()?;
-
-    // Apply current leg's arrival maneuver
-    apply_maneuver(
-        &state_at_leg_end.roe,
-        &leg.arrival_maneuver.dv_ric_km_s,
-        &leg.arrival_chief_mean,
-    )
-    .ok()
+/// Coast to the end of a leg and apply its planned arrival burn.
+fn coast_and_arrive(
+    departure: &DepartureState,
+    duration_s: f64,
+    leg: &ManeuverLeg,
+    propagator: &PropagationModel,
+) -> Result<QuasiNonsingularROE, PropagationError> {
+    let at_end =
+        propagator.propagate(&departure.roe, &departure.chief, departure.epoch, duration_s)?;
+    Ok(apply_maneuver(&at_end.roe, &leg.arrival_maneuver.dv_ric_km_s, &leg.arrival_chief_mean)?)
 }
 
 // ---------------------------------------------------------------------------
@@ -536,7 +546,7 @@ mod tests {
 
         let decision = assess_cola(&mission, &poca, &model, &config);
         match &decision {
-            ColaAssessment::Avoidance { maneuvers, skipped } => {
+            ColaAssessment::Avoidance { maneuvers, skipped, .. } => {
                 assert!(!maneuvers.is_empty(), "expected at least one maneuver, skipped {skipped:?}");
                 assert!(skipped.is_empty(), "expected no skipped legs");
                 for m in maneuvers {
@@ -580,7 +590,7 @@ mod tests {
 
         let decision = assess_cola(&mission, &poca, &model, &config);
         match &decision {
-            ColaAssessment::Avoidance { maneuvers, skipped } => {
+            ColaAssessment::Avoidance { maneuvers, skipped, .. } => {
                 assert!(maneuvers.is_empty(), "expected no maneuvers with tiny budget");
                 assert!(!skipped.is_empty(), "expected skipped legs");
                 assert!(
@@ -701,6 +711,65 @@ mod tests {
     }
 
     // -----------------------------------------------------------------------
+    // Downstream legs that cannot be checked
+    // -----------------------------------------------------------------------
+
+    /// Assess three coasts along one tight orbit after `damage` was done to the
+    /// plan. Only the first leg asks for a burn, and the damage is invisible to it.
+    fn unverified_after(damage: impl Fn(&mut WaypointMission)) -> Vec<UnverifiedBurn> {
+        let a_km = damico_table21_chief().a_km;
+        let tight_roe = QuasiNonsingularROE {
+            dey: 0.040 / a_km,
+            diy: 0.020 / a_km,
+            ..QuasiNonsingularROE::default()
+        };
+        let model = PropagationModel::J2Stm;
+        let mut mission = chained_coasts(&tight_roe, &[1.0, 1.0, 1.0]);
+        let first_leg = build_poca(&mission, &model).swap_remove(0);
+        let config = ColaConfig { target_distance_km: 0.07, max_dv_km_s: 0.01 };
+        damage(&mut mission);
+        match assess_cola(&mission, &[first_leg, vec![], vec![]], &model, &config) {
+            ColaAssessment::Avoidance { maneuvers, unverified, .. }
+            | ColaAssessment::SecondaryConjunction { maneuvers, unverified, .. } => {
+                assert_eq!(maneuvers.len(), 1);
+                unverified
+            }
+            ColaAssessment::Nominal => panic!("the first leg passes too close"),
+        }
+    }
+
+    #[test]
+    fn burn_is_verified_when_every_later_leg_was_checked() {
+        assert!(unverified_after(|_| {}).is_empty());
+    }
+
+    #[test]
+    fn burn_names_the_later_leg_that_could_not_be_checked() {
+        for leg in [1, 2] {
+            let unverified =
+                unverified_after(|mission| mission.legs[leg].departure_chief_mean.e = 1.2);
+            assert_eq!(unverified.len(), 1);
+            assert_eq!(unverified[0].original_leg_index, 0);
+            assert_eq!(unverified[0].first_unchecked_leg_index, leg);
+            assert!(unverified[0].error_message.contains("1.2"), "{unverified:?}");
+        }
+    }
+
+    /// The end of a leg only matters for the legs after it.
+    #[test]
+    fn end_of_a_leg_counts_for_the_next_leg_only() {
+        let break_end_of = |leg: usize| {
+            unverified_after(|mission| mission.legs[leg].arrival_chief_mean.e = 1.2)
+                .iter()
+                .map(|u| u.first_unchecked_leg_index)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(break_end_of(0), [1]);
+        assert_eq!(break_end_of(1), [2]);
+        assert!(break_end_of(2).is_empty());
+    }
+
+    // -----------------------------------------------------------------------
     // Closest points at the ends of a leg
     // -----------------------------------------------------------------------
 
@@ -780,7 +849,7 @@ mod tests {
             }
             at_end += 1;
             let decision = assess_cola(&mission, &poca, &model, &config);
-            let ColaAssessment::Avoidance { maneuvers, skipped } = decision else {
+            let ColaAssessment::Avoidance { maneuvers, skipped, .. } = decision else {
                 panic!("{tof_periods} periods: expected avoidance, got {decision:?}");
             };
             assert_eq!(maneuvers.len() + skipped.len(), 1, "{tof_periods} periods");
@@ -824,7 +893,7 @@ mod tests {
         assert!(poca[1][0].is_at_leg_start() && poca[1][0].distance_km < 0.3, "{:?}", poca[1]);
 
         let (maneuvers, skipped) = match assess_cola(&mission, &poca, &model, &config) {
-            ColaAssessment::Avoidance { maneuvers, skipped }
+            ColaAssessment::Avoidance { maneuvers, skipped, .. }
             | ColaAssessment::SecondaryConjunction { maneuvers, skipped, .. } => {
                 (maneuvers, skipped)
             }
@@ -848,7 +917,7 @@ mod tests {
         let mission = chained_coasts(&receding, &[0.3]);
         let poca = build_poca(&mission, &model);
         let config = ColaConfig { target_distance_km: 0.3, max_dv_km_s: 0.01 };
-        let ColaAssessment::Avoidance { maneuvers, skipped } =
+        let ColaAssessment::Avoidance { maneuvers, skipped, .. } =
             assess_cola(&mission, &poca, &model, &config)
         else {
             panic!("expected a skipped leg");

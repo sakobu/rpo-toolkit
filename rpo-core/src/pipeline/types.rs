@@ -8,7 +8,7 @@ use nalgebra::Vector3;
 use serde::{Deserialize, Serialize};
 
 use super::errors::SafetyAnalysisError;
-use crate::mission::cola_assessment::{SecondaryViolation, SkippedLeg};
+use crate::mission::cola_assessment::{SecondaryViolation, SkippedLeg, UnverifiedBurn};
 use crate::mission::avoidance::{AvoidanceManeuver, ColaConfig};
 use crate::mission::closest_approach::ClosestApproach;
 use crate::mission::config::{MissionConfig, ProximityConfig};
@@ -412,6 +412,9 @@ pub struct SafetyAnalysis {
     /// Legs where COLA was attempted but failed (budget exceeded, degenerate geometry, etc.).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cola_skipped: Option<Vec<SkippedLeg>>,
+    /// Avoidance burns whose later legs could not all be checked.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cola_unverified: Option<Vec<UnverifiedBurn>>,
     /// Checks that were requested but could not be completed, so their results
     /// are absent above. Without `poca`, `cola` is absent too. Empty when every
     /// requested check ran.

@@ -19,7 +19,8 @@ fn correction_type_label(ct: rpo_core::mission::CorrectionType) -> &'static str 
     }
 }
 
-/// Write all COLA-related sections (main COLA, secondary conjunctions, skipped legs).
+/// Write all COLA-related sections (main COLA, secondary conjunctions, skipped
+/// legs, burns that were not fully checked).
 pub(crate) fn write_cola_sections(
     out: &mut String,
     output: &PipelineOutput,
@@ -36,6 +37,9 @@ pub(crate) fn write_cola_sections(
     }
     if let Some(ref skipped) = output.safety.cola_skipped {
         write_cola_skipped_section(out, skipped);
+    }
+    if let Some(ref unverified) = output.safety.cola_unverified {
+        write_cola_unverified_section(out, unverified);
     }
 }
 
@@ -207,6 +211,30 @@ fn write_cola_skipped_section(out: &mut String, skipped: &[rpo_core::mission::Sk
     let _ = writeln!(out, "|-----|--------|");
     for s in skipped {
         let _ = writeln!(out, "| {} | {} |", s.leg_index + 1, s.error_message);
+    }
+    let _ = writeln!(out);
+}
+
+/// Write the burns whose effect on the later legs is not fully known.
+fn write_cola_unverified_section(
+    out: &mut String,
+    unverified: &[rpo_core::mission::UnverifiedBurn],
+) {
+    let _ = writeln!(out, "## COLA Burns Not Fully Checked\n");
+    let _ = writeln!(
+        out,
+        "These burns may bring a later leg too close: the check stopped before the last leg.\n",
+    );
+    let _ = writeln!(out, "| COLA Leg | Not checked from leg | Reason |");
+    let _ = writeln!(out, "| --- | --- | --- |");
+    for u in unverified {
+        let _ = writeln!(
+            out,
+            "| {} | {} | {} |",
+            u.original_leg_index + 1,
+            u.first_unchecked_leg_index + 1,
+            u.error_message,
+        );
     }
     let _ = writeln!(out);
 }
