@@ -1,5 +1,6 @@
-import type { SafetyMetrics, ValidationReport } from 'rpo-wasm';
+import type { SafetyMetrics, TransferValidation, ValidationReport } from 'rpo-wasm';
 
+import { Callout } from '@/ui/Callout';
 import { Caps } from '@/ui/Caps';
 import { KV } from '@/ui/KV';
 import { LineChart, type LinePoint } from '@/ui/LineChart';
@@ -41,6 +42,7 @@ export function ValidationReportView({
         <KV k="max velocity error" v={formatVelocityErrorKmS(report.max_velocity_error_km_s)} />
         <KV k="run time" v={formatDurationShort(elapsedMs / 1000)} />
       </div>
+      {report.transfer ? <TransferArrival result={report.transfer} /> : null}
       <LineChart
         title="position error"
         series={[{ label: 'error', color: 'var(--color-viz-analytical)', points: errorPoints }]}
@@ -85,6 +87,45 @@ export function ValidationReportView({
           />
         </div>
       ) : null}
+    </div>
+  );
+}
+
+const RIC_AXES = ['radial', 'in-track', 'cross-track'] as const;
+
+/// How close the far-field transfer came to the perch. Kept apart from the
+/// waypoint legs, which start from the planned perch and so exclude this error.
+function TransferArrival({ result }: { result: TransferValidation }) {
+  if (result.status === 'not_flown') {
+    return (
+      <Callout tone="hold">
+        <span className="text-[10px]">
+          The transfer was not flown: its lowest altitude is {result.min_altitude_km.toFixed(0)} km.
+        </span>
+      </Callout>
+    );
+  }
+  return (
+    <div className="flex flex-col gap-1.5">
+      <div className="flex flex-col gap-1 rounded-xs border border-border bg-surface-2 px-2 py-1.5">
+        <Caps>transfer arrival at perch</Caps>
+        <KV k="position error" v={formatDistanceKm(result.position_error_km)} />
+        <KV k="velocity error" v={formatVelocityErrorKmS(result.velocity_error_km_s)} />
+      </div>
+      <StatTable
+        caption="arrival position"
+        columns={['plan', 'full physics']}
+        rows={RIC_AXES.map((label, i) => ({
+          label,
+          cells: [
+            formatDistanceKm(result.planned_position_ric_km[i]),
+            formatDistanceKm(result.flown_position_ric_km[i]),
+          ],
+        }))}
+      />
+      <span className="text-[10px] text-text-dim">
+        Waypoint legs start from the planned perch and do not include this error.
+      </span>
     </div>
   );
 }

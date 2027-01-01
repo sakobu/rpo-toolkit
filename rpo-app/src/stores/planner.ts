@@ -231,7 +231,7 @@ export function resolveMissionStart(
   switch (s.phases.xfr.state) {
     case 'done': {
       const transfer = selectTransfer(s);
-      return transfer ? startFromTransfer(transfer) : null;
+      return transfer ? startFromTransfer(transfer, loadedVector(chiefSlot)) : null;
     }
     case 'skipped': {
       const chief = loadedVector(chiefSlot);
@@ -542,6 +542,7 @@ function deriveMissionPlan(s: PlannerState): MissionPlan {
           propagator,
           chief: start.chief,
           deputy: start.deputy,
+          transfer: start.transfer,
         },
         safety,
       }),
