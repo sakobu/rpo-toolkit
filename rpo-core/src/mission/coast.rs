@@ -39,7 +39,8 @@ impl Coast<'_> {
             &self.departure.chief,
             self.departure.epoch,
             self.duration_s,
-            scan_steps(&self.departure.chief, self.duration_s)?,
+            // u32 -> usize: always safe (usize >= 32 bits)
+            scan_steps(&self.departure.chief, self.duration_s, MAX_SCAN_ARC_RAD)? as usize,
         )?;
         Ok(states.into_iter().map(|state| (state.elapsed_s, state)).collect())
     }
@@ -63,18 +64,21 @@ pub(crate) fn distance_rc_km(state: &PropagatedState) -> f64 {
     state.ric.position_ric_km.x.hypot(state.ric.position_ric_km.z)
 }
 
-/// Number of scan steps that keeps the chief within [`MAX_SCAN_ARC_RAD`] per
-/// step, at the angular rate of its perigee `n (1 + e)^2 / (1 - e^2)^(3/2)`.
-fn scan_steps(chief: &MeanElements, duration_s: f64) -> Result<usize, PropagationError> {
+/// Number of scan steps that keeps the chief within `max_arc_rad` per step, at
+/// the angular rate of its perigee `n (1 + e)^2 / (1 - e^2)^(3/2)`.
+pub(crate) fn scan_steps(
+    chief: &MeanElements,
+    duration_s: f64,
+    max_arc_rad: f64,
+) -> Result<u32, PropagationError> {
     chief.validate()?;
     let perigee_rate_rad_s =
         chief.mean_motion()? * (1.0 + chief.e).powi(2) / (1.0 - chief.e * chief.e).powf(1.5);
-    let steps = (perigee_rate_rad_s * duration_s / MAX_SCAN_ARC_RAD)
+    (perigee_rate_rad_s * duration_s / max_arc_rad)
         .ceil()
         .max(1.0)
         .to_u32()
-        .ok_or(PropagationError::CoastTooLong { duration_s })?;
-    Ok(steps as usize) // u32 -> usize: always safe (usize >= 32 bits)
+        .ok_or(PropagationError::CoastTooLong { duration_s })
 }
 
 #[cfg(test)]
@@ -86,16 +90,16 @@ mod tests {
     fn scan_steps_round_up_to_the_allowed_arc() {
         let chief = iss_like_elements();
         let orbit_s = chief.period().unwrap();
-        let steps = scan_steps(&chief, orbit_s).unwrap();
+        let steps = scan_steps(&chief, orbit_s, MAX_SCAN_ARC_RAD).unwrap();
         // One circular orbit is 2 pi / MAX_SCAN_ARC_RAD = 628.3 steps, and the
         // perigee rate at e = 1e-4 adds 0.02 percent.
         assert_eq!(steps, 629);
-        assert_eq!(scan_steps(&chief, 0.0).unwrap(), 1);
+        assert_eq!(scan_steps(&chief, 0.0, MAX_SCAN_ARC_RAD).unwrap(), 1);
     }
 
     #[test]
     fn a_coast_too_long_to_scan_is_an_error() {
-        let result = scan_steps(&iss_like_elements(), 1e20);
+        let result = scan_steps(&iss_like_elements(), 1e20, MAX_SCAN_ARC_RAD);
         assert!(matches!(result, Err(PropagationError::CoastTooLong { .. })), "{result:?}");
     }
 }

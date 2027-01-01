@@ -92,11 +92,32 @@ pub fn propagate_covariance(
     Ok(symmetrize6(&p1))
 }
 
-/// Project ROE covariance to 3×3 RIC position covariance.
+/// Map ROE covariance to the 6×6 covariance of RIC position and velocity
+/// (km, km/s).
 ///
-/// `P_ric_pos` = `T_pos` × `P_roe` × `T_pos`ᵀ
-/// where `T_pos` holds the position rows of [`roe_to_ric_jacobian`] at the
-/// nominal state.
+/// `P_ric` = T × `P_roe` × Tᵀ with T from [`roe_to_ric_jacobian`] at the nominal
+/// state. The velocity is the time derivative of the RIC position, as seen in
+/// the rotating frame.
+///
+/// # Invariants
+/// - `chief.a_km > 0` and `0 <= chief.e < 1`
+/// - `covariance_roe` should be symmetric PSD
+///
+/// # Errors
+/// Returns `CovarianceError::InvalidChiefElements` if the Jacobian cannot be computed.
+pub(crate) fn roe_covariance_to_ric(
+    covariance_roe: &Matrix6,
+    roe: &QuasiNonsingularROE,
+    chief: &MeanElements,
+) -> Result<Matrix6, CovarianceError> {
+    let jacobian = roe_to_ric_jacobian(roe, chief)?;
+    Ok(symmetrize6(&(jacobian * covariance_roe * jacobian.transpose())))
+}
+
+/// Project ROE covariance to 3×3 RIC position covariance (km²).
+///
+/// The position block of `T × P_roe × Tᵀ`, with T the derivative of the exact
+/// ROE to RIC map ([`roe_to_ric_jacobian`]) at the nominal state.
 ///
 /// # Invariants
 /// - `chief.a_km > 0` and `0 <= chief.e < 1`
@@ -114,10 +135,7 @@ pub fn roe_covariance_to_ric_position(
     roe: &QuasiNonsingularROE,
     chief: &MeanElements,
 ) -> Result<SMatrix<f64, 3, 3>, CovarianceError> {
-    let jacobian = roe_to_ric_jacobian(roe, chief)?;
-    let t_pos = jacobian.fixed_rows::<3>(0);
-    let p_ric_pos = t_pos * covariance_roe * t_pos.transpose();
-    Ok(symmetrize3(p_ric_pos))
+    Ok(roe_covariance_to_ric(covariance_roe, roe, chief)?.fixed_view::<3, 3>(0, 0).into_owned())
 }
 
 /// Update covariance at a maneuver: add execution error covariance.
@@ -187,7 +205,8 @@ pub fn update_covariance_at_maneuver(
 /// "sigma-equivalents" separate the deputy from the chief, accounting
 /// for the shape and orientation of the covariance ellipsoid.
 ///
-/// If the covariance is singular (degenerate axis), returns `f64::INFINITY`.
+/// If the covariance is not positive definite (an axis without spread, give or
+/// take rounding), returns `f64::INFINITY`.
 ///
 /// # Invariants
 /// - `covariance_ric_pos` should be symmetric PSD (singular case handled gracefully)
@@ -200,23 +219,15 @@ pub fn compute_mahalanobis_distance(
     ric_position_km: &Vector3<f64>,
     covariance_ric_pos: &SMatrix<f64, 3, 3>,
 ) -> f64 {
-    let Some(p_inv) = covariance_ric_pos.try_inverse() else {
-        return f64::INFINITY;
-    };
-
-    // Mahalanobis distance: d = sqrt(xᵀ P⁻¹ x)
-    let x = ric_position_km;
-    let d_sq = (x.transpose() * p_inv * x)[(0, 0)];
-    d_sq.sqrt()
+    // P = L Lᵀ gives d² = |L⁻¹ x|², which cannot turn negative by rounding.
+    covariance_ric_pos
+        .cholesky()
+        .and_then(|cholesky| cholesky.l().solve_lower_triangular(ric_position_km))
+        .map_or(f64::INFINITY, |whitened| whitened.norm())
 }
 
 /// Force symmetry on a 6×6 matrix: P = (P + Pᵀ) / 2.
 pub(super) fn symmetrize6(m: &Matrix6) -> Matrix6 {
-    (m + m.transpose()) * 0.5
-}
-
-/// Force symmetry on a 3×3 matrix: P = (P + Pᵀ) / 2.
-fn symmetrize3(m: SMatrix<f64, 3, 3>) -> SMatrix<f64, 3, 3> {
     (m + m.transpose()) * 0.5
 }
 
@@ -425,6 +436,18 @@ mod tests {
             "Mahalanobis scaling: d1={d1}, d2={d2}, expected d2={}, rel_err={rel_err}",
             d1 / 2.0
         );
+    }
+
+    /// Rounding can leave a flat covariance with a slightly negative
+    /// eigenvalue. That is no spread at all along it, not a NaN distance.
+    #[test]
+    fn mahalanobis_of_a_flat_covariance_is_infinite() {
+        let position = Vector3::new(0.0, 0.0, 1.0);
+        for flat in [0.0, -1.0e-18] {
+            let p = Matrix3::from_diagonal(&Vector3::new(1.0, 1.0, flat));
+            let d = compute_mahalanobis_distance(&position, &p);
+            assert!(d.is_infinite() && d > 0.0, "{d}");
+        }
     }
 
     #[test]

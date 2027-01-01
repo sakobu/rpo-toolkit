@@ -116,9 +116,11 @@ pub struct CovarianceState {
 pub struct LegCovarianceReport {
     /// Covariance states at sampled time points along the leg
     pub states: Vec<CovarianceState>,
-    /// Maximum 3-sigma position uncertainty across leg (km, any axis)
+    /// Maximum 3-sigma position uncertainty across leg (km, any axis), also
+    /// between `states`
     pub max_sigma3_position_km: f64,
-    /// Minimum Mahalanobis distance across leg (closest approach in sigma-space)
+    /// Minimum Mahalanobis distance across leg (closest approach in
+    /// sigma-space), also between `states`
     pub min_mahalanobis_distance: f64,
 }
 

@@ -3,6 +3,7 @@
 pub mod avoidance;
 pub mod closest_approach;
 mod coast;
+mod coast_covariance;
 pub mod cola_assessment;
 pub mod config;
 pub mod covariance;
