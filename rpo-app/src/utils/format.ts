@@ -23,11 +23,35 @@ export function formatRoeComponent(x: number): string {
   return `${sign}${abs.toFixed(4)}`;
 }
 
+type Reported = number | null | undefined;
+
+const MISSING = '—';
+
+// The server serializes NaN and infinities as JSON null, so report fields typed
+// `number` can still arrive empty.
+function isMissing(x: Reported): x is null | undefined {
+  return x === null || x === undefined || !Number.isFinite(x);
+}
+
 // Proximity distances run from meters to tens of km. Below 1 km show meters.
-export function formatDistanceKm(km: number): string {
+export function formatDistanceKm(km: Reported): string {
+  if (isMissing(km)) return MISSING;
   return Math.abs(km) < 1 ? `${(km * 1000).toFixed(1)} m` : `${km.toFixed(3)} km`;
 }
 
-export function formatDvKmS(kmS: number): string {
-  return `${(kmS * 1000).toFixed(2)} m/s`;
+export function formatDvKmS(kmS: Reported): string {
+  return isMissing(kmS) ? MISSING : `${(kmS * 1000).toFixed(2)} m/s`;
+}
+
+// Velocity errors are far smaller than burns, so they get a finer unit.
+export function formatVelocityErrorKmS(kmS: Reported): string {
+  return isMissing(kmS) ? MISSING : `${(kmS * 1e6).toFixed(1)} mm/s`;
+}
+
+export function formatPercent(fraction: Reported): string {
+  return isMissing(fraction) ? MISSING : `${(fraction * 100).toFixed(1)}%`;
+}
+
+export function formatNumber(x: Reported, digits = 2): string {
+  return isMissing(x) ? MISSING : x.toFixed(digits);
 }

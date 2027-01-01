@@ -57,9 +57,10 @@ export type PhaseRecord = {
 
 export const PHASE_KEYS: readonly PhaseKey[] = ['xfr', 'px', 'val', 'mc'] as const;
 
-// TODO(phase2c-ui-followup): when `val` and `mc` views land, audit them for
-// honest baseline labeling — they must not display "safety applied" when
-// `enrichment.status === 'baseline'` (no requirements requested).
+/// Phases that run as server jobs. Their live state comes from the run store,
+/// not from `phases`, and they have nothing to edit.
+export const isRunPhase = (key: PhaseKey): key is 'val' | 'mc' => key === 'val' || key === 'mc';
+
 export const PHASE_DEFINITIONS: Record<PhaseKey, { title: string; shortLabel: string }> = {
   xfr: { title: 'Transfer', shortLabel: 'XFR' },
   px: { title: 'Proximity ops', shortLabel: 'PX' },

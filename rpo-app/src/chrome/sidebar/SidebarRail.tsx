@@ -1,8 +1,7 @@
-import { useShallow } from 'zustand/react/shallow';
-
 import { SIDEBAR_RAIL_WIDTH_CLASS } from '@/chrome/constants';
 import { EditConfigButton } from '@/chrome/sidebar/EditConfigButton';
-import { PHASE_DEFINITIONS, PHASE_KEYS, type PhaseState, usePlanner } from '@/stores/planner';
+import { usePhaseStates } from '@/features/runs/usePhaseStates';
+import { PHASE_DEFINITIONS, PHASE_KEYS, type PhaseState } from '@/stores/planner';
 import { useUI } from '@/stores/ui';
 import { withBlur } from '@/utils/blur';
 
@@ -15,7 +14,7 @@ const DOT_VARIANT: Record<PhaseState, string> = {
 };
 
 export function SidebarRail() {
-  const phases = usePlanner(useShallow((s) => s.phases));
+  const phaseStates = usePhaseStates();
   const expand = useUI((s) => s.expand);
 
   return (
@@ -32,7 +31,7 @@ export function SidebarRail() {
       </button>
       <div className="h-1.5" />
       {PHASE_KEYS.map((key) => (
-        <RailPhase key={key} label={PHASE_DEFINITIONS[key].shortLabel} state={phases[key].state} />
+        <RailPhase key={key} label={PHASE_DEFINITIONS[key].shortLabel} state={phaseStates[key]} />
       ))}
       <div className="flex-1" />
       <EditConfigButton variant="rail" />
