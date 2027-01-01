@@ -15,8 +15,12 @@ use crate::mission::formation::{EnrichmentSuggestion, SafetyRequirements};
 use crate::mission::planning::{classify_separation, perch_to_roe};
 use crate::mission::types::{MissionPhase, MissionPlan, PerchGeometry};
 use crate::types::elements::KeplerError;
-use crate::propagation::keplerian::{propagate_keplerian, propagate_keplerian_from_elements};
-use crate::propagation::lambert::{solve_lambert_with_config, LambertConfig, LambertTransfer};
+use crate::propagation::j2_numerical::propagate_j2_numerical;
+use crate::propagation::keplerian::propagate_keplerian_from_elements;
+use crate::propagation::lambert::{
+    correct_for_j2, solve_lambert_with_config, LambertConfig, LambertError, LambertTransfer,
+    TransferDynamics,
+};
 use crate::propagation::propagator::PropagationError;
 use crate::types::{KeplerianElements, QuasiNonsingularROE, StateVector};
 
@@ -29,9 +33,9 @@ use super::types::{
 /// Plan a complete mission with Lambert transfer support.
 ///
 /// If the spacecraft are in proximity, computes the perch ROE directly. If
-/// far-field, advances the chief to the arrival epoch, derives a target
-/// Keplerian orbit from the perch geometry, and solves the Lambert problem
-/// from the deputy to that target.
+/// far-field, advances the chief to the arrival epoch with J2, derives a target
+/// orbit from the perch geometry, solves the two-body Lambert problem from the
+/// deputy to that target, and corrects the solution for J2.
 ///
 /// # Caller must ensure
 ///
@@ -49,7 +53,8 @@ use super::types::{
 /// # Errors
 ///
 /// Returns [`MissionError`] on classification, propagation, perch
-/// conversion, or Lambert failure. Lambert errors propagate via
+/// conversion, or Lambert failure. Lambert errors, including
+/// [`LambertError::J2CorrectionFailed`], propagate via
 /// [`MissionError::Lambert`] (auto-`#[from]`).
 pub fn plan_mission(
     chief: &StateVector,
@@ -73,16 +78,14 @@ pub fn plan_mission(
                 chief_at_arrival,
             })
         }
-        MissionPhase::FarField { ref chief_elements, .. } => {
-            let chief_ke = *chief_elements;
-
-            // Advance chief mean anomaly to arrival epoch (two-body).
-            let n = chief_ke.mean_motion()?;
-            let chief_ke_arrival = KeplerianElements {
-                mean_anomaly_rad: (chief_ke.mean_anomaly_rad + n * lambert_tof_s)
-                    .rem_euclid(TWO_PI),
-                ..chief_ke
-            };
+        MissionPhase::FarField { .. } => {
+            // The perch is defined relative to where the chief really is at
+            // arrival, so the chief is flown with J2 as well. The elements are
+            // osculating, like those of a proximity mission's input states.
+            let chief_arrival = propagate_j2_numerical(chief, lambert_tof_s, 1)?
+                .pop()
+                .unwrap_or(*chief);
+            let chief_ke_arrival = state_to_keplerian(&chief_arrival)?;
 
             let perch_roe = perch_to_roe(perch, &chief_ke_arrival)?;
 
@@ -106,7 +109,7 @@ pub fn plan_mission(
     }
 }
 
-/// Solve the Lambert transfer that delivers the deputy to a perch ROE state.
+/// Solve the transfer that delivers the deputy to a perch ROE state under J2.
 fn solve_transfer_to_perch(
     deputy: &StateVector,
     perch_roe: &QuasiNonsingularROE,
@@ -116,7 +119,20 @@ fn solve_transfer_to_perch(
 ) -> Result<LambertTransfer, MissionError> {
     let target_ke = perch_roe_to_keplerian(perch_roe, chief_at_arrival);
     let target_state = keplerian_to_state(&target_ke, arrival_epoch)?;
-    Ok(solve_lambert_with_config(deputy, &target_state, lambert_config)?)
+    let guess = solve_lambert_with_config(deputy, &target_state, lambert_config)?;
+    Ok(correct_if_flyable(guess)?)
+}
+
+/// Correct a two-body transfer for J2.
+///
+/// A sub-surface transfer that cannot be corrected is returned as the two-body
+/// solution, flagged by its `feasibility` and `dynamics`. It cannot be flown
+/// either way, and callers draw it to show what the inputs produced. A feasible
+/// transfer that cannot be corrected is an error.
+fn correct_if_flyable(guess: LambertTransfer) -> Result<LambertTransfer, LambertError> {
+    correct_for_j2(&guess).or_else(|e| {
+        if guess.feasibility.is_sub_surface() { Ok(guess) } else { Err(e) }
+    })
 }
 
 /// Point a transfer at a new perch ROE, keeping its departure, time of flight
@@ -259,7 +275,7 @@ pub fn compute_transfer(
     let lambert_dv_km_s = plan.transfer.as_ref().map_or(0.0, |t| t.total_dv_km_s);
 
     let outputs = if let Some(ref transfer) = plan.transfer {
-        build_far_field_outputs(input, transfer)?
+        build_far_field_outputs(input, transfer, &plan.chief_at_arrival)?
     } else {
         FarFieldOutputs {
             chief_at_arrival: input.chief,
@@ -296,11 +312,11 @@ struct FarFieldOutputs {
 fn build_far_field_outputs(
     input: &TransferComputationInput,
     transfer: &LambertTransfer,
+    chief_at_arrival: &KeplerianElements,
 ) -> Result<FarFieldOutputs, PipelineError> {
     let arrival_epoch =
         input.chief.epoch + hifitime::Duration::from_seconds(input.lambert_tof_s);
-    let chief_traj = propagate_keplerian(&input.chief, input.lambert_tof_s, 1)?;
-    let chief_at_arrival = *chief_traj.last().ok_or(PipelineError::EmptyTrajectory)?;
+    let chief_at_arrival = keplerian_to_state(chief_at_arrival, arrival_epoch)?;
 
     let (arc_samples_eci_km, arc_sampling_error) = sample_arc(transfer);
 
@@ -357,40 +373,35 @@ pub fn compute_transfer_with_enrichment(
     Ok((transfer, enrichment))
 }
 
-/// Densify the Lambert transfer ellipse for visualization.
+/// Densify the transfer for visualization.
 ///
-/// Returns exactly [`LAMBERT_ARC_SAMPLES`] ECI positions: a partial arc r1→r2
-/// over the time of flight for single-rev (open polyline), or one full
-/// ellipse over a single orbital period for multi-rev (closed by physics).
+/// Returns exactly [`LAMBERT_ARC_SAMPLES`] ECI positions. A J2 transfer, and a
+/// two-body single-revolution one, is sampled along the flown arc from departure
+/// to arrival. J2 orbits do not close, so for multi-revolution transfers that
+/// arc covers every revolution. A two-body multi-revolution transfer is drawn as
+/// one closed ellipse.
 ///
-/// `densify_arc(N - 1)` returns `N` states (start point + `N-1` propagated
-/// steps), matching [`LAMBERT_ARC_SAMPLES`] exactly.
+/// `n_steps = N - 1` returns `N` states (start point + `N-1` propagated steps),
+/// matching [`LAMBERT_ARC_SAMPLES`] exactly.
 fn densify_visualization_arc(
     transfer: &LambertTransfer,
 ) -> Result<Vec<Vector3<f64>>, ArcDensificationError> {
-    // Single Cartesian → Keplerian conversion for both regimes; both paths
-    // then call the rotation-hoisted propagator. Eliminates the double
-    // `state_to_keplerian` the multi-rev branch used to perform.
-    let ke = state_to_keplerian(&transfer.departure_state)?;
-    let span_s = if transfer.revolutions == 0 {
-        transfer.tof_s
+    let n_steps = LAMBERT_ARC_SAMPLES - 1;
+    let states = if transfer.dynamics == TransferDynamics::TwoBody && transfer.revolutions > 0 {
+        let ke = state_to_keplerian(&transfer.departure_state)?;
+        let epoch = transfer.departure_state.epoch;
+        propagate_keplerian_from_elements(&ke, epoch, ke.period()?, n_steps)?
     } else {
-        ke.period()?
+        transfer.densify_arc(n_steps)?
     };
-    let traj = propagate_keplerian_from_elements(
-        &ke,
-        transfer.departure_state.epoch,
-        span_s,
-        LAMBERT_ARC_SAMPLES - 1,
-    )?;
-    Ok(traj.into_iter().map(|s| s.position_eci_km).collect())
+    Ok(states.into_iter().map(|s| s.position_eci_km).collect())
 }
 
 /// Errors from `densify_visualization_arc`.
 ///
 /// Each variant preserves the underlying typed error so the WASM /
 /// frontend layer can dispatch on the actual failure mode (hyperbolic
-/// transfer arc, mean-motion underflow, two-body propagation breakdown)
+/// transfer arc, mean-motion underflow, propagation breakdown)
 /// instead of pattern-matching on a stringified message.
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum ArcDensificationError {
@@ -403,7 +414,7 @@ pub enum ArcDensificationError {
     /// (mean-motion / SMA singular).
     #[error(transparent)]
     KeplerPeriod(#[from] KeplerError),
-    /// Two-body propagation failed along the densified arc.
+    /// Propagation failed along the densified arc.
     #[error(transparent)]
     Propagation(#[from] PropagationError),
 }
@@ -441,9 +452,13 @@ mod tests {
         default_perch, plan_waypoints_from_transfer, suggest_enrichment, to_propagation_model,
         MissionInput, PropagatorChoice, WaypointInput, DEFAULT_LAMBERT_TOF_S,
     };
-    use crate::propagation::lambert::TransferDirection;
+    use crate::propagation::lambert::{
+        solve_lambert, TransferDirection, TransferDynamics, TransferFeasibility,
+    };
     use crate::propagation::stm::propagate_roe_stm;
-    use crate::test_helpers::{iss_like_elements, test_epoch};
+    use crate::test_helpers::{
+        far_field_chief, far_field_deputy, iss_like_elements, rk4_j2_propagate, test_epoch,
+    };
     use hifitime::Epoch;
 
     /// Tolerance for the perch ROE→Keplerian→ROE roundtrip.
@@ -478,6 +493,11 @@ mod tests {
     /// the Lambert root tolerance plus the Keplerian/Cartesian round trips; one
     /// meter is two orders below the smallest enrichment offset tested.
     const PERCH_HANDOFF_TOL_KM: f64 = 1e-3;
+    /// Time of flight that gives the sample states a low-cost, one-revolution
+    /// long-way transfer (seconds).
+    const SAMPLE_MULTI_REV_TOF_S: f64 = 10_000.0;
+    /// Step for the independent reference integrator (s).
+    const REFERENCE_STEP_S: f64 = 1.0;
     /// Arc endpoint agreement with Lambert departure/arrival positions (km).
     const ARC_ENDPOINT_AGREEMENT_TOL_KM: f64 = 1e-3;
 
@@ -579,6 +599,22 @@ mod tests {
             maneuver_uncertainty: None,
             safety_requirements: None,
         })
+    }
+
+    /// The app's far-field sample states with the default perch.
+    fn sample_transfer_input(
+        tof_s: f64,
+        direction: TransferDirection,
+        revolutions: u8,
+    ) -> TransferComputationInput {
+        TransferComputationInput {
+            chief: far_field_chief(),
+            deputy: far_field_deputy(),
+            perch: default_perch(),
+            proximity: ProximityConfig::default(),
+            lambert_tof_s: tof_s,
+            lambert_config: LambertConfig { direction, revolutions },
+        }
     }
 
     fn proximity_input() -> PipelineInput {
@@ -905,27 +941,80 @@ mod tests {
     }
 
     #[test]
-    fn test_compute_transfer_multi_rev_renders_closed_ellipse() {
-        let mut input = far_field_input();
-        input.lambert_tof_s = MULTI_REV_LAMBERT_TOF_S;
-        input.lambert_config = LambertConfig {
-            direction: TransferDirection::Auto,
-            revolutions: 1,
-        };
-
-        let result = compute_transfer_from_pipeline(&input).expect("multi-rev compute_transfer");
-        assert!(result.plan.transfer.is_some());
+    fn test_compute_transfer_multi_rev_renders_flown_arc() {
+        let input = sample_transfer_input(SAMPLE_MULTI_REV_TOF_S, TransferDirection::LongWay, 1);
+        let result = compute_transfer(&input).expect("multi-rev compute_transfer");
+        let transfer = result.plan.transfer.as_ref().unwrap();
+        assert_eq!(transfer.dynamics, TransferDynamics::J2);
         assert!(result.arc_sampling_error.is_none());
-        assert_eq!(
-            result.arc_samples_eci_km.len(),
-            LAMBERT_ARC_SAMPLES as usize
-        );
+        assert_eq!(result.arc_samples_eci_km.len(), LAMBERT_ARC_SAMPLES as usize);
         let head = result.arc_samples_eci_km.first().unwrap();
         let tail = result.arc_samples_eci_km.last().unwrap();
         assert!(
-            (head - tail).norm() < ARC_ENDPOINT_AGREEMENT_TOL_KM,
-            "multi-rev arc must close (first == last within tol)"
+            (head - transfer.departure_state.position_eci_km).norm()
+                < ARC_ENDPOINT_AGREEMENT_TOL_KM
         );
+        assert!(
+            (tail - transfer.arrival_state.position_eci_km).norm()
+                < ARC_ENDPOINT_AGREEMENT_TOL_KM
+        );
+    }
+
+    /// The planned handoff must be where both spacecraft really are when flown
+    /// with J2, using an integrator that shares no code with the planner.
+    #[test]
+    fn transfer_delivers_deputy_to_perch_under_j2() {
+        for (tof_s, direction, revolutions) in [
+            (1800.0, TransferDirection::Auto, 0),
+            (TEST_LAMBERT_TOF_S, TransferDirection::Auto, 0),
+            (5400.0, TransferDirection::LongWay, 0),
+            (SAMPLE_MULTI_REV_TOF_S, TransferDirection::LongWay, 1),
+        ] {
+            let input = sample_transfer_input(tof_s, direction, revolutions);
+            let result = compute_transfer(&input).unwrap();
+            let transfer = result.plan.transfer.as_ref().unwrap();
+
+            let chief = rk4_j2_propagate(&input.chief, tof_s, REFERENCE_STEP_S);
+            let deputy = rk4_j2_propagate(&transfer.departure_state, tof_s, REFERENCE_STEP_S);
+            let chief_gap_km =
+                (chief.position_eci_km - result.perch_chief.position_eci_km).norm();
+            let deputy_gap_km =
+                (deputy.position_eci_km - result.perch_deputy.position_eci_km).norm();
+            assert!(chief_gap_km < PERCH_HANDOFF_TOL_KM, "{tof_s} s: chief off by {chief_gap_km} km");
+            assert!(
+                deputy_gap_km < PERCH_HANDOFF_TOL_KM,
+                "{tof_s} s: deputy off by {deputy_gap_km} km"
+            );
+            assert!(perch_handoff_gap_km(&result) < PERCH_HANDOFF_TOL_KM);
+        }
+    }
+
+    /// A transfer through Earth cannot be flown or corrected. It is still
+    /// returned so the caller can draw it and explain the altitude problem.
+    #[test]
+    fn uncorrectable_sub_surface_transfer_keeps_two_body_solution() {
+        let guess = LambertTransfer {
+            departure_state: StateVector {
+                velocity_eci_km_s: Vector3::zeros(),
+                ..far_field_deputy()
+            },
+            feasibility: TransferFeasibility::SubSurface { periapsis_altitude_km: -6000.0 },
+            ..solve_lambert(&far_field_deputy(), &keplerian_to_state(
+                &iss_like_elements(),
+                far_field_deputy().epoch + hifitime::Duration::from_seconds(TEST_LAMBERT_TOF_S),
+            ).unwrap()).unwrap()
+        };
+        let result = correct_if_flyable(guess.clone()).unwrap();
+        assert_eq!(result.dynamics, TransferDynamics::TwoBody);
+
+        let flyable = LambertTransfer {
+            feasibility: TransferFeasibility::Feasible { periapsis_altitude_km: 300.0 },
+            ..guess
+        };
+        assert!(matches!(
+            correct_if_flyable(flyable),
+            Err(LambertError::J2CorrectionFailed { .. })
+        ));
     }
 
     #[test]

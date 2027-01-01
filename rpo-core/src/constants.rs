@@ -31,7 +31,7 @@ pub const SECONDS_PER_DAY: f64 = 86_400.0;
 /// flag a transfer as `TransferFeasibility::SubSurface`.
 ///
 /// 200 km is the atmospheric-drag floor: below this altitude, drag is
-/// strong enough that a two-body Kepler arc is no longer a faithful
+/// strong enough that a drag-free arc is no longer a faithful
 /// representation of what the spacecraft would actually fly — the arc
 /// drawn for the user would not match reality. The 100 km Kármán line
 /// (conventional "edge of space") is too permissive: it allows the arc
@@ -42,16 +42,14 @@ pub const SECONDS_PER_DAY: f64 = 86_400.0;
 pub const MIN_PERIAPSIS_ALTITUDE_KM: f64 = 200.0;
 
 /// Number of sampled points attached to `TransferResult.arc_samples_eci_km`
-/// for visualization of the Lambert transfer ellipse.
+/// for visualization of the transfer arc.
 ///
 /// The server samples the transfer arc and returns exactly this many points
 /// for any far-field plan (proximity plans return an empty vector). The
-/// single-rev case returns a partial arc from r1 to r2 (open polyline,
-/// head ≠ tail); the multi-rev case returns one full ellipse sampled
-/// uniformly in mean anomaly over one period (closed by physics — wrapping
-/// `M` by `2π` reproduces the starting position bit-for-bit). 256 points
-/// yields ~1.4° per segment (visually smooth at any scene scale) and a
-/// ~6 KB payload.
+/// points follow the J2 trajectory from departure to arrival, sampled
+/// uniformly in time over every revolution flown. 256 points yields at most
+/// ~1.4° per segment for a single revolution, ~4° at three revolutions, and
+/// a ~6 KB payload.
 pub const LAMBERT_ARC_SAMPLES: u32 = 256;
 
 /// Tolerance for near-circular orbit detection

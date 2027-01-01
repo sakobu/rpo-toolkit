@@ -274,7 +274,8 @@ impl Default for PlanVariant {
 pub struct TransferResult {
     /// Mission plan (phase classification, Lambert transfer, perch ROE).
     pub plan: MissionPlan,
-    /// Chief ECI state at Lambert arrival (or original if proximity).
+    /// Chief ECI state at transfer arrival, propagated with J2 (or original if
+    /// proximity).
     pub perch_chief: StateVector,
     /// Deputy ECI state at perch (or original if proximity).
     pub perch_deputy: StateVector,
@@ -284,12 +285,12 @@ pub struct TransferResult {
     pub arrival_epoch: hifitime::Epoch,
     /// Lambert Δv magnitude (0.0 if proximity).
     pub lambert_dv_km_s: f64,
-    /// Densified two-body ECI positions along the Lambert arc (km).
+    /// Densified ECI positions along the transfer arc, under the same gravity
+    /// model as the transfer itself (km).
     ///
     /// Populated by [`crate::pipeline::compute_transfer`]. Length is exactly
-    /// [`crate::constants::LAMBERT_ARC_SAMPLES`] for far-field plans (open
-    /// partial arc for single-rev, full closed ellipse for multi-rev) and
-    /// empty for proximity plans or when arc densification fails — see
+    /// [`crate::constants::LAMBERT_ARC_SAMPLES`] for far-field plans (from
+    /// departure to arrival, covering every revolution flown) and empty for proximity plans or when arc densification fails — see
     /// [`Self::arc_sampling_error`] to distinguish the two empty cases.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "wasm", tsify(type = "[number, number, number][]"))]

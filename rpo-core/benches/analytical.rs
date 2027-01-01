@@ -337,6 +337,7 @@ fn bench_compute_transfer_eclipse(c: &mut Criterion) {
             departure_sv.velocity_eci_km_s,
         )
         .expect("bench fixture has valid position vector"),
+        dynamics: rpo_core::propagation::lambert::TransferDynamics::J2,
     };
 
     c.bench_function("compute_transfer_eclipse", |b| {

@@ -12,6 +12,7 @@ use crate::elements::eclipse::{compute_eclipse_from_states, extract_eclipse_inte
 use crate::elements::keplerian_conversions::{state_to_keplerian, ConversionError};
 use crate::elements::roe::compute_roe;
 use crate::propagation::lambert::LambertTransfer;
+use crate::propagation::propagator::PropagationError;
 use crate::types::{
     EclipseState, KeplerianElements, QuasiNonsingularROE, StateVector, TransferEclipseData,
 };
@@ -192,16 +193,15 @@ pub fn perch_to_roe(
 ///
 /// # Errors
 ///
-/// Returns [`ConversionError`] if arc densification or chief propagation fails
+/// Returns [`PropagationError`] if arc densification or chief propagation fails
 /// (degenerate orbit geometry).
 pub fn compute_transfer_eclipse(
     transfer: &LambertTransfer,
     chief: &StateVector,
     arc_steps: u32,
-) -> Result<TransferEclipseData, ConversionError> {
+) -> Result<TransferEclipseData, PropagationError> {
     let deputy_trajectory = transfer.densify_arc(arc_steps)?;
-    let chief_trajectory =
-        crate::propagation::keplerian::propagate_keplerian(chief, transfer.tof_s, arc_steps)?;
+    let chief_trajectory = transfer.dynamics.propagate(chief, transfer.tof_s, arc_steps)?;
 
     let deputy_celestial = compute_eclipse_from_states(&deputy_trajectory);
     let chief_celestial = compute_eclipse_from_states(&chief_trajectory);

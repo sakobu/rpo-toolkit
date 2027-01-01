@@ -26,7 +26,7 @@ cargo run -p rpo-cli -- mission -i examples/mission.json --json -o report.json
 
 #### mission
 
-End-to-end analytical mission: classification, Lambert transfer, perch handoff, waypoint targeting, safety, covariance, eclipse.
+End-to-end analytical mission: classification, Lambert transfer corrected for J2, perch handoff, waypoint targeting, safety, covariance, eclipse.
 
 | Flag                      | Type | Default  | Description                                                              |
 | ------------------------- | ---- | -------- | ------------------------------------------------------------------------ |
@@ -112,7 +112,7 @@ cargo run -p rpo-cli -- classify -i examples/classify.json
 
 #### transfer
 
-Solve Lambert transfer between two ECI states. TOF is derived from the epoch difference.
+Solve Lambert transfer between two ECI states. Two-body only. TOF is derived from the epoch difference.
 
 Input: `{ departure: StateVector, arrival: StateVector, config?: LambertConfig }`
 

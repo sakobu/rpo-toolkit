@@ -27,8 +27,9 @@ export type ComputeTransferInput = {
 
 /**
  * Compute a Lambert transfer to the requested perch, in-browser via WASM. The
- * in-tree Izzo solver runs in microseconds. Safety enrichment of the perch is a
- * separate step, see `enrichPerch`.
+ * two-body Lambert solution is corrected so the deputy reaches the perch with J2
+ * acting on both spacecraft, which takes a few milliseconds. Safety enrichment of
+ * the perch is a separate step, see `enrichPerch`.
  */
 export function computeTransfer(input: ComputeTransferInput): Result<TransferResult, WasmError> {
   const transferInput: TransferComputationInput = {
