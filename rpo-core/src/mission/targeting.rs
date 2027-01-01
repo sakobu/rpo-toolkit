@@ -575,7 +575,7 @@ mod tests {
 
     /// The same from the edge of the proximity regime, about 34 km in LEO (km).
     /// The cause is the same and grows with the separation. Largest measured:
-    /// 3.5 m, from a semi-major axis offset of 0.005 at `e = 0.005`.
+    /// 3.7 m, from a semi-major axis offset of -0.005 at `e = 0.005`.
     const FLOWN_LEG_AT_LIMIT_TOL_KM: f64 = 5e-3;
 
     fn test_epoch() -> Epoch {
