@@ -4,13 +4,18 @@ import { flatMapWith, mapWith, type Result } from '@railway-ts/pipelines/result'
 import type {
   DepartureState,
   MissionConfig,
+  PropagatedState,
   PropagatorChoice,
   SafetyAnalysis,
   WasmError,
   WaypointInput,
   WaypointMission,
 } from 'rpo-wasm';
-import { compute_safety_analysis, plan_waypoint_mission } from 'rpo-wasm';
+import {
+  compute_safety_analysis,
+  get_mission_state_at_time,
+  plan_waypoint_mission,
+} from 'rpo-wasm';
 
 import { callWasm } from './error';
 
@@ -46,4 +51,13 @@ export function planMission({
       ),
     ),
   );
+}
+
+/// Exact state at a time into the mission. `undefined` outside the mission.
+export function missionStateAt(
+  mission: WaypointMission,
+  elapsedS: number,
+  propagator: PropagatorChoice,
+): Result<PropagatedState | undefined, WasmError> {
+  return callWasm(() => get_mission_state_at_time(mission, elapsedS, propagator));
 }

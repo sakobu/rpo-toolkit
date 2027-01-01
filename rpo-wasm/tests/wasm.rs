@@ -1021,6 +1021,23 @@ fn state_to_keplerian_rejects_unbound_orbit() {
     assert!(matches!(err.code, rpo_wasm::error::WasmErrorCode::Frame));
 }
 
+#[test]
+fn keplerian_to_state_matches_core() {
+    let ke = iss_like_elements();
+    let expected = keplerian_to_state(&ke, test_epoch()).expect("core keplerian_to_state");
+    let state = rpo_wasm::elements::keplerian_to_state(ke, &test_epoch().to_string())
+        .expect("keplerian_to_state");
+    assert_eq!(state.position_eci_km, expected.position_eci_km);
+    assert_eq!(state.velocity_eci_km_s, expected.velocity_eci_km_s);
+    assert_eq!(state.epoch, expected.epoch);
+}
+
+#[test]
+fn keplerian_to_state_rejects_bad_epoch() {
+    let result = rpo_wasm::elements::keplerian_to_state(iss_like_elements(), "not an epoch");
+    assert!(result.is_err(), "unparseable epoch should error");
+}
+
 /// Tolerance for orbit-sampling relative-radius check. A circular orbit
 /// sampled by `sample_orbit_eci` should produce radii equal to `a` within
 /// Kepler solver noise (~1e-14 × a).

@@ -1,16 +1,18 @@
 //! WASM exports for Keplerian element conversions and orbit sampling.
 //!
-//! Thin glue over `rpo-core`. Exposes two capabilities to the frontend:
-//! converting a state vector to classical elements, and sampling a closed
-//! orbit polyline directly from those elements (for 3D rendering).
+//! Thin glue over `rpo-core`. Exposes converting between state vectors and
+//! classical elements, and sampling a closed orbit polyline directly from
+//! those elements (for 3D rendering).
 
 use wasm_bindgen::prelude::*;
 
-use rpo_core::elements::state_to_keplerian as core_state_to_keplerian;
+use rpo_core::elements::{
+    keplerian_to_state as core_keplerian_to_state, state_to_keplerian as core_state_to_keplerian,
+};
 use rpo_core::propagation::sample_orbit_eci as core_sample_orbit_eci;
 use rpo_core::types::{KeplerianElements, StateVector};
 
-use crate::error::WasmError;
+use crate::error::{parse_epoch, WasmError};
 use crate::frames::Vec3;
 
 /// Convert an ECI state vector (km, km/s, epoch) to classical Keplerian elements.
@@ -33,6 +35,32 @@ use crate::frames::Vec3;
 #[wasm_bindgen]
 pub fn state_to_keplerian(state: StateVector) -> Result<KeplerianElements, WasmError> {
     core_state_to_keplerian(&state).map_err(WasmError::from)
+}
+
+/// Convert classical Keplerian elements at an epoch to an ECI state vector.
+///
+/// Wraps [`rpo_core::elements::keplerian_to_state`]. Mean elements are used as
+/// if they were osculating, as in the mission eclipse computation, so a state
+/// built from a trajectory point's `chief_mean` lines up with its shadow times.
+///
+/// # Inputs
+/// - `elements` — classical Keplerian elements (see `state_to_keplerian`).
+/// - `epoch` — epoch of the elements, e.g. `"2024-01-01T00:00:00 UTC"`.
+///
+/// # Returns
+/// - [`StateVector`] — ECI position (km), velocity (km/s) and epoch.
+///
+/// # Errors
+/// Returns [`WasmError`] if the epoch cannot be parsed, or with code `Frame` if
+/// the elements are invalid (non-positive semi-major axis or eccentricity
+/// outside `[0, 1)`).
+#[wasm_bindgen]
+pub fn keplerian_to_state(
+    elements: KeplerianElements,
+    epoch: &str,
+) -> Result<StateVector, WasmError> {
+    let epoch = parse_epoch(epoch)?;
+    core_keplerian_to_state(&elements, epoch).map_err(WasmError::from)
 }
 
 /// Sample one revolution of a Keplerian orbit as ECI positions.

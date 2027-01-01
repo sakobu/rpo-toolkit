@@ -1,6 +1,7 @@
 import { ChevronUp } from 'lucide-react';
 
 import { DOCK_COLLAPSED_HEIGHT_CLASS } from '@/chrome/constants';
+import { PlayheadReadout } from '@/features/timeline/PlayheadReadout';
 import { useUI } from '@/stores/ui';
 import { Caps } from '@/ui/Caps';
 import { IconButton } from '@/ui/IconButton';
@@ -17,7 +18,7 @@ export function DockCollapsed() {
         <Caps color="text-text-muted" className="font-semibold">
           mission control
         </Caps>
-        <span className="font-mono text-[10px] text-text-dim">T+ 00:00:00</span>
+        <PlayheadReadout />
       </div>
       <IconButton onClick={withBlur(() => expand('dock'))} aria-label="expand mission dock">
         <ChevronUp size={12} strokeWidth={1.5} />

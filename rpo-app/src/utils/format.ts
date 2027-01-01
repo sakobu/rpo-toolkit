@@ -14,6 +14,14 @@ export function formatDurationShort(seconds: number): string {
   return parts.join(' ');
 }
 
+/// Mission clock, `HH:MM:SS`.
+export function formatClock(seconds: number): string {
+  const total = Math.round(seconds);
+  return [Math.floor(total / 3600), Math.floor((total % 3600) / 60), total % 60]
+    .map((part) => String(part).padStart(2, '0'))
+    .join(':');
+}
+
 // ROE components are dimensionless; values span zero to ~1e-3. Use plain `0`
 // for exact zeros (common — most components are zero for V-bar/R-bar perches),
 // scientific notation when <1e-3, fixed 4-decimal otherwise.

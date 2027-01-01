@@ -6,30 +6,20 @@ import { useShallow } from 'zustand/react/shallow';
 import { PRESETS, type SpacecraftConfig } from '@/domain/spacecraft';
 import { loadedVector, useConfig } from '@/stores/configuration';
 import { planVerdict, selectTransfer, usePlanner } from '@/stores/planner';
-import type { Vec3 } from '@/viewport3d/types';
 
 import AnalysisOverlay from './AnalysisOverlay';
-import CelestialIndicator from './CelestialIndicator';
-import { CELESTIAL_TINTS, ORBIT_CONTROLS } from './constants';
+import { ORBIT_CONTROLS } from './constants';
 import Grid from './Grid';
 import KeepOutSphere from './KeepOutSphere';
+import MissionScene from './MissionScene';
 import PlacementPlane from './PlacementPlane';
 import PlannedTrajectory from './PlannedTrajectory';
 import RICAxes from './RICAxes';
 import type { ProximityScale } from './scale';
-import {
-  computeCelestialDirsRic,
-  computeDeputyPositionRicM,
-  computePlanGeometry,
-  computeScale,
-  ricKmToM,
-} from './scene';
-import VehicleMesh from './VehicleMesh';
+import { computeDeputyPositionRicM, computePlanGeometry, computeScale, ricKmToM } from './scene';
 import WaypointMarkers from './WaypointMarkers';
 
 type WaypointDrag = { id: number; scale: ProximityScale };
-
-const CHIEF_ORIGIN_RIC_M: Vec3 = [0, 0, 0];
 
 const FALLBACK_CONFIG: SpacecraftConfig = {
   preset: 'Servicer 500kg',
@@ -84,7 +74,6 @@ export default function ProximityViewport() {
   // the changing path would move the scene under the pointer.
   const [drag, setDrag] = useState<WaypointDrag | null>(null);
   const scale = drag?.scale ?? fittedScale;
-  const celestials = useMemo(() => computeCelestialDirsRic(chiefVector), [chiefVector]);
 
   return (
     <div className="h-full w-full">
@@ -107,24 +96,13 @@ export default function ProximityViewport() {
         <Grid sizeM={scale.extentM} sectionSizeM={scale.sectionM} />
         <RICAxes />
 
-        {chiefVector && (
-          <VehicleMesh
-            vehicle="chief"
-            config={chiefConfig}
-            positionRicM={CHIEF_ORIGIN_RIC_M}
-            scale={scale.spacecraftScale}
-            labelFontSizeM={scale.labelFontSizeM}
-          />
-        )}
-        {chiefVector && deputyVector && deputyRicM && (
-          <VehicleMesh
-            vehicle="deputy"
-            config={deputyConfig}
-            positionRicM={deputyRicM}
-            scale={scale.spacecraftScale}
-            labelFontSizeM={scale.labelFontSizeM}
-          />
-        )}
+        <MissionScene
+          chiefConfig={chiefConfig}
+          deputyConfig={deputyConfig}
+          startChief={chiefVector}
+          startDeputyRicM={deputyRicM}
+          scale={scale}
+        />
 
         {canEdit && <PlacementPlane extentM={scale.extentM} sectionM={scale.sectionM} />}
         <PlannedTrajectory
@@ -145,31 +123,6 @@ export default function ProximityViewport() {
         />
         {waypoints.length > 0 && (
           <KeepOutSphere radiusM={keepOutKm * 1000} violated={verdict?.keepOutViolated ?? false} />
-        )}
-
-        {celestials.earth && (
-          <CelestialIndicator
-            dir={celestials.earth}
-            gridExtentM={scale.extentM}
-            body="earth"
-            color={CELESTIAL_TINTS.earth}
-          />
-        )}
-        {celestials.sun && (
-          <CelestialIndicator
-            dir={celestials.sun}
-            gridExtentM={scale.extentM}
-            body="sun"
-            color={CELESTIAL_TINTS.sun}
-          />
-        )}
-        {celestials.moon && (
-          <CelestialIndicator
-            dir={celestials.moon}
-            gridExtentM={scale.extentM}
-            body="moon"
-            color={CELESTIAL_TINTS.moon}
-          />
         )}
 
         <OrbitControls
