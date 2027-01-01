@@ -14,9 +14,12 @@ export function loadStateVectorFromFile(file: File): Promise<Result<StateVectorI
   return pipeAsync(
     fromPromise(file.text()),
     mapErrWith((msg) => `Could not read file: ${msg}`),
-    flatMapWith(parseJson),
-    flatMapWith(validateStateVector),
+    flatMapWith(parseStateVector),
   );
+}
+
+export function parseStateVector(text: string): Result<StateVectorInput, string> {
+  return pipe(parseJson(text), flatMapWith(validateStateVector));
 }
 
 function parseJson(text: string): Result<unknown, string> {

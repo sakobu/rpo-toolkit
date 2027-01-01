@@ -5,7 +5,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { match } from '@railway-ts/pipelines/result';
 import { useForm } from '@railway-ts/use-form';
 
-import type { LambertConfig, PerchGeometry, TransferResult } from 'rpo-wasm';
+import type { PerchGeometry, TransferResult } from 'rpo-wasm';
 
 import { SidePanel } from '@/chrome/SidePanel';
 import { PlanViewSwitch } from '@/features/safety/PlanViewSwitch';
@@ -41,25 +41,9 @@ import { Slider } from '@/ui/Slider';
 import { formatDurationShort } from '@/utils/format';
 import { computeTransfer } from '@/wasm/transfer';
 
-function buildPerch(values: LambertFormValues): PerchGeometry {
-  switch (values.perch_mode) {
-    case 'v_bar':
-      return { v_bar: { along_track_km: values.perch_offset_km } };
-    case 'r_bar':
-      return { r_bar: { radial_km: values.perch_offset_km } };
-    case 'custom':
-      return {
-        custom: {
-          da: values.perch_da,
-          dlambda: values.perch_dlambda,
-          dex: values.perch_dex,
-          dey: values.perch_dey,
-          dix: values.perch_dix,
-          diy: values.perch_diy,
-        },
-      };
-  }
-}
+import { CostCurve } from './CostCurve';
+import { buildPerch, toTransferInput } from './transferInput';
+import { useCostSweep } from './useCostSweep';
 
 type ComputedTransfer =
   | { kind: 'idle' }
@@ -95,26 +79,28 @@ export function TransferPanel() {
       return { kind: 'error', message: 'Chief and deputy must be loaded' };
     }
 
-    const lambertConfig: LambertConfig = {
-      direction: form.values.direction,
-      revolutions: form.values.revolutions,
-    };
-
-    const perch = buildPerch(form.values);
-    const result = computeTransfer({
-      chief_eci: chiefState.vector,
-      deputy_eci: deputyState.vector,
-      perch,
-      proximity: selectProximityConfig(proximityConfigRaw),
-      lambert_tof_s: form.values.lambert_tof_s,
-      lambert_config: lambertConfig,
-    });
+    const input = toTransferInput(
+      form.values,
+      chiefState.vector,
+      deputyState.vector,
+      selectProximityConfig(proximityConfigRaw),
+    );
+    const { perch } = input;
+    const result = computeTransfer(input);
 
     return match(result, {
       ok: (transfer): ComputedTransfer => ({ kind: 'ok', transfer, perch }),
       err: (e): ComputedTransfer => ({ kind: 'error', message: e.message }),
     });
   }, [formIsValid, chiefState, deputyState, proximityConfigRaw, form.values]);
+
+  // Built from single fields, so moving the flight time does not redo the sweep.
+  const perchKey = formIsValid ? JSON.stringify(buildPerch(form.values)) : null;
+  const perch = useMemo(
+    () => (perchKey === null ? null : (JSON.parse(perchKey) as PerchGeometry)),
+    [perchKey],
+  );
+  useCostSweep(perch, form.values.direction);
 
   const lambertError = computed.kind === 'error' ? computed.message : null;
 
@@ -245,6 +231,15 @@ export function TransferPanel() {
           {...form.getSliderProps('revolutions')}
         />
       </FieldErrorContext>
+
+      <CostCurve
+        current={
+          transferSlot && computed.kind === 'ok'
+            ? { tofS: form.values.lambert_tof_s, dvKmS: transferSlot.transfer.lambert_dv_km_s }
+            : null
+        }
+        onPick={({ tofS, revolutions }) => form.setValues({ lambert_tof_s: tofS, revolutions })}
+      />
 
       <PlanViewSwitch />
       {lambertError !== null ? (
