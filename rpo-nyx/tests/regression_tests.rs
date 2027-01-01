@@ -17,7 +17,6 @@ use rpo_core::elements::roe_to_ric::roe_to_ric;
 use rpo_core::mission::closest_approach::find_closest_approaches;
 use rpo_core::mission::config::ProximityConfig;
 use rpo_core::mission::planning::classify_separation;
-use rpo_core::mission::safety::analyze_trajectory_safety;
 use rpo_core::mission::types::{MissionPhase, PerchGeometry};
 use rpo_core::propagation::lambert::LambertConfig;
 use rpo_core::propagation::propagator::PropagationModel;
@@ -978,10 +977,10 @@ fn poca_refined_leq_grid_sampled_sweep() {
         let period_s = chief.period().expect("period should succeed");
         let traj = propagate_test_trajectory_at(roe, chief, epoch, period_s, 200);
 
-        let grid_min_km = analyze_trajectory_safety(&traj)
-            .unwrap_or_else(|e| panic!("{label}: safety analysis failed: {e}"))
-            .operational
-            .min_distance_3d_km;
+        let grid_min_km = traj
+            .iter()
+            .map(|s| s.ric.position_ric_km.norm())
+            .fold(f64::INFINITY, f64::min);
 
         let pocas = find_closest_approaches(&traj, chief, epoch, &PropagationModel::J2Stm, roe, 0)
             .unwrap_or_else(|e| panic!("{label}: POCA failed: {e}"));

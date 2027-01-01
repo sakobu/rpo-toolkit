@@ -36,7 +36,7 @@ The toolkit implements the quasi-nonsingular ROE formation-design vocabulary fro
 Short maneuver legs naturally produce poor intermediate e/i geometry even when operational
 safety (3D keep-out distance) is fully satisfied. Enforcing e/i as a hard planning constraint
 would reject many otherwise operationally safe guided approaches. The tool enforces what must
-not be violated (keep-out distance, checked at every trajectory sample) and evaluates what
+not be violated (keep-out distance, checked along the whole path, not only at samples) and evaluates what
 requires analyst judgment (passive safety, advisory cards with explicit opt-in).
 
 ## Primitive → equation mapping

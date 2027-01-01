@@ -5,87 +5,38 @@
 //! of the next.
 
 use hifitime::Duration;
-use nalgebra::Vector3;
 
 use crate::mission::config::{MissionConfig, SafetyConfig};
 use crate::mission::errors::MissionError;
+use crate::mission::safety::analyze_mission_safety;
 use crate::mission::targeting::{optimize_tof, solve_leg, ArrivalVelocityStrategy};
-use crate::mission::types::{ManeuverLeg, SafetyMetrics, Waypoint, WaypointMission};
+use crate::mission::types::{ManeuverLeg, Waypoint, WaypointMission};
 use crate::propagation::propagator::PropagationModel;
 use crate::types::DepartureState;
 
-/// Compute worst-case safety metrics across all leg trajectories.
-///
-/// Returns `None` if no safety config is provided **or** if all legs
-/// have empty trajectories (no data to analyze). Tracks worst R/C
-/// separation and worst 3D distance independently across all legs.
-fn compute_worst_safety(
-    legs: &[ManeuverLeg],
-    safety_config: Option<&SafetyConfig>,
-) -> Option<SafetyMetrics> {
-    safety_config.and_then(|_| {
-        let mut worst: Option<SafetyMetrics> = None;
-        let mut overall_min_rc = f64::INFINITY;
-        let mut overall_min_ei = f64::INFINITY;
-        let mut overall_min_3d = f64::INFINITY;
-        let mut rc_provenance = (0_usize, 0.0_f64, Vector3::zeros());
-        let mut d3_provenance = (0_usize, 0.0_f64, Vector3::zeros());
-        let mut cumulative_time = 0.0_f64;
-
-        for (i, leg) in legs.iter().enumerate() {
-            if leg.trajectory.is_empty() {
-                cumulative_time += leg.tof_s;
-                continue;
-            }
-            let Ok(m) = crate::mission::safety::analyze_trajectory_safety(&leg.trajectory) else {
-                cumulative_time += leg.tof_s;
-                continue;
-            };
-            if m.operational.min_rc_separation_km < overall_min_rc {
-                overall_min_rc = m.operational.min_rc_separation_km;
-                rc_provenance = (i, cumulative_time + m.operational.min_rc_elapsed_s, m.operational.min_rc_ric_position_km);
-                worst = Some(m);
-            }
-            overall_min_ei = overall_min_ei.min(m.passive.min_ei_separation_km);
-            if m.operational.min_distance_3d_km < overall_min_3d {
-                overall_min_3d = m.operational.min_distance_3d_km;
-                d3_provenance = (i, cumulative_time + m.operational.min_3d_elapsed_s, m.operational.min_3d_ric_position_km);
-            }
-            cumulative_time += leg.tof_s;
-        }
-
-        worst.map(|mut w| {
-            w.operational.min_rc_separation_km = overall_min_rc;
-            w.passive.min_ei_separation_km = overall_min_ei;
-            w.operational.min_distance_3d_km = overall_min_3d;
-            w.operational.min_rc_leg_index = rc_provenance.0;
-            w.operational.min_rc_elapsed_s = rc_provenance.1;
-            w.operational.min_rc_ric_position_km = rc_provenance.2;
-            w.operational.min_3d_leg_index = d3_provenance.0;
-            w.operational.min_3d_elapsed_s = d3_provenance.1;
-            w.operational.min_3d_ric_position_km = d3_provenance.2;
-            w
-        })
-    })
-}
-
 /// Build a `WaypointMission` from a set of legs with computed aggregates.
+///
+/// Safety is analyzed only if the mission has a safety configuration.
 fn build_mission(
     legs: Vec<ManeuverLeg>,
     safety_config: Option<&SafetyConfig>,
-) -> WaypointMission {
+    propagator: &PropagationModel,
+) -> Result<WaypointMission, MissionError> {
     let total_dv_km_s: f64 = legs.iter().map(|l| l.total_dv_km_s).sum();
     let total_duration_s: f64 = legs.iter().map(|l| l.tof_s).sum();
-    let safety = compute_worst_safety(&legs, safety_config);
+    let safety = match safety_config {
+        Some(_) => analyze_mission_safety(&legs, propagator)?,
+        None => None,
+    };
     let eclipse = super::eclipse::compute_mission_eclipse(&legs).ok();
-    WaypointMission {
+    Ok(WaypointMission {
         legs,
         total_dv_km_s,
         total_duration_s,
         safety,
         covariance: None,
         eclipse,
-    }
+    })
 }
 
 /// Plan a multi-waypoint mission by chaining two-burn transfer legs.
@@ -173,7 +124,7 @@ pub fn plan_waypoint_mission(
         legs.push(leg);
     }
 
-    Ok(build_mission(legs, safety_config))
+    build_mission(legs, safety_config, propagator)
 }
 
 /// Incrementally replan a waypoint mission from a given index.
@@ -242,7 +193,7 @@ pub fn replan_from_waypoint(
 
     if remaining_waypoints.is_empty() {
         // Trailing waypoints were deleted — return kept legs only
-        return Ok(build_mission(kept_legs, config.safety.as_ref()));
+        return build_mission(kept_legs, config.safety.as_ref(), propagator);
     }
 
     // Reconstruct departure state from last kept leg
@@ -265,7 +216,7 @@ pub fn replan_from_waypoint(
     let mut all_legs = kept_legs;
     all_legs.extend(tail_mission.legs);
 
-    Ok(build_mission(all_legs, config.safety.as_ref()))
+    build_mission(all_legs, config.safety.as_ref(), propagator)
 }
 
 #[cfg(test)]

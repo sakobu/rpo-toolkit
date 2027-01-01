@@ -711,8 +711,6 @@ mod tests {
 
     #[test]
     fn test_refined_leq_grid_sampled() {
-        use crate::mission::safety::analyze_trajectory_safety;
-
         let chief = damico_table21_chief();
         let roe = damico_table21_case1_roe();
         let epoch = test_epoch();
@@ -720,9 +718,10 @@ mod tests {
 
         let traj = propagate_test_trajectory_at(&roe, &chief, epoch, period_s, 200);
 
-        let grid_safety =
-            analyze_trajectory_safety(&traj).expect("safety analysis should succeed");
-        let grid_min_km = grid_safety.operational.min_distance_3d_km;
+        let grid_min_km = traj
+            .iter()
+            .map(|s| s.ric.position_ric_km.norm())
+            .fold(f64::INFINITY, f64::min);
 
         let pocas = find_closest_approaches(
             &traj, &chief, epoch, &PropagationModel::J2Stm, &roe, 0,

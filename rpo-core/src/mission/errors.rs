@@ -2,6 +2,7 @@
 
 use crate::elements::keplerian_conversions::ConversionError;
 use crate::elements::roe_to_ric::RicError;
+use crate::mission::safety::SafetyError;
 use crate::propagation::lambert::LambertError;
 use crate::propagation::propagator::PropagationError;
 use crate::types::KeplerError;
@@ -70,4 +71,7 @@ pub enum MissionError {
     /// Kepler equation or derived-quantity failure.
     #[error(transparent)]
     Kepler(#[from] KeplerError),
+    /// Safety analysis of the planned legs failed.
+    #[error("safety analysis failed: {0}")]
+    Safety(#[from] SafetyError),
 }
