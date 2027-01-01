@@ -5,6 +5,8 @@
 // independent numerical truth sources (RK4 J2 integrator, nyx two-body/full-physics).
 // Regression data traces to Koenig Tables 2–4 and D'Amico Table 2.1.
 
+use std::sync::atomic::AtomicBool;
+
 use nyx_space::md::prelude::{OrbitalDynamics, SpacecraftDynamics};
 
 use rpo_core::constants::{MU_EARTH, R_EARTH};
@@ -26,7 +28,6 @@ use rpo_core::test_helpers::{
     koenig_table2_case1, koenig_table2_case1_roe, koenig_table2_case2, koenig_table2_case2_roe,
     koenig_table2_case3, koenig_table2_case3_roe, leo_400km_elements, leo_800km_target_elements,
     propagate_test_trajectory_at, rk4_j2_propagate, test_drag_config, test_epoch,
-    DMF_RATE_NONZERO_LOWER_BOUND, DMF_RATE_UPPER_BOUND,
 };
 use rpo_core::types::{DepartureState, MeanElements, QuasiNonsingularROE, SpacecraftConfig, StateVector};
 
@@ -45,8 +46,16 @@ use rpo_nyx::pipeline::plan_mission;
 //   LAMBERT_*    — Lambert solver + nyx cross-validation position/velocity bounds
 //   STM_*        — STM vs. numerical integrator accuracy bounds (Koenig Table 4)
 //   DRAG_*       — drag STM self-consistency bounds
-//   DMF_*        — DMF rate extraction bounds
 //   ORBIT_*      — orbit stability bounds
+
+/// Largest miss of the drag-driven separation in any ROE, scaled by the chief
+/// semi-major axis (km), over the two revolutions the rates were fitted to and
+/// two more. Observed: 0.06 m. It grows with the decay of the orbit, which raises
+/// the density from one revolution to the next.
+const DRAG_PREDICTION_TOL_KM: f64 = 2.0e-4;
+
+/// Samples of the predicted arc, 16 per revolution.
+const DRAG_PREDICTION_SAMPLES: u32 = 64;
 
 /// Relative energy conservation tolerance over N orbits with J2 perturbation.
 /// J2 causes osculating energy to oscillate via short-period terms but not drift
@@ -346,7 +355,7 @@ fn full_mission_scenario() {
 // Drag & J2 STM Self-Consistency
 // =========================================================================
 
-/// Verify DMF drag model self-consistency: zero-ROE propagation with drag
+/// Verify drag model self-consistency: zero-ROE propagation with drag
 /// should produce drift proportional to `da_dot`, with quadratic along-track growth.
 #[test]
 fn drag_stm_self_consistency() {
@@ -366,17 +375,15 @@ fn drag_stm_self_consistency() {
     );
 
     // J2+drag propagator
-    let drag_prop = PropagationModel::J2DragStm {
-        drag: drag_config,
-    };
+    let drag_prop = PropagationModel::J2DragStm { drag: drag_config.clone() };
     let drag_5 = drag_prop.propagate(&zero_roe, &chief, epoch, 5.0 * period).unwrap();
     let drag_10 = drag_prop.propagate(&zero_roe, &chief, epoch, 10.0 * period).unwrap();
 
     // da drift should be approximately da_dot * t
     let t5 = 5.0 * period;
     let t10 = 10.0 * period;
-    let expected_da_5 = drag_config.da_dot * t5;
-    let expected_da_10 = drag_config.da_dot * t10;
+    let expected_da_5 = drag_config.mean.da_dot * t5;
+    let expected_da_10 = drag_config.mean.da_dot * t10;
     let rel_err_5 = ((drag_5.roe.da - expected_da_5) / expected_da_5).abs();
     let rel_err_10 = ((drag_10.roe.da - expected_da_10) / expected_da_10).abs();
     assert!(
@@ -870,92 +877,81 @@ fn full_physics_propagate_one_orbit() {
 }
 
 // =========================================================================
-// DMF Rate Extraction Tests
+// Differential Drag Extraction Tests
 // =========================================================================
 
-/// Two spacecraft with different ballistic coefficients should produce
-/// nonzero differential drag rates. Chief: 500 kg / 1.0 m² (default),
-/// Deputy: 200 kg / 2.0 m² (higher B* = Cd·A/m).
+/// Rates measured over two revolutions predict the separation that drag causes
+/// over four, at every sample and in all six ROE.
+///
+/// The cubesat pulls ahead of the servicer by 80 to 410 m in that time. Chiefs
+/// are near-circular, mildly eccentric, retrograde, and eccentric enough to meet
+/// drag only near perigee.
 #[test]
 #[ignore = "requires MetaAlmanac (network on first run)"]
-fn extract_dmf_rates_nonzero() {
+fn drag_rates_predict_the_separation() {
     let almanac = nyx_bridge::shared_almanac_for_tests();
-    let epoch = test_epoch();
-    let chief_ke = iss_like_elements();
-    let sv = mean_to_state(&chief_ke, epoch).unwrap();
-
-    // Deputy on same orbit — differential drag comes from different B*
+    let dynamics = nyx_bridge::build_full_physics_dynamics(&almanac).unwrap();
     let chief_config = SpacecraftConfig::SERVICER_500KG;
-    let deputy_config = SpacecraftConfig {
-        dry_mass_kg: 200.0,
-        drag_area_m2: 2.0,
-        ..SpacecraftConfig::SERVICER_500KG
-    };
+    let deputy_config = SpacecraftConfig::CUBESAT_6U;
 
-    let drag = nyx_bridge::extract_dmf_rates(
-        &sv, &sv, &chief_config, &deputy_config, &almanac,
-    )
-    .expect("DMF extraction should succeed");
+    let fixture = iss_like_elements();
+    for (a_km, e, i_rad) in [
+        (6786.0, 0.0005, fixture.i_rad),
+        (6786.0, 0.01, fixture.i_rad),
+        (6786.0, 0.0005, 1.7),
+        (7100.0, 0.05, fixture.i_rad),
+        (7500.0, 0.1, fixture.i_rad),
+    ] {
+        let chief = MeanElements { a_km, e, i_rad, ..fixture };
+        let start = mean_to_state(&chief, test_epoch()).unwrap();
+        let drag = nyx_bridge::extract_drag_rates(
+            &start, &chief_config, &deputy_config, &almanac, &AtomicBool::new(false),
+        )
+        .unwrap();
+        let model = PropagationModel::J2DragStm { drag };
 
-    // da_dot should be nonzero: higher B* deputy decays faster
-    assert!(
-        drag.da_dot.abs() > DMF_RATE_NONZERO_LOWER_BOUND,
-        "da_dot should be nonzero for different B*, got {:.2e}",
-        drag.da_dot
-    );
-
-    // da_dot should be negative: deputy has higher drag, so relative SMA decreases
-    assert!(
-        drag.da_dot < 0.0,
-        "da_dot should be negative (deputy decays faster), got {:.2e}",
-        drag.da_dot
-    );
-
-    // Physical reasonableness: for ISS-like orbit, differential da_dot
-    // should be order 1e-12 to 1e-9 (dimensionless, per second)
-    assert!(
-        drag.da_dot.abs() < DMF_RATE_UPPER_BOUND,
-        "da_dot = {:.2e} seems unreasonably large",
-        drag.da_dot
-    );
-
-    eprintln!(
-        "DMF rates: da_dot={:.4e}, dex_dot={:.4e}, dey_dot={:.4e}",
-        drag.da_dot, drag.dex_dot, drag.dey_dot
-    );
+        let duration_s = 4.0 * chief.period().unwrap();
+        let fly = |config| {
+            nyx_bridge::nyx_propagate_segment(
+                &start, duration_s, DRAG_PREDICTION_SAMPLES, config, dynamics.clone(), &almanac,
+            )
+            .unwrap()
+        };
+        for (c, d) in fly(&chief_config).iter().zip(&fly(&deputy_config)) {
+            let flown = compute_roe(
+                &state_to_mean(&c.state).unwrap(),
+                &state_to_mean(&d.state).unwrap(),
+            )
+            .unwrap();
+            let predicted = model
+                .propagate(&QuasiNonsingularROE::zeros(), &chief, test_epoch(), c.elapsed_s)
+                .unwrap()
+                .roe;
+            let miss_km = (predicted.to_vector() - flown.to_vector()).amax() * a_km;
+            assert!(
+                miss_km < DRAG_PREDICTION_TOL_KM,
+                "a = {a_km}, e = {e}, i = {i_rad}: {miss_km} km after {} s",
+                c.elapsed_s,
+            );
+        }
+    }
 }
 
-/// Identical spacecraft configs should produce zero (or sub-threshold) drag rates.
+/// The spacecraft with the larger area to mass ratio decays faster.
 #[test]
 #[ignore = "requires MetaAlmanac (network on first run)"]
-fn extract_dmf_rates_identical() {
+fn lighter_deputy_loses_altitude() {
     let almanac = nyx_bridge::shared_almanac_for_tests();
-    let epoch = test_epoch();
-    let chief_ke = iss_like_elements();
-    let sv = mean_to_state(&chief_ke, epoch).unwrap();
-
-    let config = SpacecraftConfig::SERVICER_500KG;
-    let drag = nyx_bridge::extract_dmf_rates(
-        &sv, &sv, &config, &config, &almanac,
-    )
-    .expect("DMF extraction should succeed");
-
-    // Identical B* → zero differential drag
-    assert!(
-        drag.da_dot.abs() < f64::EPSILON,
-        "da_dot should be zero for identical configs, got {:.2e}",
-        drag.da_dot
-    );
-    assert!(
-        drag.dex_dot.abs() < f64::EPSILON,
-        "dex_dot should be zero for identical configs, got {:.2e}",
-        drag.dex_dot
-    );
-    assert!(
-        drag.dey_dot.abs() < f64::EPSILON,
-        "dey_dot should be zero for identical configs, got {:.2e}",
-        drag.dey_dot
-    );
+    let start = mean_to_state(&iss_like_elements(), test_epoch()).unwrap();
+    let extract = |chief: &SpacecraftConfig, deputy: &SpacecraftConfig| {
+        nyx_bridge::extract_drag_rates(&start, chief, deputy, &almanac, &AtomicBool::new(false))
+            .unwrap()
+    };
+    let servicer = SpacecraftConfig::SERVICER_500KG;
+    let cubesat = SpacecraftConfig::CUBESAT_6U;
+    assert!(extract(&servicer, &cubesat).mean.da_dot < 0.0);
+    assert!(extract(&cubesat, &servicer).mean.da_dot > 0.0);
+    assert!(extract(&servicer, &servicer).mean.da_dot.abs() < f64::MIN_POSITIVE);
 }
 
 /// POCA invariant sweep: refined distance ≤ grid-sampled distance.

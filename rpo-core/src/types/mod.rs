@@ -20,6 +20,3 @@ pub type Matrix3 = SMatrix<f64, 3, 3>;
 /// 6×6 matrix type alias for STM and covariance operations.
 pub type Matrix6 = SMatrix<f64, 6, 6>;
 
-/// 9×9 matrix type alias for the augmented J2+drag STM.
-pub type Matrix9 = SMatrix<f64, 9, 9>;
-

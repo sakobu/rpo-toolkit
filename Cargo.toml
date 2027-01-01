@@ -9,9 +9,9 @@ authors = ["Sarkis Melkonian"]
 repository = "https://github.com/sakobu/rpo-toolkit"
 
 [workspace.dependencies]
-anise = "0.9"
+anise = "0.10"
 hifitime = "4"
-nalgebra = "0.34"
+nalgebra = "0.35"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 thiserror = "2"

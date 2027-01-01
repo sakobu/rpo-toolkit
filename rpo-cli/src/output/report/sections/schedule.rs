@@ -134,15 +134,15 @@ fn write_same_epoch_footnote(out: &mut String, burns: &[super::super::helpers::B
         .find(|b| matches!(b.kind, BurnKind::WaypointDeparture { leg: 0 }))
         .map(|b| b.epoch);
 
-    if let (Some(arr), Some(dep)) = (lambert_arr, wp1_dep) {
-        if arr == dep {
-            let _ = writeln!(
-                out,
-                "> Lambert arrival and WP1 departure share the same epoch. \
-                 The Lambert arrival impulse transitions the deputy onto the proximity orbit; \
-                 the WP1 departure impulse begins the first waypoint-targeting leg. Both are \
-                 applied instantaneously at the handoff point.\n",
-            );
-        }
+    if let (Some(arr), Some(dep)) = (lambert_arr, wp1_dep)
+        && arr == dep
+    {
+        let _ = writeln!(
+            out,
+            "> Lambert arrival and WP1 departure share the same epoch. \
+             The Lambert arrival impulse transitions the deputy onto the proximity orbit; \
+             the WP1 departure impulse begins the first waypoint-targeting leg. Both are \
+             applied instantaneously at the handoff point.\n",
+        );
     }
 }

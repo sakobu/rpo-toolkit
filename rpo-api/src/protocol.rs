@@ -10,7 +10,7 @@ use rpo_core::mission::monte_carlo::types::{MonteCarloConfig, MonteCarloReport};
 use rpo_core::mission::types::{ValidationReport, WaypointMission};
 use rpo_core::pipeline::types::PropagatorChoice;
 use rpo_core::propagation::covariance::types::MissionCovarianceReport;
-use rpo_core::propagation::propagator::DragConfig;
+use rpo_core::propagation::differential_drag::DragConfig;
 use rpo_core::types::spacecraft::SpacecraftConfig;
 use rpo_core::types::state::StateVector;
 use rpo_nyx::run_control::{RunProgress, RunStage};
@@ -46,14 +46,12 @@ pub enum ProgressPhase {
 pub enum ClientMessage {
     /// Extract differential drag rates via nyx full-physics propagation (~3s).
     ///
-    /// Wraps `rpo_nyx::nyx_bridge::extract_dmf_rates()`.
+    /// Wraps `rpo_nyx::nyx_bridge::extract_drag_rates()`.
     ExtractDrag {
         /// Client-assigned correlation ID.
         request_id: u64,
-        /// Chief state vector in ECI.
+        /// Chief state vector in ECI. Drag is measured on the orbit of the chief.
         chief_eci: StateVector,
-        /// Deputy state vector in ECI.
-        deputy_eci: StateVector,
         /// Chief spacecraft physical properties.
         chief_config: SpacecraftConfig,
         /// Deputy spacecraft physical properties.
@@ -146,7 +144,7 @@ pub enum ServerMessage {
     DragResult {
         /// Echoed correlation ID.
         request_id: u64,
-        /// DMF differential drag rates.
+        /// Differential drag rates.
         drag: DragConfig,
     },
 

@@ -1,5 +1,6 @@
 //! CLI overlay flags and propagator resolution.
 
+use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
 use anise::prelude::Almanac;
@@ -11,7 +12,7 @@ use rpo_core::pipeline::{
 };
 use rpo_core::propagation::{DragConfig, PropagationModel};
 use rpo_core::types::SpacecraftConfig;
-use rpo_nyx::nyx_bridge::extract_dmf_rates;
+use rpo_nyx::nyx_bridge::extract_drag_rates;
 
 use crate::error::CliError;
 
@@ -69,7 +70,7 @@ pub fn apply_overlays(input: &mut PipelineInput, flags: &OverlayFlags) {
 
 /// Resolve propagator with optional auto-drag extraction.
 ///
-/// If `auto_drag` is true, extracts differential drag rates via Nyx DMF
+/// If `auto_drag` is true, extracts differential drag rates via Nyx
 /// and prints them to stderr. Returns the propagation model and optional
 /// derived drag config.
 ///
@@ -87,16 +88,16 @@ pub fn resolve_drag_and_propagator(
 ) -> Result<(PropagationModel, Option<DragConfig>), CliError> {
     let auto_drag_config = if auto_drag {
         status!(spinner, "Extracting differential drag rates via Nyx...");
-        let drag = extract_dmf_rates(
+        let drag = extract_drag_rates(
             &transfer.perch_chief,
-            &transfer.perch_deputy,
             chief_config,
             deputy_config,
             almanac,
+            &AtomicBool::new(false),
         )?;
         eprintln!(
-            "  da_dot={:.6e}, dex_dot={:.6e}, dey_dot={:.6e}",
-            drag.da_dot, drag.dex_dot, drag.dey_dot
+            "  mean rates: da_dot={:.6e}, dex_dot={:.6e}, dey_dot={:.6e}",
+            drag.mean.da_dot, drag.mean.dex_dot, drag.mean.dey_dot
         );
         Some(drag)
     } else {

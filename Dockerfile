@@ -11,7 +11,7 @@ RUN cargo install wasm-pack --version 0.15.2 --locked
 # ============================================================
 # Stage 1: Rust builder — WASM package + rpo-api binary
 # ============================================================
-FROM rust:1.88.0-bookworm AS rust-builder
+FROM rust:1.90.0-bookworm AS rust-builder
 
 COPY --from=wasm-pack /usr/local/cargo/bin/wasm-pack /usr/local/cargo/bin/wasm-pack
 

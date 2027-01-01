@@ -12,7 +12,7 @@
 //! - **Lambert solver** — Izzo algorithm via nyx
 //! - **Validation** — full-physics comparison against analytical predictions
 //! - **Monte Carlo** — ensemble nyx propagation with dispersions
-//! - **Drag extraction** — DMF differential-drag rates via nyx dynamics
+//! - **Drag extraction** — differential drag rates via nyx dynamics
 //!
 #![warn(clippy::pedantic)]
 #![allow(clippy::module_name_repetitions)]

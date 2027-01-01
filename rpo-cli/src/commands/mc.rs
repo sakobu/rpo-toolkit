@@ -112,7 +112,7 @@ pub fn run(
             transfer: &plan.transfer,
             input: &input.base,
             propagator: &plan.propagator,
-            auto_drag: plan.derived_drag,
+            auto_drag: plan.derived_drag.clone(),
             suggestion: plan.suggestion,
             safety,
             precomputed_covariance: covariance_report,

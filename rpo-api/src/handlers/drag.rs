@@ -1,11 +1,11 @@
-//! Drag extraction handler — blocking, ~3 seconds.
+//! Drag extraction handler: blocking, a few seconds at most.
 
 use crate::error::ServerError;
 use anise::prelude::Almanac;
-use rpo_core::propagation::propagator::DragConfig;
+use rpo_core::propagation::DragConfig;
 use rpo_core::types::spacecraft::SpacecraftConfig;
 use rpo_core::types::state::StateVector;
-use rpo_nyx::nyx_bridge::extract_dmf_rates_with_cancel;
+use rpo_nyx::nyx_bridge::extract_drag_rates;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
@@ -21,7 +21,6 @@ use std::sync::Arc;
 /// `cancel` is set.
 pub fn handle_extract_drag(
     chief_eci: &StateVector,
-    deputy_eci: &StateVector,
     chief_config: &SpacecraftConfig,
     deputy_config: &SpacecraftConfig,
     almanac: &Arc<Almanac>,
@@ -31,12 +30,5 @@ pub fn handle_extract_drag(
         return Ok(DragConfig::zero());
     }
 
-    Ok(extract_dmf_rates_with_cancel(
-        chief_eci,
-        deputy_eci,
-        chief_config,
-        deputy_config,
-        almanac,
-        cancel,
-    )?)
+    Ok(extract_drag_rates(chief_eci, chief_config, deputy_config, almanac, cancel)?)
 }

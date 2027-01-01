@@ -13,6 +13,7 @@
 
 use futures_util::{SinkExt, StreamExt};
 use rpo_core::pipeline::types::PipelineInput;
+use rpo_core::propagation::DragConfig;
 use serde_json::{json, Value};
 use std::net::SocketAddr;
 use std::time::Duration;
@@ -169,20 +170,13 @@ async fn recv_until_type(
 // State helpers
 // ---------------------------------------------------------------------------
 
-/// Proximity test states: two states ~0.3 km apart at ISS-like altitude.
-/// δr/r ≈ 0.3 / 6778 ≈ 4.4e-5 << `roe_threshold` = 0.005 → proximity.
-fn proximity_states() -> (Value, Value) {
-    let chief = json!({
+/// Circular orbit at ISS-like altitude.
+fn chief_state() -> Value {
+    json!({
         "epoch": "2024-01-15T12:00:00.000000000 UTC",
         "position_eci_km": [6778.137, 0.0, 0.0],
         "velocity_eci_km_s": [0.0, 7.6126, 0.0]
-    });
-    let deputy = json!({
-        "epoch": "2024-01-15T12:00:00.000000000 UTC",
-        "position_eci_km": [6778.437, 0.0, 0.0],
-        "velocity_eci_km_s": [0.0, 7.6123, 0.0]
-    });
-    (chief, deputy)
+    })
 }
 
 // ===========================================================================
@@ -197,7 +191,6 @@ fn proximity_states() -> (Value, Value) {
 async fn extract_drag_identical_configs_returns_zero() {
     let url = start_test_server().await;
     let (mut ws, _) = connect_async(&url).await.unwrap();
-    let (chief_eci, deputy_eci) = proximity_states();
 
     // Identical configs → DragConfig::zero() short-circuit.
     // Field names match SpacecraftConfig: dry_mass_kg, drag_area_m2, coeff_drag,
@@ -215,8 +208,7 @@ async fn extract_drag_identical_configs_returns_zero() {
         json!({
             "type": "extract_drag",
             "request_id": 10,
-            "chief_eci": chief_eci,
-            "deputy_eci": deputy_eci,
+            "chief_eci": chief_state(),
             "chief_config": config,
             "deputy_config": config
         }),
@@ -225,12 +217,11 @@ async fn extract_drag_identical_configs_returns_zero() {
 
     assert_eq!(resp["type"], "drag_result", "got: {resp}");
     assert_eq!(resp["request_id"], 10);
-    assert_eq!(resp["drag"]["da_dot"], 0.0, "da_dot should be zero");
-    assert_eq!(resp["drag"]["dex_dot"], 0.0, "dex_dot should be zero");
-    assert_eq!(resp["drag"]["dey_dot"], 0.0, "dey_dot should be zero");
+    let drag: DragConfig = serde_json::from_value(resp["drag"].clone()).unwrap();
+    assert_eq!(drag, DragConfig::zero());
 }
 
-/// Different spacecraft configs → real nyx DMF extraction (not the short-circuit).
+/// Different spacecraft configs → real nyx extraction (not the short-circuit).
 ///
 /// Uses `examples/validate.json` which has a 500 kg servicer chief and a 12 kg
 /// cubesat deputy. Because the configs differ, `handle_extract_drag` cannot
@@ -260,7 +251,6 @@ async fn extract_drag_different_configs() {
         "type": "extract_drag",
         "request_id": 40,
         "chief_eci": serde_json::to_value(input.base.chief).unwrap(),
-        "deputy_eci": serde_json::to_value(input.base.deputy).unwrap(),
         "chief_config": serde_json::to_value(chief_config).unwrap(),
         "deputy_config": serde_json::to_value(deputy_config).unwrap()
     });
@@ -274,7 +264,7 @@ async fn extract_drag_different_configs() {
 
     assert_eq!(resp["type"], "drag_result", "got: {resp}");
     assert_eq!(resp["request_id"], 40);
-    let da_dot = resp["drag"]["da_dot"].as_f64().unwrap();
+    let da_dot = resp["drag"]["mean"]["da_dot"].as_f64().unwrap();
     assert!(
         da_dot != 0.0,
         "da_dot should be non-zero with different configs (500 kg vs 12 kg), got {da_dot}"
@@ -559,7 +549,6 @@ async fn cancel_active_drag_no_late_result() {
         "type": "extract_drag",
         "request_id": 77,
         "chief_eci": serde_json::to_value(input.base.chief).unwrap(),
-        "deputy_eci": serde_json::to_value(input.base.deputy).unwrap(),
         "chief_config": serde_json::to_value(chief_config).unwrap(),
         "deputy_config": serde_json::to_value(deputy_config).unwrap()
     });
@@ -806,7 +795,7 @@ async fn missing_required_fields() {
         json!({
             "type": "extract_drag",
             "request_id": 60
-            // missing: chief_eci, deputy_eci, chief_config, deputy_config
+            // missing: chief_eci, chief_config, deputy_config
         }),
     )
     .await;

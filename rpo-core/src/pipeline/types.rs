@@ -20,7 +20,7 @@ use crate::propagation::covariance::types::{
     ManeuverUncertainty, MissionCovarianceReport, NavigationAccuracy,
 };
 use crate::propagation::lambert::{LambertConfig, LambertTransfer};
-use crate::propagation::propagator::DragConfig;
+use crate::propagation::differential_drag::DragConfig;
 use crate::types::{SpacecraftConfig, StateVector, TransferEclipseData};
 
 // ---- Defaults ----
@@ -51,7 +51,7 @@ fn default_lambert_tof_s() -> f64 {
 /// Serializes as `"j2"` or `{ "j2_drag": { "drag": { ... } } }`.
 #[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
 #[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum PropagatorChoice {
     /// J2-perturbed analytical propagation (no drag).

@@ -357,7 +357,6 @@ mod tests {
     use rpo_core::mission::config::MissionConfig;
     use rpo_core::mission::types::Waypoint;
     use rpo_core::propagation::propagator::PropagationModel;
-    use rpo_core::test_helpers::{DMF_RATE_NONZERO_LOWER_BOUND, DMF_RATE_UPPER_BOUND};
     use rpo_core::types::SpacecraftConfig;
 
     use super::super::cola::{ColaBurn, ColaValidationInput};
@@ -376,14 +375,12 @@ mod tests {
     /// ~3x single-leg tolerance plus maneuver state mismatch across legs.
     const FULL_PHYSICS_MULTI_LEG_POS_TOL_KM: f64 = 3.0;
 
-    /// Position tolerance for drag STM vs nyx comparison.
-    /// DMF linear fit error + unmodeled SRP/3rd-body over 1 orbit.
-    const DRAG_STM_VS_NYX_POS_TOL_KM: f64 = 1.0;
+    /// Position tolerance of a drag-aware plan over one leg (km). Third bodies
+    /// and the J2-squared terms leave about 0.1 m, drag itself much less.
+    const DRAG_PLAN_POS_TOL_KM: f64 = 5.0e-4;
 
-    /// Guard threshold for improvement ratio computation (km).
-    /// When the J2-only error is below this threshold, the improvement ratio
-    /// is numerically meaningless (division by near-zero). Skip the diagnostic.
-    const IMPROVEMENT_RATIO_GUARD_KM: f64 = 1e-10;
+    /// How many times worse the same leg must be when drag is left out.
+    const DRAG_PLAN_MIN_IMPROVEMENT: f64 = 10.0;
 
     /// Agreement between runs that differ only in how many samples they report.
     /// They integrate the same motion with different step boundaries and
@@ -600,20 +597,14 @@ mod tests {
         );
     }
 
-    /// End-to-end drag STM validation: extract DMF rates from nyx, plan with
-    /// J2+drag STM, validate against nyx full-physics propagation.
+    /// A plan that knows the differential drag is flown as planned.
     ///
-    /// 1. ISS-like orbit, deputy colocated (zero ROE)
-    /// 2. Chief: `SERVICER_500KG` (B*=0.0044), Deputy: 200kg/2m2 (B*=0.022, ~5x higher)
-    /// 3. Extract DMF rates -> `DragConfig`
-    /// 4. Plan with `J2DragStm`: single V-bar waypoint [0,5,0], 0.8 periods
-    ///    (non-integer period avoids CW singularity at nt = 2pi)
-    /// 5. Plan same with `J2Stm` for comparison
-    /// 6. Validate both against nyx
-    /// 7. Assert drag-aware error < tolerance; log improvement ratio
+    /// Chief and deputy start together, with a five times larger area to mass
+    /// ratio on the deputy, and fly one leg to 5 km along track. The same leg
+    /// planned without drag shows that drag is what the plan gets right.
     #[test]
     #[ignore = "requires MetaAlmanac (network on first run)"]
-    fn validate_drag_stm_vs_nyx_drag() {
+    fn drag_aware_plan_is_flown_as_planned() {
         use test_scenario::{
             plan_and_validate, DEFAULT_VALIDATION_SAMPLES_PER_LEG, PlanAndValidateInput,
             ValidationContext,
@@ -626,106 +617,43 @@ mod tests {
             drag_area_m2: 2.0,
             ..SpacecraftConfig::SERVICER_500KG
         };
-
-        // Step 1: Extract DMF rates (uses the shared almanac from `ctx`).
-        let drag = nyx_bridge::extract_dmf_rates(
+        let drag = nyx_bridge::extract_drag_rates(
             &ctx.chief_state,
-            &ctx.deputy_state,
             &chief_config,
             &deputy_config,
             &ctx.almanac,
+            &AtomicBool::new(false),
         )
-        .expect("DMF extraction should succeed");
+        .expect("drag extraction should succeed");
 
-        eprintln!(
-            "DMF rates: da_dot={:.4e}, dex_dot={:.4e}, dey_dot={:.4e}",
-            drag.da_dot, drag.dex_dot, drag.dey_dot,
-        );
-
-        assert!(
-            drag.da_dot.abs() > DMF_RATE_NONZERO_LOWER_BOUND,
-            "da_dot should be nonzero, got {:.2e}",
-            drag.da_dot,
-        );
-        assert!(
-            drag.da_dot < 0.0,
-            "da_dot should be negative (deputy decays faster), got {:.2e}",
-            drag.da_dot,
-        );
-        assert!(
-            drag.da_dot.abs() < DMF_RATE_UPPER_BOUND,
-            "da_dot = {:.2e} seems unreasonably large",
-            drag.da_dot,
-        );
-
-        // Step 2: plan & validate with both propagators, sharing scaffolding.
-        let period = ctx.chief_elements.period().unwrap();
         let waypoints = [Waypoint {
             position_ric_km: Vector3::new(0.0, 5.0, 0.0),
             velocity_ric_km_s: Some(Vector3::zeros()),
-            tof_s: Some(0.8 * period),
+            tof_s: Some(0.8 * ctx.chief_elements.period().unwrap()),
         }];
-        let config = MissionConfig::default();
-        let default_cola = ColaValidationInput::default();
+        let max_error_km = |propagator: &PropagationModel| {
+            plan_and_validate(
+                &ctx,
+                &PlanAndValidateInput {
+                    waypoints: &waypoints,
+                    config: &MissionConfig::default(),
+                    propagator,
+                    chief_config,
+                    deputy_config,
+                    samples_per_leg: DEFAULT_VALIDATION_SAMPLES_PER_LEG,
+                    cola_input: &ColaValidationInput::default(),
+                },
+            )
+            .max_position_error_km
+        };
 
-        let drag_propagator = PropagationModel::J2DragStm { drag };
-        let drag_report = plan_and_validate(
-            &ctx,
-            &PlanAndValidateInput {
-                waypoints: &waypoints,
-                config: &config,
-                propagator: &drag_propagator,
-                chief_config,
-                deputy_config,
-                samples_per_leg: DEFAULT_VALIDATION_SAMPLES_PER_LEG,
-                cola_input: &default_cola,
-            },
-        );
-
-        let j2_propagator = PropagationModel::J2Stm;
-        let j2_report = plan_and_validate(
-            &ctx,
-            &PlanAndValidateInput {
-                waypoints: &waypoints,
-                config: &config,
-                propagator: &j2_propagator,
-                chief_config,
-                deputy_config,
-                samples_per_leg: DEFAULT_VALIDATION_SAMPLES_PER_LEG,
-                cola_input: &default_cola,
-            },
-        );
-
-        eprintln!(
-            "Drag STM vs nyx: max={:.4} km, mean={:.4} km, rms={:.4} km",
-            drag_report.max_position_error_km,
-            drag_report.mean_position_error_km,
-            drag_report.rms_position_error_km,
-        );
-        eprintln!(
-            "J2-only vs nyx:  max={:.4} km, mean={:.4} km, rms={:.4} km",
-            j2_report.max_position_error_km,
-            j2_report.mean_position_error_km,
-            j2_report.rms_position_error_km,
-        );
-
-        // Diagnostic: improvement ratio (not hard-asserted -- SRP/3rd-body may dominate)
-        if j2_report.max_position_error_km > IMPROVEMENT_RATIO_GUARD_KM {
-            let improvement = j2_report.max_position_error_km / drag_report.max_position_error_km;
-            eprintln!("Drag/J2 improvement ratio: {improvement:.2}x");
-            if improvement < 1.0 {
-                eprintln!(
-                    "  Note: drag STM did not improve over J2-only for this scenario. \
-                     For short single-orbit transfers with colocated start, differential \
-                     drag effect may be negligible vs unmodeled perturbations (SRP, 3rd-body)."
-                );
-            }
-        }
-
+        let with_drag_km = max_error_km(&PropagationModel::J2DragStm { drag });
+        let without_drag_km = max_error_km(&PropagationModel::J2Stm);
+        eprintln!("max error: {with_drag_km} km with drag, {without_drag_km} km without");
+        assert!(with_drag_km < DRAG_PLAN_POS_TOL_KM, "{with_drag_km} km");
         assert!(
-            drag_report.max_position_error_km < DRAG_STM_VS_NYX_POS_TOL_KM,
-            "drag STM max error = {:.4} km (expected < {DRAG_STM_VS_NYX_POS_TOL_KM})",
-            drag_report.max_position_error_km,
+            without_drag_km > DRAG_PLAN_MIN_IMPROVEMENT * with_drag_km,
+            "{without_drag_km} km without drag, {with_drag_km} km with drag"
         );
     }
 

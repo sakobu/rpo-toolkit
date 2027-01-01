@@ -145,8 +145,13 @@ mod tests {
             "min_periods": 0.5, "max_periods": 3.0, "num_starts": 5, "tol_s": 1.0,
         });
         input["lambert_config"] = json!({ "direction": "auto", "revolutions": 0 });
-        input["propagator"] =
-            json!({ "j2_drag": { "drag": { "da_dot": 0.0, "dex_dot": 0.0, "dey_dot": 0.0 } } });
+        let rates = json!({
+            "da_dot": 0.0, "dlambda_dot": 0.0, "dex_dot": 0.0,
+            "dey_dot": 0.0, "dix_dot": 0.0, "diy_dot": 0.0,
+        });
+        input["propagator"] = json!({ "j2_drag": { "drag": {
+            "mean": rates, "harmonics": [{ "cos": rates, "sin": rates }],
+        } } });
         input["perch"] = json!({
             "custom": { "da": 0.0, "dlambda": 1e-3, "dex": 0.0, "dey": 0.0, "dix": 0.0, "diy": 0.0 },
         });

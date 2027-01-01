@@ -65,7 +65,6 @@ export type ExtractDragMsg = {
   type: 'extract_drag';
   request_id: number;
   chief_eci: StateVector;
-  deputy_eci: StateVector;
   chief_config: SpacecraftConfig;
   deputy_config: SpacecraftConfig;
 };

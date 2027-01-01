@@ -139,13 +139,11 @@ fn start_job(msg: ClientMessage, almanac: Arc<Almanac>) -> Option<ActiveJob> {
         ClientMessage::ExtractDrag {
             request_id,
             chief_eci,
-            deputy_eci,
             chief_config,
             deputy_config,
         } => Some(ActiveJob::spawn(request_id, move |handle| {
             let drag = handlers::handle_extract_drag(
                 &chief_eci,
-                &deputy_eci,
                 &chief_config,
                 &deputy_config,
                 &almanac,

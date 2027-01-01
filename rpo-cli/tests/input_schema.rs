@@ -47,8 +47,13 @@ fn full_input() -> Value {
         "min_periods": 0.5, "max_periods": 3.0, "num_starts": 5, "tol_s": 1.0,
     });
     input["lambert_config"] = json!({ "direction": "auto", "revolutions": 0 });
-    input["propagator"] =
-        json!({ "j2_drag": { "drag": { "da_dot": 0.0, "dex_dot": 0.0, "dey_dot": 0.0 } } });
+    let rates = json!({
+        "da_dot": 0.0, "dlambda_dot": 0.0, "dex_dot": 0.0,
+        "dey_dot": 0.0, "dix_dot": 0.0, "diy_dot": 0.0,
+    });
+    input["propagator"] = json!({ "j2_drag": { "drag": {
+        "mean": rates, "harmonics": [{ "cos": rates, "sin": rates }],
+    } } });
     input["safety_requirements"] = json!({ "min_separation_km": 0.1, "alignment": "parallel" });
     input["monte_carlo"]["dispersions"] = json!({
         "state": {

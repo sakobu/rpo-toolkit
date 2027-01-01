@@ -206,29 +206,29 @@ pub fn determine_verdict(
 
     // Validate-tier qualifier: downgrade to "(AT MARGIN)" when the Nyx
     // margin is tight or COLA burns missed their full-physics target.
-    if let Some(report) = validation {
-        if verdict.verdict == Verdict::OperationallyFeasible {
-            let num_3d_km = report.numerical_safety.operational.min_distance_3d_km;
-            let d3d_ratio = margin_ratio(num_3d_km, config.min_distance_3d_km);
-            let tight_margin = d3d_ratio < insight_thresh::TIGHT_MARGIN_FACTOR;
-            let cola_missed = report
-                .cola_effectiveness
-                .iter()
-                .any(|eff| eff.threshold_met == Some(false));
-            if tight_margin || cola_missed {
-                verdict.qualifier = VerdictQualifier::AtMargin;
-            }
+    if let Some(report) = validation
+        && verdict.verdict == Verdict::OperationallyFeasible
+    {
+        let num_3d_km = report.numerical_safety.operational.min_distance_3d_km;
+        let d3d_ratio = margin_ratio(num_3d_km, config.min_distance_3d_km);
+        let tight_margin = d3d_ratio < insight_thresh::TIGHT_MARGIN_FACTOR;
+        let cola_missed = report
+            .cola_effectiveness
+            .iter()
+            .any(|eff| eff.threshold_met == Some(false));
+        if tight_margin || cola_missed {
+            verdict.qualifier = VerdictQualifier::AtMargin;
         }
     }
 
-    if let Some(ref free_drift) = output.safety.free_drift {
-        if let Some(text) = classify_abort_case_passive_safety(free_drift, config) {
-            // Use a semicolon separator rather than nesting another
-            // parenthesised clause. The outer verdict renderer wraps
-            // `verdict.reason` in a single pair of parens, so this yields
-            // a flat "(a; b; c)" list instead of "(a (b) (c))".
-            verdict.reason = Cow::Owned(format!("{}; {text}", verdict.reason));
-        }
+    if let Some(ref free_drift) = output.safety.free_drift
+        && let Some(text) = classify_abort_case_passive_safety(free_drift, config)
+    {
+        // Use a semicolon separator rather than nesting another
+        // parenthesised clause. The outer verdict renderer wraps
+        // `verdict.reason` in a single pair of parens, so this yields
+        // a flat "(a; b; c)" list instead of "(a (b) (c))".
+        verdict.reason = Cow::Owned(format!("{}; {text}", verdict.reason));
     }
 
     verdict
@@ -520,22 +520,22 @@ pub fn determine_mc_verdict(report: &MonteCarloReport, config: &SafetyConfig) ->
 
     let mut result = VerdictResult::new(verdict_category, base_reason);
 
-    if let Some(growth) = waypoint_miss_growth(stats) {
-        if growth.ratio > insight_thresh::ERROR_GROWTH_RATIO_ALERT {
-            let first_m = growth.first_p50_km * KM_TO_M;
-            let last_m = growth.last_p50_km * KM_TO_M;
-            let last_wp = growth.last_waypoint_index;
-            let ratio = growth.ratio;
-            // Semi-colon separator (not nested parens). The previous format
-            // wrapped the growth clause in (...) which then contained its own
-            // (...) per waypoint, producing `... nominal (… WP1 (90 m p50) to
-            // WP3 (381 m p50))` — unreadable at a glance.
-            result.reason = Cow::Owned(format!(
-                "{}; waypoint-miss dispersion grows {ratio:.1}\u{00d7} from \
-                 WP1 {first_m:.0} m p50 to WP{last_wp} {last_m:.0} m p50",
-                result.reason,
-            ));
-        }
+    if let Some(growth) = waypoint_miss_growth(stats)
+        && growth.ratio > insight_thresh::ERROR_GROWTH_RATIO_ALERT
+    {
+        let first_m = growth.first_p50_km * KM_TO_M;
+        let last_m = growth.last_p50_km * KM_TO_M;
+        let last_wp = growth.last_waypoint_index;
+        let ratio = growth.ratio;
+        // Semi-colon separator (not nested parens). The previous format
+        // wrapped the growth clause in (...) which then contained its own
+        // (...) per waypoint, producing `... nominal (… WP1 (90 m p50) to
+        // WP3 (381 m p50))` — unreadable at a glance.
+        result.reason = Cow::Owned(format!(
+            "{}; waypoint-miss dispersion grows {ratio:.1}\u{00d7} from \
+             WP1 {first_m:.0} m p50 to WP{last_wp} {last_m:.0} m p50",
+            result.reason,
+        ));
     }
 
     result

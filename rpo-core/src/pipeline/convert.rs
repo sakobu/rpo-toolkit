@@ -6,7 +6,7 @@
 use nalgebra::Vector3;
 
 use crate::mission::types::Waypoint;
-use crate::propagation::propagator::{DragConfig, PropagationModel};
+use crate::propagation::{DragConfig, PropagationModel};
 use super::types::PropagatorChoice;
 
 /// Convert a [`PropagatorChoice`] (user-facing) to [`PropagationModel`] (core).
@@ -14,7 +14,7 @@ use super::types::PropagatorChoice;
 pub fn to_propagation_model(choice: &PropagatorChoice) -> PropagationModel {
     match choice {
         PropagatorChoice::J2 => PropagationModel::J2Stm,
-        PropagatorChoice::J2Drag { drag } => PropagationModel::J2DragStm { drag: *drag },
+        PropagatorChoice::J2Drag { drag } => PropagationModel::J2DragStm { drag: drag.clone() },
     }
 }
 
@@ -43,7 +43,7 @@ pub fn resolve_propagator(
     default: PropagationModel,
 ) -> (PropagationModel, Option<DragConfig>) {
     match auto_drag {
-        Some(drag) => (PropagationModel::J2DragStm { drag }, Some(drag)),
+        Some(drag) => (PropagationModel::J2DragStm { drag: drag.clone() }, Some(drag)),
         None => (default, None),
     }
 }
