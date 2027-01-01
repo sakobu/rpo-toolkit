@@ -21,7 +21,7 @@ use rpo_core::mission::safety::analyze_trajectory_safety;
 use rpo_core::mission::types::{MissionPhase, PerchGeometry};
 use rpo_core::propagation::lambert::LambertConfig;
 use rpo_core::propagation::propagator::PropagationModel;
-use rpo_core::propagation::stm::propagate_roe_stm;
+use rpo_core::propagation::propagate_roe_j2;
 use rpo_core::test_helpers::{
     as_osculating, damico_table21_case1_roe, damico_table21_chief, iss_like_elements,
     koenig_table2_case1, koenig_table2_case1_roe, koenig_table2_case2, koenig_table2_case2_roe,
@@ -142,10 +142,10 @@ const LAMBERT_POSITION_TOL_KM: f64 = 1.0;
 /// accounts for integration truncation and the Lambert Δv residual.
 const LAMBERT_VELOCITY_TOL_KM_S: f64 = 0.01;
 
-/// Largest J2 STM error after 10 orbits, relative to the initial separation.
+/// Largest J2 propagation error after 10 orbits, relative to the initial separation.
 /// Chief and deputy are integrated with J2 alone and converted to mean elements,
-/// so only terms of order `J2^2` and the linearization are left.
-const KOENIG_STM_RELATIVE_TOL: f64 = 1e-3;
+/// so only terms of order `J2^2` are left.
+const KOENIG_J2_RELATIVE_TOL: f64 = 1e-3;
 
 /// Eccentricity vector magnitude conservation tolerance.
 /// The STM rotates the eccentricity vector by ω̇τ without growth.
@@ -519,7 +519,7 @@ fn compare_stm_vs_rk4(
     n_orbits: f64,
 ) -> [f64; 6] {
     let epoch = test_epoch();
-    let deputy = deputy_from_roe(chief, roe);
+    let deputy = deputy_from_roe(chief, roe).unwrap();
     let period = chief.period().unwrap();
     let duration = n_orbits * period;
 
@@ -537,7 +537,7 @@ fn compare_stm_vs_rk4(
     let numerical_roe = compute_roe(&chief_ke_final, &deputy_ke_final).unwrap();
 
     // STM propagation
-    let (stm_roe, _) = propagate_roe_stm(roe, chief, duration).unwrap();
+    let (stm_roe, _) = propagate_roe_j2(roe, chief, duration).unwrap();
 
     // Compute errors in meters: a * |ROE_stm - ROE_numerical|
     let a = chief.a_km * 1000.0; // convert to meters
@@ -557,7 +557,7 @@ fn compare_stm_vs_rk4(
 /// Koenig Table 4 compares with a 20x20 gravity field and reports kilometers in
 /// δλ. Here both sides have the same force model, so the errors are far smaller.
 #[test]
-fn koenig_table2_j2_stm_accuracy() {
+fn koenig_table2_j2_accuracy() {
     for (label, chief, roe) in [
         ("Case 1", koenig_table2_case1(), koenig_table2_case1_roe()),
         ("Case 2", koenig_table2_case2(), koenig_table2_case2_roe()),
@@ -566,15 +566,15 @@ fn koenig_table2_j2_stm_accuracy() {
         let errors_m = compare_stm_vs_rk4(&chief, &roe, 10.0);
         let separation_m = chief.a_km * 1e3 * roe.to_vector().norm();
         let worst = errors_m.iter().copied().fold(0.0, f64::max) / separation_m;
-        eprintln!("{label}: STM vs RK4 J2 {errors_m:.2?} m over {separation_m:.0} m");
-        assert!(worst < KOENIG_STM_RELATIVE_TOL, "{label}: {worst:e} of the separation");
+        eprintln!("{label}: J2 propagation vs RK4 {errors_m:.2?} m over {separation_m:.0} m");
+        assert!(worst < KOENIG_J2_RELATIVE_TOL, "{label}: {worst:e} of the separation");
     }
 }
 
 /// Koenig Table 2 Cases 2-3: verify RK4 J2 integrator correctly propagates
 /// eccentric orbits (energy conservation, orbit stability).
 ///
-/// The STM itself is checked in `koenig_table2_j2_stm_accuracy`. Here:
+/// The accuracy is checked in `koenig_table2_j2_accuracy`. Here:
 /// 1. The RK4 integrator maintains energy conservation for eccentric orbits
 /// 2. The orbit remains bound after 10 orbits
 /// 3. The STM preserves δa and eccentricity vector magnitude (structural)
@@ -634,7 +634,7 @@ fn stm_structural_properties_eccentric() {
 
     for (label, chief, roe) in &cases {
         let duration = 10.0 * chief.period().unwrap();
-        let (roe_prop, _) = propagate_roe_stm(roe, chief, duration).unwrap();
+        let (roe_prop, _) = propagate_roe_j2(roe, chief, duration).unwrap();
 
         // δa must be exactly conserved
         assert!(
@@ -673,7 +673,7 @@ fn damico_roe_to_ric_trajectory_accuracy() {
     let epoch = test_epoch();
     let chief = damico_table21_chief();
     let roe = damico_table21_case1_roe();
-    let deputy = deputy_from_roe(&chief, &roe);
+    let deputy = deputy_from_roe(&chief, &roe).unwrap();
 
     let chief_sv = mean_to_state(&chief, epoch).unwrap();
     let deputy_sv = mean_to_state(&deputy, epoch).unwrap();
@@ -692,7 +692,7 @@ fn damico_roe_to_ric_trajectory_accuracy() {
         let ric_true = eci_to_ric_relative(&chief_t, &deputy_t).unwrap();
 
         // Predicted RIC from STM-propagated ROE
-        let (roe_t, chief_mean_t) = propagate_roe_stm(&roe, &chief, t).unwrap();
+        let (roe_t, chief_mean_t) = propagate_roe_j2(&roe, &chief, t).unwrap();
         let ric_pred = roe_to_ric(&roe_t, &chief_mean_t).unwrap();
 
         let pos_err = (ric_true.position_ric_km - ric_pred.position_ric_km).norm();

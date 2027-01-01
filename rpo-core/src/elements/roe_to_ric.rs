@@ -1,550 +1,339 @@
-//! ROE ↔ RIC frame transformations (D'Amico Eq. 2.17).
+//! Exact mapping between relative orbital elements and the RIC frame.
 //!
-//! Provides the 6×6 matrix T that maps the ROE state vector to the
-//! RIC relative state vector: `[pos; vel] = T · δα`, plus the inverse
-//! (pseudo-inverse) mapping from RIC position back to ROE.
+//! The quasi-nonsingular ROE (Koenig Eq. 2) are differences of *mean* elements.
+//! The relative state in the RIC frame is a difference of *actual* positions and
+//! velocities. This module goes from one to the other without approximating the
+//! geometry:
+//!
+//! ```text
+//! chief mean elements ─┬──────────────────────────> chief ECI state ──┬─> RIC
+//!                      └─ + ROE ─> deputy mean ───> deputy ECI state ─┘
+//! ```
+//!
+//! Every arrow is a closed-form inverse pair: [`compute_roe`] and
+//! [`deputy_from_roe`], [`state_to_mean`] and [`mean_to_state`],
+//! [`eci_to_ric_relative`] and [`ric_to_eci_state`].
+//!
+//! The linear map of D'Amico Eq. 2.17 is the limit of this one for a circular
+//! chief, no J2 and zero separation. Its error is of first order in each of the
+//! three: with a 5 km separation, an eccentricity of 0.001 and J2 in LEO, it is
+//! several meters. Formation design still uses it, where its structure is
+//! what makes the e/i geometry solvable by hand.
+//!
+//! # Validity
+//!
+//! - Any eccentricity in [0, 1) and any separation, up to the first order in J2
+//!   of [`crate::elements::mean_osculating`].
+//! - Equatorial chiefs are rejected: `δiy = (Ω_d - Ω_c) sin i` cannot hold the
+//!   node of the deputy there.
 
-use nalgebra::{SMatrix, Vector3};
+use hifitime::Epoch;
+use nalgebra::{SMatrix, SVector, Vector3};
 
+use crate::elements::eci_ric_dcm::{eci_to_ric_relative, ric_to_eci_state};
 use crate::elements::keplerian_conversions::ConversionError;
-use crate::types::{MeanElements, QuasiNonsingularROE, RICState};
+use crate::elements::mean_osculating::{mean_to_state, state_to_mean};
+use crate::elements::roe::{compute_roe, deputy_from_roe};
+use crate::types::{MeanElements, QuasiNonsingularROE, RICState, StateVector};
 
-/// Errors from RIC ↔ ROE operations.
+/// Step of the central differences over the ROE (dimensionless).
+///
+/// About 70 m in LEO. The truncation error relative to the derivative is of
+/// order `step^2 = 1e-10`, and so is rounding: positions carry about 1e-12 km.
+const ROE_DIFFERENCE_STEP: f64 = 1e-5;
+
+/// Largest change of the minimum-norm ROE between iterations at which it has
+/// converged (dimensionless). About 10 micrometers in LEO.
+const MINIMUM_NORM_TOL: f64 = 1e-12;
+
+/// Iteration limit of the minimum-norm ROE. Each pass shrinks the error by about
+/// the separation over the orbit radius, so proximity operations take 3 or 4.
+const MINIMUM_NORM_MAX_ITER: usize = 30;
+
+/// Errors from finding the ROE of a RIC position.
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum RicError {
-    /// `T_pos` · `T_pos^T` is singular; cannot compute pseudo-inverse.
-    #[error("T_pos · T_pos^T is singular; cannot compute pseudo-inverse")]
+    /// The position Jacobian has lost rank; no minimum-norm ROE exists.
+    #[error("RIC position does not determine a minimum-norm ROE: the position Jacobian is singular")]
     SingularPositionMatrix,
-    /// Chief mean elements are invalid (e.g., `a <= 0` or `e >= 1`).
-    #[error("invalid chief elements: {0}")]
-    InvalidChiefElements(#[from] ConversionError),
+    /// The position is too far from the chief for the iteration to settle.
+    #[error("no minimum-norm ROE found after {iterations} iterations; RIC position error = {position_error_km:.3e} km")]
+    MinimumNormNoConvergence {
+        /// Number of iterations completed.
+        iterations: usize,
+        /// Distance between the wanted position and the last iterate (km).
+        position_error_km: f64,
+    },
+    /// The chief or deputy orbit has no valid elements.
+    #[error("invalid orbital elements: {0}")]
+    Conversion(#[from] ConversionError),
 }
 
-/// Compute the full 6×6 ROE→RIC transformation matrix (D'Amico Eq. 2.17).
-///
-/// Maps `[δa, δλ, δex, δey, δix, δiy]` → `[r_R, r_I, r_C, v_R, v_I, v_C]`.
-///
-/// # Arguments
-/// * `chief` - Chief mean elements
-///
-/// # Invariants
-/// - `chief.a_km > 0`
-/// - Near-circular assumption: accurate for `e < ~0.1`
-///
-/// # Errors
-/// Returns `ConversionError::KeplerFailure` if `chief.a_km <= 0` or `chief.e` is outside [0, 1).
-pub fn compute_t_matrix(chief: &MeanElements) -> Result<SMatrix<f64, 6, 6>, ConversionError> {
-    chief.validate()?;
-    let a = chief.a_km;
-    let n = chief.mean_motion()?;
-    let u = chief.mean_arg_of_lat();
-    let (sin_u, cos_u) = u.sin_cos();
-
-    let mut t = SMatrix::<f64, 6, 6>::zeros();
-
-    // Position rows (D'Amico Eq. 2.17 position)
-    // r_R = a * (δa - δex·cos(u) - δey·sin(u))
-    t[(0, 0)] = a;
-    t[(0, 2)] = -a * cos_u;
-    t[(0, 3)] = -a * sin_u;
-
-    // r_I = a * (δλ + 2·δex·sin(u) - 2·δey·cos(u))
-    t[(1, 1)] = a;
-    t[(1, 2)] = 2.0 * a * sin_u;
-    t[(1, 3)] = -2.0 * a * cos_u;
-
-    // r_C = a * (δix·sin(u) - δiy·cos(u))
-    t[(2, 4)] = a * sin_u;
-    t[(2, 5)] = -a * cos_u;
-
-    // Velocity rows (D'Amico Eq. 2.17 velocity)
-    // v_R = a·n * (δex·sin(u) - δey·cos(u))
-    t[(3, 2)] = a * n * sin_u;
-    t[(3, 3)] = -a * n * cos_u;
-
-    // v_I = a·n * (-1.5·δa + 2·δex·cos(u) + 2·δey·sin(u))
-    t[(4, 0)] = -1.5 * a * n;
-    t[(4, 2)] = 2.0 * a * n * cos_u;
-    t[(4, 3)] = 2.0 * a * n * sin_u;
-
-    // v_C = a·n * (δix·cos(u) + δiy·sin(u))
-    t[(5, 4)] = a * n * cos_u;
-    t[(5, 5)] = a * n * sin_u;
-
-    Ok(t)
+/// Actual ECI states of two spacecraft at one instant.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct SpacecraftPair {
+    pub chief: StateVector,
+    pub deputy: StateVector,
 }
 
-/// Compute the 3×6 position submatrix of the T matrix (top 3 rows).
-///
-/// Delegates to [`compute_t_matrix`] and extracts rows 0–2.
-///
-/// # Arguments
-/// * `chief` — chief mean elements
-///
-/// # Invariants
-/// - `chief.a_km > 0`
-/// - Near-circular assumption: accurate for `e < ~0.1` (see [`compute_t_matrix`])
-///
-/// # Errors
-/// Returns `ConversionError` if `chief` has invalid SMA or eccentricity.
-pub fn compute_t_position(chief: &MeanElements) -> Result<SMatrix<f64, 3, 6>, ConversionError> {
-    let t = compute_t_matrix(chief)?;
-    Ok(t.fixed_rows::<3>(0).into())
-}
-
-/// Compute the 3×6 velocity submatrix of the T matrix (bottom 3 rows).
-///
-/// Delegates to [`compute_t_matrix`] and extracts rows 3–5.
-///
-/// # Arguments
-/// * `chief` — chief mean elements
-///
-/// # Invariants
-/// - `chief.a_km > 0`
-/// - Near-circular assumption: accurate for `e < ~0.1` (see [`compute_t_matrix`])
-///
-/// # Errors
-/// Returns `ConversionError` if `chief` has invalid SMA or eccentricity.
-pub fn compute_t_velocity(chief: &MeanElements) -> Result<SMatrix<f64, 3, 6>, ConversionError> {
-    let t = compute_t_matrix(chief)?;
-    Ok(t.fixed_rows::<3>(3).into())
-}
-
-/// Recover ROE from a target RIC position using the pseudo-inverse of `T_pos`.
-///
-/// Since `T_pos` is 3x6 (under-determined), this finds the minimum-norm ROE
-/// that produces the given RIC position: `δα = T_pos^† · r_RIC`.
-///
-/// # Arguments
-/// * `ric_pos` - Target position in RIC frame (km)
-/// * `chief` - Chief mean elements
-///
-/// # Invariants
-/// - `chief.a_km > 0`
-/// - Result is the minimum-norm ROE; other valid ROE solutions exist
-///
-/// # Singularities
-/// `T_pos · T_pos^T` can become ill-conditioned at specific argument-of-latitude
-/// values where the 3×6 position mapping loses effective rank (e.g., when
-/// radial and in-track rows become nearly linearly dependent). In practice
-/// this is rare for typical ROE magnitudes, but callers should handle the
-/// `SingularPositionMatrix` error.
-///
-/// # Errors
-/// Returns `RicError::SingularPositionMatrix` if `T_pos · T_pos^T` is singular.
-pub fn ric_position_to_roe(
-    ric_pos: &Vector3<f64>,
+/// ECI states of the chief and of the deputy with the given ROE.
+pub(crate) fn states_from_roe(
+    roe: &QuasiNonsingularROE,
     chief: &MeanElements,
-) -> Result<QuasiNonsingularROE, RicError> {
-    let t_pos = compute_t_position(chief)?;
-    // Pseudo-inverse: T^† = Tᵀ(T·Tᵀ)⁻¹
-    let t_tt = t_pos * t_pos.transpose();
-    let t_tt_inv = t_tt.try_inverse().ok_or(RicError::SingularPositionMatrix)?;
-    let pseudo_inv = t_pos.transpose() * t_tt_inv;
-    let roe_vec = pseudo_inv * ric_pos;
-    Ok(QuasiNonsingularROE::from_vector(&roe_vec.fixed_rows::<6>(0).into()))
+) -> Result<SpacecraftPair, ConversionError> {
+    // The pair shares one instant and J2 does not depend on time, so the epoch
+    // only fills the field of `StateVector`.
+    let epoch = Epoch::from_tai_seconds(0.0);
+    chief.validate()?;
+    Ok(SpacecraftPair {
+        chief: mean_to_state(chief, epoch)?,
+        deputy: mean_to_state(&deputy_from_roe(chief, roe)?, epoch)?,
+    })
 }
 
-/// Convert quasi-nonsingular ROEs to RIC-frame relative state (D'Amico Eq. 2.17).
-///
-/// Implemented via the 6×6 T matrix from [`compute_t_matrix`].
+/// RIC relative state of the deputy with the given ROE.
 ///
 /// # Arguments
 /// * `roe` - Quasi-nonsingular relative orbital elements
-/// * `chief` - Chief mean elements (used for a and mean argument of latitude u)
+/// * `chief` - Chief mean elements at the same instant
 ///
 /// # Invariants
-/// - `chief.a_km > 0`
-/// - ROE must satisfy linearization validity (`dimensionless_norm() < ~0.01`)
+/// - `chief.a_km > 0`, `0 <= chief.e < 1`, and a chief that is not equatorial
+/// - `roe` and `chief` at the same instant
 ///
 /// # Errors
-/// Returns `ConversionError` if `chief` has invalid SMA or eccentricity.
-pub fn roe_to_ric(roe: &QuasiNonsingularROE, chief: &MeanElements) -> Result<RICState, ConversionError> {
-    let t = compute_t_matrix(chief)?;
-    let ric_vec = t * roe.to_vector();
-    Ok(RICState {
-        position_ric_km: Vector3::new(ric_vec[0], ric_vec[1], ric_vec[2]),
-        velocity_ric_km_s: Vector3::new(ric_vec[3], ric_vec[4], ric_vec[5]),
+/// - [`ConversionError::KeplerFailure`] if the chief or deputy has `a <= 0` or
+///   `e` outside [0, 1)
+/// - [`ConversionError::EquatorialChief`] if the chief orbit is equatorial
+pub fn roe_to_ric(
+    roe: &QuasiNonsingularROE,
+    chief: &MeanElements,
+) -> Result<RICState, ConversionError> {
+    let states = states_from_roe(roe, chief)?;
+    Ok(eci_to_ric_relative(&states.chief, &states.deputy)?)
+}
+
+/// ROE of the deputy with the given RIC relative state.
+///
+/// Inverse of [`roe_to_ric`].
+///
+/// # Invariants
+/// - `chief.a_km > 0`, `0 <= chief.e < 1`, and a chief that is not equatorial
+/// - `ric` and `chief` at the same instant
+///
+/// # Errors
+/// - [`ConversionError`] as for [`roe_to_ric`]
+/// - [`ConversionError::UnboundOrbit`] if the deputy is on an escape trajectory
+pub fn ric_to_roe(
+    ric: &RICState,
+    chief: &MeanElements,
+) -> Result<QuasiNonsingularROE, ConversionError> {
+    let chief_state = states_from_roe(&QuasiNonsingularROE::default(), chief)?.chief;
+    let deputy = state_to_mean(&ric_to_eci_state(&chief_state, ric)?)?;
+    compute_roe(chief, &deputy)
+}
+
+/// Derivative of the RIC state with respect to the ROE, at the given ROE.
+///
+/// Rows are `[r_R, r_I, r_C, v_R, v_I, v_C]` (km, km/s), columns
+/// `[δa, δλ, δex, δey, δix, δiy]`. Maps small deviations, such as a covariance,
+/// from one to the other. Evaluated by central differences of [`roe_to_ric`], so
+/// it contains every effect that the map does.
+///
+/// # Errors
+/// As for [`roe_to_ric`].
+pub fn roe_to_ric_jacobian(
+    roe: &QuasiNonsingularROE,
+    chief: &MeanElements,
+) -> Result<SMatrix<f64, 6, 6>, ConversionError> {
+    let center = roe.to_vector();
+    let mut jacobian = SMatrix::<f64, 6, 6>::zeros();
+    for j in 0..6 {
+        let mut step = SVector::<f64, 6>::zeros();
+        step[j] = ROE_DIFFERENCE_STEP;
+        let above = roe_to_ric(&QuasiNonsingularROE::from_vector(&(center + step)), chief)?;
+        let below = roe_to_ric(&QuasiNonsingularROE::from_vector(&(center - step)), chief)?;
+        let position = (above.position_ric_km - below.position_ric_km) / (2.0 * ROE_DIFFERENCE_STEP);
+        let velocity =
+            (above.velocity_ric_km_s - below.velocity_ric_km_s) / (2.0 * ROE_DIFFERENCE_STEP);
+        jacobian.fixed_view_mut::<3, 1>(0, j).copy_from(&position);
+        jacobian.fixed_view_mut::<3, 1>(3, j).copy_from(&velocity);
+    }
+    Ok(jacobian)
+}
+
+/// ROE of smallest norm that puts the deputy at a RIC position.
+///
+/// A position fixes three of the six ROE. Of the orbits that are left, this is
+/// the one closest to the chief's.
+///
+/// # Algorithm
+/// Repeats the pseudo-inverse solution of the linearized constraint,
+/// `δα ← T⁺ (r - r(δα) + T δα)` with `T = d r / d δα`, until `δα` settles. At
+/// the fixed point `r(δα) = r` and `δα` lies in the row space of `T`, which are
+/// the conditions for a minimum of `‖δα‖` on the constraint.
+///
+/// # Errors
+/// - [`RicError::SingularPositionMatrix`] if `T·Tᵀ` is singular
+/// - [`RicError::MinimumNormNoConvergence`] if the position is so far away that
+///   the iteration does not settle
+/// - [`RicError::Conversion`] as for [`roe_to_ric`]
+pub fn ric_position_to_roe(
+    position_ric_km: &Vector3<f64>,
+    chief: &MeanElements,
+) -> Result<QuasiNonsingularROE, RicError> {
+    let mut roe = QuasiNonsingularROE::default();
+    for _ in 0..MINIMUM_NORM_MAX_ITER {
+        let reached = roe_to_ric(&roe, chief)?.position_ric_km;
+        let jacobian = roe_to_ric_jacobian(&roe, chief)?;
+        let t_pos: SMatrix<f64, 3, 6> = jacobian.fixed_rows::<3>(0).into();
+        let gram_inv =
+            (t_pos * t_pos.transpose()).try_inverse().ok_or(RicError::SingularPositionMatrix)?;
+        let next =
+            t_pos.transpose() * gram_inv * (position_ric_km - reached + t_pos * roe.to_vector());
+        let change = (next - roe.to_vector()).norm();
+        roe = QuasiNonsingularROE::from_vector(&next);
+        if change <= MINIMUM_NORM_TOL {
+            return Ok(roe);
+        }
+    }
+    let reached = roe_to_ric(&roe, chief)?.position_ric_km;
+    Err(RicError::MinimumNormNoConvergence {
+        iterations: MINIMUM_NORM_MAX_ITER,
+        position_error_km: (position_ric_km - reached).norm(),
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_helpers::{damico_table21_case1_roe, damico_table21_chief, iss_like_elements};
+    use crate::test_helpers::{
+        iss_like_elements, koenig_table2_case1, koenig_table2_case2, koenig_table2_case3,
+    };
+    use crate::types::KeplerError;
 
-    // Named tolerance constants for ROE↔RIC mapping tests
-    //
-    // Categories:
-    //   ZERO_ROE     — zero ROE → zero RIC (algebraic identity)
-    //   T_MATRIX     — T-matrix element and product agreement
-    //   RIC_POSITION — RIC position coordinate agreement
-    //   ROUNDTRIP    — RIC→ROE→RIC roundtrip precision
+    /// Position and velocity agreement of exact inverses (km, km/s). Rounding of
+    /// ECI positions is about 1e-12 km, and the mean-element iteration stops at
+    /// about 1e-9 km.
+    const INVERSE_TOL: f64 = 1e-8;
+    /// Relative agreement of the Jacobian with a finite change of 1e-6.
+    const JACOBIAN_RELATIVE_TOL: f64 = 1e-4;
+    /// Agreement with D'Amico Eq. 2.17 relative to the semi-major axis, for a
+    /// circular chief. J2 R^2/a^2 is 1e-3, with coefficients up to about 6.
+    const NEAR_CIRCULAR_TOL: f64 = 1e-2;
+    /// Part of the minimum-norm ROE outside the row space of the Jacobian,
+    /// relative to its size.
+    const ROW_SPACE_TOL: f64 = 1e-8;
 
-    /// Zero ROE produces zero RIC state. Exact algebraic identity;
-    /// 1e-12 covers matrix multiplication roundoff for 6×6 × 6×1.
-    const ZERO_ROE_TOL: f64 = 1e-12;
-
-    /// T-matrix structural entries vs analytical D'Amico Eq. 2.17 values,
-    /// and T·roe vs `roe_to_ric` cross-validation. Agreement to ~O(1e-14);
-    /// 1e-10 is conservative.
-    const T_MATRIX_TOL: f64 = 1e-10;
-
-    /// Pseudo-inverse roundtrip (ROE→RIC→ROE). Dominated by pseudo-inverse
-    /// condition number; 1e-12 covers well-conditioned cases.
-    const ROUNDTRIP_TOL: f64 = 1e-12;
-
-    /// Pure δa radial offset: cross-track component is algebraically zero.
-    /// 1e-12 allows for trigonometric evaluation at non-zero mean anomaly.
-    const RADIAL_CROSS_TRACK_ZERO_TOL: f64 = 1e-12;
-
-    /// Pure δix cross-track offset: radial component tolerance.
-    /// D'Amico Eq. 2.17 gives δx ∝ cos(u)·δix; at u≠0 we need 1e-8
-    /// to cover the full T-matrix evaluation error chain.
-    const CROSS_TRACK_RADIAL_TOL: f64 = 1e-8;
-
-    #[test]
-    fn t_matrix_negative_sma_returns_error() {
-        let chief = MeanElements {
-            a_km: -100.0,
-            e: 0.001,
-            i_rad: 0.5,
-            raan_rad: 0.0,
-            aop_rad: 0.0,
-            mean_anomaly_rad: 0.0,
-        };
-        let result = compute_t_matrix(&chief);
-        assert!(
-            matches!(result, Err(crate::elements::keplerian_conversions::ConversionError::KeplerFailure(
-                crate::types::KeplerError::InvalidSemiMajorAxis { .. }
-            ))),
-            "Negative SMA should return InvalidSemiMajorAxis, got {result:?}"
-        );
+    fn chiefs() -> [MeanElements; 4] {
+        [iss_like_elements(), koenig_table2_case1(), koenig_table2_case2(), koenig_table2_case3()]
     }
 
-    #[test]
-    fn roe_to_ric_negative_sma_returns_error() {
-        let chief = MeanElements {
-            a_km: -100.0,
-            e: 0.001,
-            i_rad: 0.5,
-            raan_rad: 0.0,
-            aop_rad: 0.0,
-            mean_anomaly_rad: 0.0,
-        };
-        let roe = QuasiNonsingularROE::default();
-        let result = roe_to_ric(&roe, &chief);
-        assert!(
-            matches!(result, Err(crate::elements::keplerian_conversions::ConversionError::KeplerFailure(
-                crate::types::KeplerError::InvalidSemiMajorAxis { .. }
-            ))),
-            "Negative SMA should return InvalidSemiMajorAxis, got {result:?}"
-        );
-    }
-
-    // --- Tests from frames.rs ---
-
-    #[test]
-    fn zero_roe_gives_zero_ric() {
-        let chief = MeanElements {
-            a_km: 6786.0,
-            e: 0.001,
-            i_rad: 51.6_f64.to_radians(),
-            raan_rad: 30.0_f64.to_radians(),
-            aop_rad: 0.0,
-            mean_anomaly_rad: 0.0,
-        };
-        let roe = QuasiNonsingularROE::default();
-        let ric = roe_to_ric(&roe, &chief).unwrap();
-        assert!(ric.position_ric_km.norm() < ZERO_ROE_TOL);
-        assert!(ric.velocity_ric_km_s.norm() < ZERO_ROE_TOL);
-    }
-
-    #[test]
-    fn pure_da_gives_radial_offset() {
-        // A pure δa offset should produce a radial offset at u=0 and along-track drift
-        let chief = MeanElements {
-            a_km: 6786.0,
-            e: 0.0,
-            i_rad: 51.6_f64.to_radians(),
-            raan_rad: 0.0,
-            aop_rad: 0.0,
-            mean_anomaly_rad: 0.0, // u = 0
-        };
-        let da = 1.0 / 6786.0; // ~1 km offset in SMA
-        let roe = QuasiNonsingularROE {
-            da,
-            dlambda: 0.0,
-            dex: 0.0,
-            dey: 0.0,
-            dix: 0.0,
-            diy: 0.0,
-        };
-        let ric = roe_to_ric(&roe, &chief).unwrap();
-
-        // Radial position should be a * da = 1 km
-        assert!(
-            (ric.position_ric_km.x - 1.0).abs() < CROSS_TRACK_RADIAL_TOL,
-            "Radial offset should be ~1 km, got {}",
-            ric.position_ric_km.x
-        );
-        // Cross-track should be zero
-        assert!(ric.position_ric_km.z.abs() < RADIAL_CROSS_TRACK_ZERO_TOL);
-    }
-
-    #[test]
-    fn pure_dix_gives_cross_track() {
-        let chief = MeanElements {
-            a_km: 6786.0,
-            e: 0.0,
-            i_rad: 51.6_f64.to_radians(),
-            raan_rad: 0.0,
-            aop_rad: 0.0,
-            mean_anomaly_rad: 90.0_f64.to_radians(), // u = π/2
-        };
-        let dix = 0.001_f64; // small inclination offset
-        let roe = QuasiNonsingularROE {
-            da: 0.0,
-            dlambda: 0.0,
-            dex: 0.0,
-            dey: 0.0,
-            dix,
-            diy: 0.0,
-        };
-        let ric = roe_to_ric(&roe, &chief).unwrap();
-
-        // At u=π/2, cross-track = a * dix * sin(u) = a * dix
-        let expected_cross = chief.a_km * dix;
-        assert!(
-            (ric.position_ric_km.z - expected_cross).abs() < CROSS_TRACK_RADIAL_TOL,
-            "Cross-track should be ~{expected_cross} km, got {}",
-            ric.position_ric_km.z
-        );
-    }
-
-    // --- Tests from t_matrix.rs ---
-
-    /// T · roe must match `roe_to_ric()` at the default u value.
-    #[test]
-    fn t_matrix_matches_roe_to_ric() {
-        let chief = iss_like_elements();
-        let roe = QuasiNonsingularROE {
-            da: 1.0 / chief.a_km,
-            dlambda: 0.001,
-            dex: 0.0002,
-            dey: -0.0001,
-            dix: 0.0005,
-            diy: 0.0003,
-        };
-
-        let t = compute_t_matrix(&chief).unwrap();
-        let roe_vec = roe.to_vector();
-        let ric_vec = t * roe_vec;
-
-        let ric_ref = roe_to_ric(&roe, &chief).unwrap();
-
-        assert!((ric_vec[0] - ric_ref.position_ric_km.x).abs() < T_MATRIX_TOL, "R mismatch");
-        assert!((ric_vec[1] - ric_ref.position_ric_km.y).abs() < T_MATRIX_TOL, "I mismatch");
-        assert!((ric_vec[2] - ric_ref.position_ric_km.z).abs() < T_MATRIX_TOL, "C mismatch");
-        assert!((ric_vec[3] - ric_ref.velocity_ric_km_s.x).abs() < T_MATRIX_TOL, "vR mismatch");
-        assert!((ric_vec[4] - ric_ref.velocity_ric_km_s.y).abs() < T_MATRIX_TOL, "vI mismatch");
-        assert!((ric_vec[5] - ric_ref.velocity_ric_km_s.z).abs() < T_MATRIX_TOL, "vC mismatch");
-    }
-
-    /// T · roe matches `roe_to_ric` at multiple u values.
-    #[test]
-    fn t_matrix_matches_at_multiple_u() {
-        for u_deg in [0.0_f64, 45.0, 90.0, 135.0, 180.0, 270.0, 350.0] {
-            let chief = MeanElements {
-                a_km: 6786.0,
-                e: 0.0001,
-                i_rad: 51.6_f64.to_radians(),
-                raan_rad: 30.0_f64.to_radians(),
-                aop_rad: 0.0,
-                mean_anomaly_rad: u_deg.to_radians(),
-            };
-            let roe = QuasiNonsingularROE {
-                da: 0.5 / chief.a_km,
-                dlambda: 0.002,
-                dex: 0.0003,
-                dey: -0.0002,
-                dix: 0.0004,
-                diy: 0.0001,
-            };
-
-            let t = compute_t_matrix(&chief).unwrap();
-            let ric_vec = t * roe.to_vector();
-            let ric_ref = roe_to_ric(&roe, &chief).unwrap();
-
-            let pos_err = (Vector3::new(ric_vec[0], ric_vec[1], ric_vec[2])
-                - ric_ref.position_ric_km)
-                .norm();
-            assert!(
-                pos_err < T_MATRIX_TOL,
-                "Position mismatch at u={u_deg}°: err={pos_err}"
-            );
+    fn sample_roe() -> QuasiNonsingularROE {
+        QuasiNonsingularROE {
+            da: 1e-4,
+            dlambda: 2e-3,
+            dex: 3e-4,
+            dey: -2e-4,
+            dix: 4e-4,
+            diy: 1e-4,
         }
     }
 
-    /// Zero ROE gives zero RIC via T matrix.
     #[test]
-    fn zero_roe_gives_zero_ric_via_t() {
-        let chief = iss_like_elements();
-        let roe = QuasiNonsingularROE::default();
-        let t = compute_t_matrix(&chief).unwrap();
-        let ric_vec = t * roe.to_vector();
-        assert!(ric_vec.norm() < ROUNDTRIP_TOL);
+    fn zero_roe_is_the_chief_itself() {
+        for chief in chiefs() {
+            let ric = roe_to_ric(&QuasiNonsingularROE::default(), &chief).unwrap();
+            assert!(ric.position_ric_km.norm() < INVERSE_TOL);
+            assert!(ric.velocity_ric_km_s.norm() < INVERSE_TOL);
+        }
     }
 
-    /// Position submatrix gives correct position.
     #[test]
-    fn position_submatrix() {
-        let chief = iss_like_elements();
-        let roe = QuasiNonsingularROE {
-            da: 1.0 / chief.a_km,
-            dlambda: 0.001,
-            dex: 0.0001,
-            dey: 0.0001,
-            dix: 0.0005,
-            diy: 0.0003,
-        };
-        let t_pos = compute_t_position(&chief).unwrap();
-        let pos = t_pos * roe.to_vector();
-        let ric_ref = roe_to_ric(&roe, &chief).unwrap();
-
-        assert!((pos[0] - ric_ref.position_ric_km.x).abs() < T_MATRIX_TOL);
-        assert!((pos[1] - ric_ref.position_ric_km.y).abs() < T_MATRIX_TOL);
-        assert!((pos[2] - ric_ref.position_ric_km.z).abs() < T_MATRIX_TOL);
+    fn ric_to_roe_inverts_roe_to_ric() {
+        for chief in chiefs() {
+            let ric = roe_to_ric(&sample_roe(), &chief).unwrap();
+            let recovered = ric_to_roe(&ric, &chief).unwrap();
+            let error = (recovered.to_vector() - sample_roe().to_vector()).norm();
+            assert!(error * chief.a_km < INVERSE_TOL, "e = {}: {error}", chief.e);
+        }
     }
 
-    /// Pseudo-inverse roundtrip: `ric_position_to_roe` → `T_pos·roe` recovers position.
+    /// D'Amico Eq. 2.17 is the limit for a circular chief and no separation.
+    /// Position rows, and velocity rows from their time derivative.
     #[test]
-    fn pseudo_inverse_roundtrip() {
-        let chief = iss_like_elements();
-        let target_pos = nalgebra::Vector3::new(1.0, 5.0, 0.5);
-
-        let roe = ric_position_to_roe(&target_pos, &chief).unwrap();
-        let t_pos = compute_t_position(&chief).unwrap();
-        let recovered_pos = t_pos * roe.to_vector();
-
-        assert!(
-            (recovered_pos[0] - target_pos.x).abs() < T_MATRIX_TOL,
-            "R roundtrip: {} vs {}",
-            recovered_pos[0],
-            target_pos.x
-        );
-        assert!(
-            (recovered_pos[1] - target_pos.y).abs() < T_MATRIX_TOL,
-            "I roundtrip: {} vs {}",
-            recovered_pos[1],
-            target_pos.y
-        );
-        assert!(
-            (recovered_pos[2] - target_pos.z).abs() < T_MATRIX_TOL,
-            "C roundtrip: {} vs {}",
-            recovered_pos[2],
-            target_pos.z
-        );
+    fn jacobian_tends_to_damico_eq217_for_a_circular_chief() {
+        for k in 0..8 {
+            let chief = MeanElements {
+                e: 0.0,
+                mean_anomaly_rad: f64::from(k) * std::f64::consts::FRAC_PI_4,
+                ..iss_like_elements()
+            };
+            let (s, c) = chief.mean_arg_of_lat().sin_cos();
+            #[rustfmt::skip]
+            let damico = SMatrix::<f64, 6, 6>::from_row_slice(&[
+                1.0,  0.0, -c,       -s,       0.0, 0.0,
+                0.0,  1.0, 2.0 * s,  -2.0 * c, 0.0, 0.0,
+                0.0,  0.0, 0.0,      0.0,      s,   -c,
+                0.0,  0.0, s,        -c,       0.0, 0.0,
+                -1.5, 0.0, 2.0 * c,  2.0 * s,  0.0, 0.0,
+                0.0,  0.0, 0.0,      0.0,      c,   s,
+            ]);
+            let mut exact = roe_to_ric_jacobian(&QuasiNonsingularROE::default(), &chief).unwrap();
+            let a = chief.a_km;
+            let n = chief.mean_motion().unwrap();
+            exact.fixed_rows_mut::<3>(0).scale_mut(1.0 / a);
+            exact.fixed_rows_mut::<3>(3).scale_mut(1.0 / (a * n));
+            let worst = (exact - damico).amax();
+            assert!(worst < NEAR_CIRCULAR_TOL, "u = {k}/8 turn: {worst}");
+        }
     }
 
-    // --- Paper-traced regression tests (D'Amico Eq. 2.17) ---
-
-    /// D'Amico Eq. 2.17: T-matrix entries at u=0 (sin=0, cos=1).
-    /// All entries are exact closed-form values at this argument of latitude.
     #[test]
-    fn damico_eq217_t_matrix_at_u0() {
-        let chief = damico_table21_chief(); // aop=0, M=0 → u=0
-        let a = chief.a_km;
-        let t = compute_t_matrix(&chief).unwrap();
-
-        // At u=0: sin(u)=0, cos(u)=1
-        // Row 0 (R): a·δa - a·cos(u)·δex - a·sin(u)·δey
-        assert!((t[(0, 0)] - a).abs() < T_MATRIX_TOL, "T[0,0]={}, expected {a}", t[(0, 0)]);
-        assert!((t[(0, 2)] - (-a)).abs() < T_MATRIX_TOL, "T[0,2]={}, expected {}", t[(0, 2)], -a);
-        assert!(t[(0, 3)].abs() < T_MATRIX_TOL, "T[0,3]={}, expected 0", t[(0, 3)]);
-
-        // Row 1 (I): a·δλ + 2a·sin(u)·δex - 2a·cos(u)·δey
-        assert!((t[(1, 1)] - a).abs() < T_MATRIX_TOL, "T[1,1]={}, expected {a}", t[(1, 1)]);
-        assert!(t[(1, 2)].abs() < T_MATRIX_TOL, "T[1,2]={}, expected 0 (2a·sin(0))", t[(1, 2)]);
-        assert!((t[(1, 3)] - (-2.0 * a)).abs() < T_MATRIX_TOL, "T[1,3]={}, expected {}", t[(1, 3)], -2.0 * a);
-
-        // Row 2 (C): a·sin(u)·δix - a·cos(u)·δiy
-        assert!(t[(2, 4)].abs() < T_MATRIX_TOL, "T[2,4]={}, expected 0 (a·sin(0))", t[(2, 4)]);
-        assert!((t[(2, 5)] - (-a)).abs() < T_MATRIX_TOL, "T[2,5]={}, expected {}", t[(2, 5)], -a);
+    fn jacobian_predicts_a_small_change() {
+        let change = SVector::<f64, 6>::new(1e-6, -2e-6, 1e-6, 2e-6, -1e-6, 1e-6);
+        for chief in chiefs() {
+            let moved = QuasiNonsingularROE::from_vector(&(sample_roe().to_vector() + change));
+            let actual = roe_to_ric(&moved, &chief).unwrap().position_ric_km
+                - roe_to_ric(&sample_roe(), &chief).unwrap().position_ric_km;
+            let jacobian = roe_to_ric_jacobian(&sample_roe(), &chief).unwrap();
+            let predicted = jacobian.fixed_rows::<3>(0) * change;
+            let error = (actual - predicted).norm() / actual.norm();
+            assert!(error < JACOBIAN_RELATIVE_TOL, "e = {}: {error}", chief.e);
+        }
     }
 
-    /// D'Amico Eq. 2.17: T-matrix entries at u=90° (sin=1, cos=0).
-    /// Complementary entries are nonzero compared to u=0.
+    /// The result must be at the position, and have no part that could be taken
+    /// away without leaving it.
     #[test]
-    fn damico_eq217_t_matrix_at_u90() {
-        let mut chief = damico_table21_chief();
-        chief.mean_anomaly_rad = std::f64::consts::FRAC_PI_2; // u = π/2
-        let a = chief.a_km;
-        let t = compute_t_matrix(&chief).unwrap();
+    fn minimum_norm_roe_reaches_the_position_and_is_minimal() {
+        for chief in chiefs() {
+            for position in [Vector3::new(1.0, 5.0, 0.5), Vector3::new(0.0, 50.0, 0.0)] {
+                let roe = ric_position_to_roe(&position, &chief).unwrap();
+                let reached = roe_to_ric(&roe, &chief).unwrap().position_ric_km;
+                assert!((reached - position).norm() < INVERSE_TOL, "e = {}", chief.e);
 
-        // At u=π/2: sin(u)=1, cos(u)=0
-        // Row 0: T[0,2]=0 (-a·cos(π/2)), T[0,3]=-a (-a·sin(π/2))
-        assert!(t[(0, 2)].abs() < T_MATRIX_TOL, "T[0,2]={}, expected ~0", t[(0, 2)]);
-        assert!((t[(0, 3)] - (-a)).abs() < T_MATRIX_TOL, "T[0,3]={}, expected {}", t[(0, 3)], -a);
-
-        // Row 1: T[1,2]=2a (2a·sin(π/2)), T[1,3]=0 (-2a·cos(π/2))
-        assert!((t[(1, 2)] - 2.0 * a).abs() < T_MATRIX_TOL, "T[1,2]={}, expected {}", t[(1, 2)], 2.0 * a);
-        assert!(t[(1, 3)].abs() < T_MATRIX_TOL, "T[1,3]={}, expected ~0", t[(1, 3)]);
-
-        // Row 2: T[2,4]=a (a·sin(π/2)), T[2,5]=0 (-a·cos(π/2))
-        assert!((t[(2, 4)] - a).abs() < T_MATRIX_TOL, "T[2,4]={}, expected {a}", t[(2, 4)]);
-        assert!(t[(2, 5)].abs() < T_MATRIX_TOL, "T[2,5]={}, expected ~0", t[(2, 5)]);
+                let jacobian = roe_to_ric_jacobian(&roe, &chief).unwrap();
+                let t_pos: SMatrix<f64, 3, 6> = jacobian.fixed_rows::<3>(0).into();
+                let gram_inv = (t_pos * t_pos.transpose()).try_inverse().unwrap();
+                let in_row_space = t_pos.transpose() * gram_inv * t_pos * roe.to_vector();
+                let excess = (roe.to_vector() - in_row_space).norm() / roe.to_vector().norm();
+                assert!(excess < ROW_SPACE_TOL, "e = {}: {excess}", chief.e);
+            }
+        }
     }
 
-    /// D'Amico Table 2.1 Case 1: ROE → RIC at u=0.
-    /// Expected: R=0, I=-0.8 km, C=-0.2 km (closed-form from T at u=0).
-    /// I = a·(-2·δey·cos(0)) = -2·0.400 = -0.8 km; C = a·(-δiy·cos(0)) = -0.200 = -0.2 km.
     #[test]
-    fn damico_table21_case1_ric_at_u0() {
-        let chief = damico_table21_chief(); // u=0
-        let roe = damico_table21_case1_roe(); // δey=0.4/a, δiy=0.2/a
-        let ric = roe_to_ric(&roe, &chief).unwrap();
-
-        // R = a·(δa - δex·cos(0) - δey·sin(0)) = 0
-        assert!(
-            ric.position_ric_km.x.abs() < T_MATRIX_TOL,
-            "R={}, expected 0", ric.position_ric_km.x
-        );
-        // I = a·(δλ + 2·δex·sin(0) - 2·δey·cos(0)) = -2·a·δey = -0.8 km
-        assert!(
-            (ric.position_ric_km.y - (-0.8)).abs() < T_MATRIX_TOL,
-            "I={}, expected -0.8", ric.position_ric_km.y
-        );
-        // C = a·(δix·sin(0) - δiy·cos(0)) = -a·δiy = -0.2 km
-        assert!(
-            (ric.position_ric_km.z - (-0.2)).abs() < T_MATRIX_TOL,
-            "C={}, expected -0.2", ric.position_ric_km.z
-        );
-    }
-
-    /// D'Amico Table 2.1 Case 1: ROE → RIC at u=90°.
-    /// Expected: R=-0.4 km, I≈0, C≈0 (closed-form from T at u=π/2).
-    #[test]
-    fn damico_table21_case1_ric_at_u90() {
-        let mut chief = damico_table21_chief();
-        chief.mean_anomaly_rad = std::f64::consts::FRAC_PI_2; // u = π/2
-        let roe = damico_table21_case1_roe();
-        let ric = roe_to_ric(&roe, &chief).unwrap();
-
-        // R = a·(-δey·sin(π/2)) = -a·δey = -0.4 km
-        assert!(
-            (ric.position_ric_km.x - (-0.4)).abs() < CROSS_TRACK_RADIAL_TOL,
-            "R={}, expected -0.4", ric.position_ric_km.x
-        );
-        // I = a·(-2·δey·cos(π/2)) ≈ 0 (cos(π/2) ≈ 6e-17)
-        assert!(
-            ric.position_ric_km.y.abs() < CROSS_TRACK_RADIAL_TOL,
-            "I={}, expected ~0", ric.position_ric_km.y
-        );
-        // C = a·(-δiy·cos(π/2)) ≈ 0
-        assert!(
-            ric.position_ric_km.z.abs() < CROSS_TRACK_RADIAL_TOL,
-            "C={}, expected ~0", ric.position_ric_km.z
-        );
+    fn rejects_chiefs_without_relative_elements() {
+        let below_zero = MeanElements { a_km: -100.0, ..iss_like_elements() };
+        assert!(matches!(
+            roe_to_ric(&sample_roe(), &below_zero),
+            Err(ConversionError::KeplerFailure(KeplerError::InvalidSemiMajorAxis { .. }))
+        ));
+        let equatorial = MeanElements { i_rad: 0.0, ..iss_like_elements() };
+        assert!(matches!(
+            roe_to_ric(&sample_roe(), &equatorial),
+            Err(ConversionError::EquatorialChief { .. })
+        ));
     }
 }

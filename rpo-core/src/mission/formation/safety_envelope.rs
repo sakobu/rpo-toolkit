@@ -15,8 +15,9 @@
 //!    inclination vector, maximizing passive safety (D'Amico Eq. 2.22)
 //! 3. Computes the coupled δa/δλ side effects from the null-space structure
 //!
-//! No SVD, no iteration, no optimization — the entire algorithm is a quadratic
-//! formula + atan2 + direct assignment.
+//! The projection itself is a quadratic formula, an atan2 and direct assignment.
+//! Eq. 2.17 is only accurate to meters, so `enrich_at_position` then shifts the
+//! design until the exact ROE to RIC map puts it on the requested position.
 //!
 //! # Invariant: V-bar/R-bar parallel zero-baseline perturbation norm
 //!
@@ -35,13 +36,14 @@
 //! - D'Amico Eq. 2.22: e/i vector separation metric
 //! - D'Amico Eq. 2.23: parallel e/i simplification (`d_min = a·min(|δe|, |δi|)`)
 
-use nalgebra::{SVector, Vector3};
+use nalgebra::Vector3;
 
-use crate::elements::roe_to_ric::{compute_t_matrix, ric_position_to_roe, RicError};
+use crate::elements::roe_to_ric::{ric_position_to_roe, ric_to_roe, roe_to_ric, RicError};
 use crate::elements::wrap_angle;
 use crate::mission::safety::{compute_ei_separation, ROE_MAG_EPSILON};
-use crate::types::{MeanElements, QuasiNonsingularROE};
+use crate::types::{MeanElements, QuasiNonsingularROE, RICState};
 
+use super::near_circular::minimum_norm_roe;
 use super::{
     EiAlignment, EnrichedWaypoint, EnrichmentMode, FormationDesignError,
     LINEARIZATION_PERTURBATION_BOUND, SafetyRequirements,
@@ -49,6 +51,16 @@ use super::{
 
 // E/I magnitude threshold imported from safety.rs as ROE_MAG_EPSILON.
 // Below this, atan2 is numerically meaningless and the phase angle is undefined.
+
+/// Distance from the requested position at which an enriched waypoint has reached
+/// it (km). One micrometer: far below any real requirement, and two orders above
+/// the rounding of ECI positions.
+const POSITION_TOL_KM: f64 = 1e-9;
+
+/// Iteration limit for reaching the requested position. Each pass shrinks the
+/// miss by the relative error of D'Amico Eq. 2.17, which is about the chief
+/// eccentricity. LEO takes 3 to 5 passes and `e = 0.1` about 15.
+const POSITION_MAX_ITER: usize = 50;
 
 // ---------------------------------------------------------------------------
 // Alignment resolution (classification before execution)
@@ -231,6 +243,55 @@ pub(crate) fn compute_safety_projection(
     Ok((enriched, resolved))
 }
 
+/// Safe e/i geometry for a deputy that is at a given RIC position.
+///
+/// [`compute_safety_projection`] keeps the position only as far as D'Amico
+/// Eq. 2.17 holds, which misses by meters. This moves the baseline until the
+/// enriched orbit is at the position under the exact map. The shift is made with
+/// [`minimum_norm_roe`], and the projection is applied last, so the e/i
+/// magnitudes and their alignment keep their designed values.
+///
+/// # Arguments
+/// * `baseline` - ROE to enrich, at `position_ric_km` to first order
+/// * `position_ric_km` - RIC position to hold
+/// * `chief_mean` - Chief mean elements
+/// * `requirements` - Separation and alignment
+/// * `ei_pre_rotation_rad` - As for [`compute_safety_projection`]
+///
+/// # Errors
+/// - [`FormationDesignError::PositionNotReached`] if the iteration does not
+///   settle, for chiefs far outside the near-circular regime
+/// - As for [`compute_safety_projection`] and [`roe_to_ric`]
+pub(crate) fn enrich_at_position(
+    baseline: &QuasiNonsingularROE,
+    position_ric_km: &Vector3<f64>,
+    chief_mean: &MeanElements,
+    requirements: &SafetyRequirements,
+    ei_pre_rotation_rad: f64,
+) -> Result<(QuasiNonsingularROE, EiAlignment), FormationDesignError> {
+    // Resolved once, so that a small shift cannot flip it between passes.
+    let requirements = SafetyRequirements {
+        alignment: resolve_alignment(baseline, requirements.alignment),
+        ..*requirements
+    };
+    let mut shift_km = Vector3::zeros();
+    let mut miss_km = f64::INFINITY;
+    for _ in 0..POSITION_MAX_ITER {
+        let shifted = QuasiNonsingularROE::from_vector(
+            &(baseline.to_vector() + minimum_norm_roe(&shift_km, chief_mean).to_vector()),
+        );
+        let (enriched, alignment) =
+            compute_safety_projection(&shifted, chief_mean, &requirements, ei_pre_rotation_rad)?;
+        let miss = position_ric_km - roe_to_ric(&enriched, chief_mean)?.position_ric_km;
+        miss_km = miss.norm();
+        if miss_km <= POSITION_TOL_KM {
+            return Ok((enriched, alignment));
+        }
+        shift_km += miss;
+    }
+    Err(FormationDesignError::PositionNotReached { position_error_km: miss_km })
+}
+
 // ---------------------------------------------------------------------------
 // Public API
 // ---------------------------------------------------------------------------
@@ -239,10 +300,10 @@ pub(crate) fn compute_safety_projection(
 ///
 /// When only position is specified (3 DOF free), computes the minimum-norm ROE
 /// via pseudo-inverse, then adds a null-space perturbation to maximize passive
-/// safety. The RIC position is preserved exactly (null-space guarantee).
+/// safety and moves the result onto the requested position.
 ///
 /// When velocity is also specified (0 DOF free), the ROE is uniquely determined
-/// by the full 6×6 T matrix inverse. The module cannot inject safety without
+/// by the inverse of the exact ROE to RIC map. The module cannot inject safety without
 /// changing the operator's intent. It reports the nearest safe ROE as an
 /// advisory with `mode = EnrichmentMode::VelocityConstrained`.
 ///
@@ -253,20 +314,21 @@ pub(crate) fn compute_safety_projection(
 ///
 /// # Errors
 ///
-/// - [`FormationDesignError::SingularGeometry`] if the `T_pos` pseudo-inverse
-///   or 6×6 T-matrix inverse is singular.
+/// - [`FormationDesignError::SingularGeometry`] if the position Jacobian is singular.
+/// - [`FormationDesignError::PositionNotReached`] if the safe geometry cannot be
+///   placed at the position.
 /// - [`FormationDesignError::InvalidChiefElements`] if chief elements are invalid.
 /// - [`FormationDesignError::SeparationUnachievable`] if the requested separation
 ///   exceeds the linearization bound.
 ///
 /// # Validity regime
 ///
-/// Near-circular chief (e < ~0.1). Position preservation guaranteed within
-/// sub-millimeter tolerance for ROE within the linearization regime.
+/// Near-circular chief (e < ~0.1), where D'Amico Eq. 2.22 describes the
+/// separation. The position itself is met to `POSITION_TOL_KM`.
 ///
 /// # References
 ///
-/// - D'Amico Eq. 2.17 (T matrix, pseudo-inverse)
+/// - D'Amico Eq. 2.17 (position null space)
 /// - D'Amico Eq. 2.22 (e/i separation)
 #[must_use = "enrichment result should be inspected"]
 pub fn enrich_waypoint(
@@ -275,8 +337,8 @@ pub fn enrich_waypoint(
     chief_mean: &MeanElements,
     requirements: &SafetyRequirements,
 ) -> Result<EnrichedWaypoint, FormationDesignError> {
-    // Velocity-constrained path has 0 DOF (T⁻¹·[r,v] uniquely determines
-    // ROE), so pre-rotation is ill-defined there. Only the None branch —
+    // Velocity-constrained path has 0 DOF (position and velocity determine
+    // the ROE), so pre-rotation is ill-defined there. Only the None branch —
     // which has 3 free DOF via the null-space projection — can absorb a
     // phase rotation of the target e-vector. The None branch delegates
     // to `enrich_waypoint_with_pre_rotation(..., 0.0)` to keep a single
@@ -292,33 +354,25 @@ pub fn enrich_waypoint(
     }
 }
 
-/// Apply safety projection to a baseline ROE and build the enrichment result.
-///
-/// Shared by both position-only and velocity-constrained paths.
-fn build_enriched_result(
+/// Assemble the enrichment result from the baseline and the enriched ROE.
+fn enriched_waypoint(
     baseline: &QuasiNonsingularROE,
+    enriched: &QuasiNonsingularROE,
     position_ric_km: &Vector3<f64>,
     chief_mean: &MeanElements,
-    requirements: &SafetyRequirements,
     mode: EnrichmentMode,
-    ei_pre_rotation_rad: f64,
-) -> Result<EnrichedWaypoint, FormationDesignError> {
-    let baseline_ei = compute_ei_separation(baseline, chief_mean);
-    let (enriched, resolved) =
-        compute_safety_projection(baseline, chief_mean, requirements, ei_pre_rotation_rad)?;
-    let enriched_ei = compute_ei_separation(&enriched, chief_mean);
-    let perturbation_norm = (enriched.to_vector() - baseline.to_vector()).norm();
-
-    Ok(EnrichedWaypoint {
-        roe: enriched,
+    resolved_alignment: EiAlignment,
+) -> EnrichedWaypoint {
+    EnrichedWaypoint {
+        roe: *enriched,
         baseline_roe: *baseline,
         position_ric_km: *position_ric_km,
-        enriched_ei,
-        baseline_ei,
-        perturbation_norm,
+        enriched_ei: compute_ei_separation(enriched, chief_mean),
+        baseline_ei: compute_ei_separation(baseline, chief_mean),
+        perturbation_norm: (enriched.to_vector() - baseline.to_vector()).norm(),
         mode,
-        resolved_alignment: resolved,
-    })
+        resolved_alignment,
+    }
 }
 
 /// Velocity-constrained enrichment path (0 DOF free, advisory only).
@@ -328,30 +382,24 @@ fn enrich_velocity_constrained(
     chief_mean: &MeanElements,
     requirements: &SafetyRequirements,
 ) -> Result<EnrichedWaypoint, FormationDesignError> {
-    // Full 6×6 T-matrix inverse → unique ROE
-    let t_full = compute_t_matrix(chief_mean)?;
-    let t_inv = t_full.try_inverse().ok_or(FormationDesignError::SingularGeometry {
-        mean_arg_lat_rad: chief_mean.mean_arg_of_lat(),
-    })?;
-
-    let ric_full = SVector::<f64, 6>::new(
-        position_ric_km.x,
-        position_ric_km.y,
-        position_ric_km.z,
-        velocity_ric_km_s.x,
-        velocity_ric_km_s.y,
-        velocity_ric_km_s.z,
-    );
-    let baseline = QuasiNonsingularROE::from_vector(&(t_inv * ric_full));
-
-    build_enriched_result(
+    // Position and velocity together determine the ROE.
+    let baseline = ric_to_roe(
+        &RICState {
+            position_ric_km: *position_ric_km,
+            velocity_ric_km_s: *velocity_ric_km_s,
+        },
+        chief_mean,
+    )?;
+    let (enriched, alignment) =
+        enrich_at_position(&baseline, position_ric_km, chief_mean, requirements, 0.0)?;
+    Ok(enriched_waypoint(
         &baseline,
+        &enriched,
         position_ric_km,
         chief_mean,
-        requirements,
         EnrichmentMode::VelocityConstrained,
-        0.0,
-    )
+        alignment,
+    ))
 }
 
 /// Enrich a position-only waypoint's ROE with a pre-rotated target e-vector.
@@ -406,16 +454,29 @@ pub fn enrich_waypoint_with_pre_rotation(
         RicError::SingularPositionMatrix => FormationDesignError::SingularGeometry {
             mean_arg_lat_rad: chief_mean.mean_arg_of_lat(),
         },
-        RicError::InvalidChiefElements(ce) => FormationDesignError::InvalidChiefElements(ce),
+        RicError::MinimumNormNoConvergence { position_error_km, .. } => {
+            FormationDesignError::PositionNotReached { position_error_km }
+        }
+        RicError::Conversion(ce) => FormationDesignError::InvalidChiefElements(ce),
     })?;
-    build_enriched_result(
-        &baseline,
+    // The design starts from the linear solution: its i-vector is exactly
+    // perpendicular to the null-space shift, so the direction of the shift does
+    // not hinge on millimeter terms of the exact baseline.
+    let (enriched, alignment) = enrich_at_position(
+        &minimum_norm_roe(position_ric_km, chief_mean),
         position_ric_km,
         chief_mean,
         requirements,
-        EnrichmentMode::PositionOnly,
         ei_pre_rotation_rad,
-    )
+    )?;
+    Ok(enriched_waypoint(
+        &baseline,
+        &enriched,
+        position_ric_km,
+        chief_mean,
+        EnrichmentMode::PositionOnly,
+        alignment,
+    ))
 }
 
 // ---------------------------------------------------------------------------
@@ -426,14 +487,12 @@ pub fn enrich_waypoint_with_pre_rotation(
 mod tests {
     use super::super::VBAR_RBAR_PERTURBATION_RATIO;
     use super::*;
-    use crate::elements::roe_to_ric::{compute_t_position, ric_position_to_roe};
     use crate::test_helpers::{damico_table21_chief, iss_like_elements};
-    use nalgebra::SMatrix;
+    use nalgebra::{SMatrix, SVector};
 
-    /// Position preservation tolerance (km). Sub-millimeter: the null-space
-    /// guarantee means `T_pos` · perturbation = 0 exactly in exact arithmetic.
-    /// 1e-10 km covers f64 matrix multiplication roundoff for 3×6 · 6×1.
-    const POSITION_PRESERVATION_TOL: f64 = 1e-10;
+    /// Position preservation tolerance (km): the convergence tolerance of
+    /// `enrich_at_position`, and far above the rounding of the linear map.
+    const POSITION_PRESERVATION_TOL: f64 = POSITION_TOL_KM;
 
     /// Tolerance for `T_pos` · `n_j` being zero. Covers 3×6 · 6×1 multiplication
     /// roundoff at O(1e-14).
@@ -462,6 +521,24 @@ mod tests {
     // -----------------------------------------------------------------------
     // Null-space basis
     // -----------------------------------------------------------------------
+
+    /// Position rows of D'Amico Eq. 2.17 (km).
+    fn linear_position_map(chief: &MeanElements) -> SMatrix<f64, 3, 6> {
+        let (s, c) = chief.mean_arg_of_lat().sin_cos();
+        #[rustfmt::skip]
+        let rows = SMatrix::<f64, 3, 6>::from_row_slice(&[
+            1.0, 0.0, -c,      -s,       0.0, 0.0,
+            0.0, 1.0, 2.0 * s, -2.0 * c, 0.0, 0.0,
+            0.0, 0.0, 0.0,     0.0,      s,   -c,
+        ]);
+        rows * chief.a_km
+    }
+
+    /// Distance between the enriched orbit and the requested position (km).
+    fn position_miss_km(enriched: &EnrichedWaypoint, chief: &MeanElements) -> f64 {
+        let reached = roe_to_ric(&enriched.roe, chief).unwrap().position_ric_km;
+        (reached - enriched.position_ric_km).norm()
+    }
 
     /// Compute the analytical null-space basis of `T_pos` (D'Amico Eq. 2.17).
     ///
@@ -513,7 +590,7 @@ mod tests {
         ];
 
         for (idx, chief) in chiefs.iter().enumerate() {
-            let t_pos = compute_t_position(chief).unwrap();
+            let t_pos = linear_position_map(chief);
             let basis = compute_null_space_basis(chief);
 
             for j in 0..3 {
@@ -532,7 +609,7 @@ mod tests {
     /// Any null-space perturbation added to baseline ROE must not change
     /// the RIC position: `T_pos` · (baseline + α·nⱼ) = `T_pos` · baseline.
     ///
-    /// Uses `iss_like_elements()`, computes baseline via `ric_position_to_roe()`
+    /// Uses `iss_like_elements()`, computes baseline via `minimum_norm_roe()`
     /// for position \[0.1, 5.0, 0.05\] km, adds each basis vector scaled by 1e-4.
     ///
     /// # References
@@ -552,8 +629,8 @@ mod tests {
         ];
 
         for (idx, chief) in chiefs.iter().enumerate() {
-            let baseline = ric_position_to_roe(&target_pos, chief).unwrap();
-            let t_pos = compute_t_position(chief).unwrap();
+            let baseline = minimum_norm_roe(&target_pos, chief);
+            let t_pos = linear_position_map(chief);
             let baseline_pos = t_pos * baseline.to_vector();
             let basis = compute_null_space_basis(chief);
 
@@ -588,7 +665,7 @@ mod tests {
     fn enrichment_produces_parallel_ei_vectors() {
         let chief = damico_table21_chief();
         let pos = Vector3::new(0.0, 2.0, 0.0);
-        let baseline = ric_position_to_roe(&pos, &chief).unwrap();
+        let baseline = minimum_norm_roe(&pos, &chief);
         let reqs = SafetyRequirements {
             min_separation_km: 0.15,
             alignment: EiAlignment::Parallel,
@@ -616,7 +693,7 @@ mod tests {
     fn enrichment_meets_separation_threshold() {
         let chief = damico_table21_chief();
         let pos = Vector3::new(0.1, 5.0, 0.05);
-        let baseline = ric_position_to_roe(&pos, &chief).unwrap();
+        let baseline = minimum_norm_roe(&pos, &chief);
         let reqs = SafetyRequirements {
             min_separation_km: 0.15,
             alignment: EiAlignment::Parallel,
@@ -803,10 +880,7 @@ mod tests {
         let result = enrich_waypoint(&pos, None, &chief, &reqs).unwrap();
         assert!(matches!(result.mode, EnrichmentMode::PositionOnly));
 
-        // Verify position preservation via T_pos
-        let t_pos = compute_t_position(&chief).unwrap();
-        let enriched_pos = t_pos * result.roe.to_vector();
-        let diff = (Vector3::new(enriched_pos[0], enriched_pos[1], enriched_pos[2]) - pos).norm();
+        let diff = position_miss_km(&result, &chief);
         assert!(
             diff < POSITION_PRESERVATION_TOL,
             "Position shift = {diff} km, exceeds {POSITION_PRESERVATION_TOL}"
@@ -823,7 +897,7 @@ mod tests {
     fn enrichment_antiparallel_produces_pi_phase() {
         let chief = damico_table21_chief();
         let pos = Vector3::new(0.0, 2.0, 0.0);
-        let baseline = ric_position_to_roe(&pos, &chief).unwrap();
+        let baseline = minimum_norm_roe(&pos, &chief);
         let reqs = SafetyRequirements {
             min_separation_km: 0.15,
             alignment: EiAlignment::AntiParallel,
@@ -897,10 +971,7 @@ mod tests {
             let result = enrich_waypoint(&pos, None, &chief, &reqs).unwrap();
 
             // Position preservation
-            let t_pos = compute_t_position(&chief).unwrap();
-            let enriched_pos = t_pos * result.roe.to_vector();
-            let diff =
-                (Vector3::new(enriched_pos[0], enriched_pos[1], enriched_pos[2]) - pos).norm();
+            let diff = position_miss_km(&result, &chief);
             assert!(
                 diff < POSITION_PRESERVATION_TOL,
                 "u = {u:.2}: position shift = {diff} km"
@@ -951,6 +1022,27 @@ mod tests {
         );
     }
 
+    /// At the edge of the validity regime the position is still met all around
+    /// the orbit, although Eq. 2.17 alone is far off there.
+    #[test]
+    fn position_is_preserved_at_edge_of_regime() {
+        let position = Vector3::new(0.3, 5.0, -0.2);
+        let requirements =
+            SafetyRequirements { min_separation_km: 0.15, alignment: EiAlignment::Parallel };
+        for step in 0..8_u32 {
+            let chief = MeanElements {
+                a_km: 7500.0,
+                e: 0.1,
+                mean_anomaly_rad: f64::from(step) * std::f64::consts::FRAC_PI_4,
+                ..iss_like_elements()
+            };
+            let enriched = enrich_waypoint(&position, None, &chief, &requirements).unwrap();
+            let reached = roe_to_ric(&enriched.roe, &chief).unwrap().position_ric_km;
+            let miss_km = (reached - position).norm();
+            assert!(miss_km <= POSITION_PRESERVATION_TOL, "step {step}: {miss_km:e} km");
+        }
+    }
+
     /// Enrichment with a moderately eccentric chief (e = 0.05, within validity regime)
     /// must still preserve position and produce parallel e/i.
     #[test]
@@ -966,9 +1058,7 @@ mod tests {
         let result = enrich_waypoint(&pos, None, &chief, &reqs).unwrap();
 
         // Position preservation
-        let t_pos = compute_t_position(&chief).unwrap();
-        let enriched_pos = t_pos * result.roe.to_vector();
-        let diff = (Vector3::new(enriched_pos[0], enriched_pos[1], enriched_pos[2]) - pos).norm();
+        let diff = position_miss_km(&result, &chief);
         assert!(
             diff < POSITION_PRESERVATION_TOL,
             "Position shift = {diff} km (e=0.05 chief)"

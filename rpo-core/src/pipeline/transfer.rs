@@ -117,7 +117,7 @@ fn solve_transfer_to_perch(
     arrival_epoch: hifitime::Epoch,
     lambert_config: &LambertConfig,
 ) -> Result<LambertTransfer, MissionError> {
-    let target = deputy_from_roe(chief_at_arrival, perch_roe);
+    let target = deputy_from_roe(chief_at_arrival, perch_roe)?;
     let target_state = mean_to_state(&target, arrival_epoch)?;
     let guess = solve_lambert_with_config(deputy, &target_state, lambert_config)?;
     Ok(correct_if_flyable(guess)?)
@@ -405,7 +405,7 @@ mod tests {
     use crate::propagation::lambert::{
         solve_lambert, TransferDirection, TransferDynamics, TransferFeasibility,
     };
-    use crate::propagation::stm::propagate_roe_stm;
+    use crate::propagation::secular::propagate_roe_j2;
     use crate::test_helpers::{
         far_field_chief, far_field_deputy, iss_like_elements, rk4_j2_propagate, test_epoch,
     };
@@ -658,7 +658,7 @@ mod tests {
             diy: 0.0003,
         };
 
-        let deputy_ke = deputy_from_roe(&chief, &original_roe);
+        let deputy_ke = deputy_from_roe(&chief, &original_roe).unwrap();
         let recovered = compute_roe(&chief, &deputy_ke).unwrap();
 
         for (label, l, r) in [
@@ -1356,7 +1356,7 @@ mod tests {
         let enriched_wp0 = report.waypoints[0].as_ref().unwrap();
 
         let next_leg = &output.mission.legs[1];
-        let (mid_roe, mid_chief) = propagate_roe_stm(
+        let (mid_roe, mid_chief) = propagate_roe_j2(
             &enriched_wp0.roe,
             &output.mission.legs[0].arrival_chief_mean,
             next_leg.tof_s / 2.0,

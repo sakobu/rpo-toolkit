@@ -8,6 +8,7 @@ use hifitime::Epoch;
 use nalgebra::{Matrix3, Vector3};
 
 use crate::constants::{ECC_TOL, INC_TOL, MIN_POSITION_NORM_KM, MU_EARTH, TWO_PI};
+use crate::elements::eci_ric_dcm::DcmError;
 use crate::types::{KeplerError, KeplerianElements, StateVector};
 
 /// Errors from ECI ↔ Keplerian conversions.
@@ -33,6 +34,16 @@ pub enum ConversionError {
         /// Change of the mean position in the last iteration (km).
         position_change_km: f64,
     },
+    /// The chief orbit is equatorial, where the relative inclination vector
+    /// cannot describe the deputy's orbital plane.
+    #[error("chief orbit is equatorial (inclination = {i_rad:.3e} rad); relative orbital elements are undefined")]
+    EquatorialChief {
+        /// Chief mean inclination (rad).
+        i_rad: f64,
+    },
+    /// The chief state does not define a RIC frame.
+    #[error(transparent)]
+    Frame(#[from] DcmError),
 }
 
 /// Convert an ECI state vector to Keplerian orbital elements.

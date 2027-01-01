@@ -5,11 +5,12 @@
 //! is `[δa, δλ, δex, δey, δix, δiy, δȧ, δėx, δėy]` where the last three
 //! elements are constant drag rates (Koenig Sec. VIII, Eqs. 73-77).
 
-use nalgebra::SVector;
+use nalgebra::Vector3;
 
 use crate::propagation::j2_params::{compute_j2_params, J2Params};
 use crate::propagation::propagator::PropagationError;
-use crate::propagation::stm::{compute_stm_with_params, propagate_chief_mean};
+use crate::propagation::secular::propagate_roe_j2;
+use crate::propagation::stm::compute_stm_with_params;
 use super::propagator::DragConfig;
 use crate::types::{MeanElements, Matrix9, QuasiNonsingularROE};
 
@@ -136,10 +137,13 @@ pub fn compute_j2_drag_stm_with_params(
     phi
 }
 
-/// Propagate ROE using the J2+drag 9×9 STM.
+/// Propagate the ROE under J2 and differential drag.
+///
+/// The J2 motion comes from [`propagate_roe_j2`], without linearization in the
+/// separation. The drag columns of the 9×9 STM (Koenig Eq. D2) add the effect of
+/// the drag rates, which do not depend on the ROE.
 ///
 /// Returns the propagated ROE and the propagated chief mean elements.
-/// The drag rates are treated as constant over the propagation interval.
 ///
 /// # Arguments
 /// * `roe` - Initial quasi-nonsingular ROE
@@ -148,55 +152,24 @@ pub fn compute_j2_drag_stm_with_params(
 /// * `tau_s` - Propagation time (seconds)
 ///
 /// # Invariants
-/// - `chief_mean.a_km > 0`
-/// - `0 <= chief_mean.e < 1`
-/// - Drag rates in `drag` are assumed constant over the propagation interval
-/// - ROE linearization validity: `dimensionless_norm()` should be ≪ 1.
-///   The STM is derived by linearizing about the chief orbit (Koenig Sec. III),
-///   so propagation error scales as O(‖δα‖²). Empirically, accuracy degrades
-///   noticeably above ‖δα‖ ≈ 0.01 (1% of chief SMA in relative separation).
-///   This is an order-of-magnitude guideline, not a sharp threshold.
-///
-/// # Singularities and regime boundaries
-/// Inherits all STM regime behavior from [`compute_j2_drag_stm`]. Additionally:
-/// - **Large ROE:** Same linearization limits as [`propagate_roe_stm`](super::stm::propagate_roe_stm).
-/// - **Long arcs with drag:** The constant-drag-rate assumption degrades as
-///   altitude changes over the arc alter the true atmospheric density. For
-///   propagation intervals exceeding a few orbital periods, re-extract DMF
-///   rates or use full-physics propagation.
+/// - Drag rates in `drag` are assumed constant over the propagation interval.
+///   This degrades as altitude changes over the arc alter the true atmospheric
+///   density. For intervals of more than a few orbits, re-extract DMF rates or
+///   use full-physics propagation.
 ///
 /// # Errors
-/// Returns `PropagationError` if eccentricity or SMA are out of range.
+/// As for [`propagate_roe_j2`].
 pub fn propagate_roe_j2_drag(
     roe: &QuasiNonsingularROE,
     chief_mean: &MeanElements,
     drag: &DragConfig,
     tau_s: f64,
 ) -> Result<(QuasiNonsingularROE, MeanElements), PropagationError> {
-    let j2p = compute_j2_params(chief_mean)?;
-    let stm = compute_j2_drag_stm_with_params(&j2p, chief_mean, tau_s);
-
-    // Build 9-element augmented state vector
-    let state = SVector::<f64, 9>::from_column_slice(&[
-        roe.da,
-        roe.dlambda,
-        roe.dex,
-        roe.dey,
-        roe.dix,
-        roe.diy,
-        drag.da_dot,
-        drag.dex_dot,
-        drag.dey_dot,
-    ]);
-
-    let propagated = stm * state;
-
-    let roe_prop =
-        QuasiNonsingularROE::from_vector(&propagated.fixed_view::<6, 1>(0, 0).into_owned());
-
-    let chief_prop = propagate_chief_mean(chief_mean, &j2p, tau_s);
-
-    Ok((roe_prop, chief_prop))
+    let (j2_roe, chief) = propagate_roe_j2(roe, chief_mean, tau_s)?;
+    let stm = compute_j2_drag_stm(chief_mean, tau_s)?;
+    let drag_rates = Vector3::new(drag.da_dot, drag.dex_dot, drag.dey_dot);
+    let with_drag = j2_roe.to_vector() + stm.fixed_view::<6, 3>(0, 6) * drag_rates;
+    Ok((QuasiNonsingularROE::from_vector(&with_drag), chief))
 }
 
 #[cfg(test)]

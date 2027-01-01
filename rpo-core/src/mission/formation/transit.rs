@@ -23,7 +23,7 @@ use nalgebra::Vector3;
 use crate::mission::safety::{compute_ei_separation, EiSeparation};
 use crate::propagation::j2_params::compute_j2_params;
 use crate::propagation::propagator::PropagatedState;
-use crate::propagation::stm::propagate_roe_stm;
+use crate::propagation::secular::propagate_roe_j2;
 use crate::types::{MeanElements, QuasiNonsingularROE};
 
 use super::safety_envelope::{enrich_waypoint, enrich_waypoint_with_pre_rotation};
@@ -159,12 +159,12 @@ pub fn assess_transit_safety(
     })
 }
 
-/// Propagate a ROE state forward by `dt_s` under the J2 STM and return
+/// Propagate a ROE state forward by `dt_s` under J2 and return
 /// the e/i separation at that epoch.
 ///
 /// Shared by drift-prediction callers that need to look ahead to a future
 /// epoch (typically mid-transit, `dt_s = tof_s / 2`) without running the
-/// full trajectory assessment. Composes `propagate_roe_stm` with
+/// full trajectory assessment. Composes `propagate_roe_j2` with
 /// `compute_ei_separation` — both applied at the propagated (J2-evolved)
 /// chief elements so the e/i frame matches the epoch.
 ///
@@ -175,19 +175,19 @@ pub fn assess_transit_safety(
 ///
 /// # Errors
 ///
-/// Propagates any error from [`propagate_roe_stm`] (invalid chief elements,
+/// Propagates any error from [`propagate_roe_j2`] (invalid chief elements,
 /// period failure) wrapped into [`FormationDesignError`].
 ///
 /// # References
 ///
-/// - Koenig Eq. A6 (J2 STM)
+/// - Koenig Eq. 13 (secular J2 rates)
 /// - D'Amico Eq. 2.22 (e/i separation)
 pub(crate) fn ei_separation_after(
     roe: &QuasiNonsingularROE,
     chief_mean: &MeanElements,
     dt_s: f64,
 ) -> Result<EiSeparation, FormationDesignError> {
-    let (prop_roe, prop_chief) = propagate_roe_stm(roe, chief_mean, dt_s)?;
+    let (prop_roe, prop_chief) = propagate_roe_j2(roe, chief_mean, dt_s)?;
     Ok(compute_ei_separation(&prop_roe, &prop_chief))
 }
 
@@ -329,7 +329,7 @@ mod tests {
     /// with comfortable headroom.
     const COMPENSATED_PHASE_TOL_RAD: f64 = 1.0e-4;
 
-    /// Bit-exact phase difference between compensated and uncompensated ROE (rad).
+    /// Difference in e/i phase between compensated and uncompensated ROE (rad).
     /// Compensation is a single rotation of the e-vector target, so the diff
     /// must equal −Δφ within f64 rounding of the atan2 / cos / sin chain.
     /// 1e-8 is generous for this arithmetic chain.
@@ -370,7 +370,7 @@ mod tests {
     /// period, all sample points must satisfy the separation threshold.
     ///
     /// Uses `damico_table21_chief()` + `damico_table21_case1_roe()` (parallel e/i).
-    /// Propagates with `J2Stm` for 1 period with 200 steps.
+    /// Propagates with `J2` for 1 period with 200 steps.
     ///
     /// # References
     /// - D'Amico Eq. 2.22 (e/i separation)
@@ -794,10 +794,13 @@ mod tests {
              detectable above second-order STM residuals, got {expected_delta_phi:.4e}"
         );
 
-        // e-vector phase difference between compensated and uncompensated
-        let phase_comp = compensated.roe.dey.atan2(compensated.roe.dex);
-        let phase_uncomp = uncompensated.roe.dey.atan2(uncompensated.roe.dex);
-        let phase_diff = wrap_angle(phase_comp - phase_uncomp);
+        // e-vector phase from the i-vector, which the design sets. Holding the
+        // position turns both vectors together by a few microradians, so the
+        // e-vector phase alone would not isolate the compensation.
+        let ei_phase = |roe: &QuasiNonsingularROE| {
+            roe.dey.atan2(roe.dex) - roe.diy.atan2(roe.dix)
+        };
+        let phase_diff = wrap_angle(ei_phase(&compensated.roe) - ei_phase(&uncompensated.roe));
 
         // Compensated e-vector should be rotated by approximately -delta_phi
         // relative to uncompensated (backward, since compensation anticipates
@@ -829,7 +832,7 @@ mod tests {
 
         // Propagate compensated ROE forward by tof/2 — e/i phase at that epoch
         // should be near zero (parallel aligned).
-        let (mid_roe, mid_chief) = propagate_roe_stm(&compensated.roe, &chief, tof_s / 2.0)
+        let (mid_roe, mid_chief) = propagate_roe_j2(&compensated.roe, &chief, tof_s / 2.0)
             .expect("propagation");
         let ei_mid = compute_ei_separation(&mid_roe, &mid_chief);
 

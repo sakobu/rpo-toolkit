@@ -910,7 +910,7 @@ mod tests {
             Waypoint {
                 position_ric_km: Vector3::new(0.0, 0.0, 0.0),
                 velocity_ric_km_s: Some(Vector3::zeros()),
-                tof_s: Some(period),
+                tof_s: Some(period * 0.75),
             },
         ];
         let config = default_config();

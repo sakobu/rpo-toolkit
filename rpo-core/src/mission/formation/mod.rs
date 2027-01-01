@@ -20,6 +20,7 @@
 //! - D'Amico Eq. 2.30: perigee rotation rate under J2
 
 pub mod errors;
+mod near_circular;
 pub mod perch;
 pub mod safety_envelope;
 pub mod transit;

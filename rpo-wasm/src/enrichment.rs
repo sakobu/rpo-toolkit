@@ -153,8 +153,8 @@ pub fn enrich_waypoint(
 
 /// Relative state in the chief-centered RIC frame for a mean ROE state.
 ///
-/// Wraps [`rpo_core::elements::roe_to_ric::roe_to_ric`], the first-order map
-/// of D'Amico Eq. 2.17. Turns the ROE of an enriched waypoint into the arrival
+/// Wraps [`rpo_core::elements::roe_to_ric::roe_to_ric`], the exact map
+/// through the states of both spacecraft. Turns the ROE of an enriched waypoint into the arrival
 /// velocity that produces it, for use as a waypoint velocity target.
 ///
 /// # Inputs

@@ -7,7 +7,7 @@ This document covers how `rpo-core` and `rpo-nyx` are validated against full-phy
 The bundled validation example reproduces the observed errors in the README table with one command:
 
 ```bash
-cargo run -p rpo-cli -- validate --input examples/validate.json              # J2 STM
+cargo run -p rpo-cli -- validate --input examples/validate.json              # J2
 cargo run -p rpo-cli -- validate --input examples/validate.json --auto-drag  # J2 + DMF drag
 ```
 
@@ -27,11 +27,15 @@ The regression tests enforce conservative pass/fail gates with ~10× margin over
 
 These are intentionally looser than the observed errors (see the README table) so the regression suite stays stable under small numerical perturbations while still catching genuine regressions. When an observed error approaches a gate, it is a signal to investigate and either tighten the test or fix the underlying method — not to loosen the gate.
 
-## J2 STM validation on the Koenig test orbits
+## Planned legs against numerical J2
 
-The J2 STM is compared with numerical integration under J2 for the three chief orbits and initial separations in Koenig et al. (2017), Table 2. Both spacecraft are integrated for 10 orbits and converted to mean elements. Each quasi-nonsingular ROE component must then match the STM to within `KOENIG_STM_RELATIVE_TOL` (0.1 percent) of the initial separation.
+`planned_leg_is_flown_as_planned` in `rpo-core/src/mission/targeting.rs` plans two-burn legs from 5 km and 20 km, for chief eccentricities from 0.0001 to 0.5. It then integrates both spacecraft numerically under J2 with the planned burn and compares the whole path in RIC. Gate: `FLOWN_LEG_TOL_KM` (2 m). Observed: under 0.1 m for the 5 km legs and under 1 m for the 20 km legs. What is left comes from the first-order mean-element theory: it falls 100 times when J2 is cut 10 times.
 
-The test `koenig_table2_j2_stm_accuracy` lives in `rpo-nyx/tests/regression_tests.rs` and runs with the default test suite (no ANISE kernels needed).
+## J2 propagation on the Koenig test orbits
+
+The J2 propagation of ROE is compared with numerical integration under J2 for the three chief orbits and initial separations in Koenig et al. (2017), Table 2. Both spacecraft are integrated for 10 orbits and converted to mean elements. Each quasi-nonsingular ROE component must then match the propagated one to within `KOENIG_J2_RELATIVE_TOL` (0.1 percent) of the initial separation.
+
+The test `koenig_table2_j2_accuracy` lives in `rpo-nyx/tests/regression_tests.rs` and runs with the default test suite (no ANISE kernels needed).
 
 ## Eclipse validation
 

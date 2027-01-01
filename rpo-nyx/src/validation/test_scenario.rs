@@ -90,7 +90,7 @@ impl ValidationContext {
     pub(super) fn iss_with_formation(formation_roe: &QuasiNonsingularROE) -> Self {
         let epoch = test_epoch();
         let chief_elements = iss_like_elements();
-        let deputy_elements = deputy_from_roe(&chief_elements, formation_roe);
+        let deputy_elements = deputy_from_roe(&chief_elements, formation_roe).unwrap();
         let chief_state = mean_to_state(&chief_elements, epoch).unwrap();
         let deputy_state = mean_to_state(&deputy_elements, epoch).unwrap();
         let almanac = nyx_bridge::shared_almanac_for_tests();
@@ -103,7 +103,7 @@ impl ValidationContext {
         // refactor that decouples `deputy_state` from `formation_roe` cannot
         // merge without tripping this check.
         debug_assert!({
-            let roundtrip_elements = deputy_from_roe(&chief_elements, formation_roe);
+            let roundtrip_elements = deputy_from_roe(&chief_elements, formation_roe).unwrap();
             let roundtrip_state = mean_to_state(&roundtrip_elements, epoch).unwrap();
             (roundtrip_state.position_eci_km - deputy_state.position_eci_km).norm()
                 < rpo_core::constants::TEST_F64_POSITION_NOISE_KM

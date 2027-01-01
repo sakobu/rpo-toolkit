@@ -17,26 +17,26 @@ use crate::types::{MeanElements, QuasiNonsingularROE};
 /// - Both elements must be at the same epoch
 ///
 /// # Singularities
-/// - **Near-equatorial** (`i_c → 0`): `diy = ΔΩ · sin(i_c)` degrades gracefully
-///   toward zero regardless of `ΔΩ` magnitude. No NaN or error is produced, but
-///   the out-of-plane RAAN separation is lost. This is inherent to the QNS ROE
-///   definition, not a numerical artifact.
+/// `diy = ΔΩ · sin(i_c)` vanishes for an equatorial chief whatever `ΔΩ` is, so
+/// the deputy's orbital plane is lost. Equatorial chiefs are rejected.
 ///
 /// # Errors
-/// Returns `ConversionError::KeplerFailure` if `chief.a_km <= 0` or `chief.e` is outside [0, 1).
+/// - `ConversionError::KeplerFailure` if `chief.a_km <= 0` or `chief.e` is outside [0, 1)
+/// - `ConversionError::EquatorialChief` if `|sin(i_c)| <= INC_TOL`
 #[allow(clippy::similar_names)] // dex/dey/dix are standard QNS ROE component names
 pub fn compute_roe(
     chief: &MeanElements,
     deputy: &MeanElements,
 ) -> Result<QuasiNonsingularROE, ConversionError> {
     chief.validate()?;
+    let sin_i = chief_sin_inclination(chief)?;
 
     let da = (deputy.a_km - chief.a_km) / chief.a_km;
 
     // δλ = (M_d + ω_d) - (M_c + ω_c) + (Ω_d - Ω_c) * cos(i_c)
     let lambda_d = deputy.mean_anomaly_rad + deputy.aop_rad;
     let lambda_c = chief.mean_anomaly_rad + chief.aop_rad;
-    let d_raan = deputy.raan_rad - chief.raan_rad;
+    let d_raan = wrap_angle(deputy.raan_rad - chief.raan_rad);
     let dlambda = wrap_angle(lambda_d - lambda_c + d_raan * chief.i_rad.cos());
 
     let (sin_aop_d, cos_aop_d) = deputy.aop_rad.sin_cos();
@@ -45,7 +45,7 @@ pub fn compute_roe(
     let dey = deputy.e * sin_aop_d - chief.e * sin_aop_c;
 
     let dix = deputy.i_rad - chief.i_rad;
-    let diy = d_raan * chief.i_rad.sin();
+    let diy = d_raan * sin_i;
 
     Ok(QuasiNonsingularROE {
         da,
@@ -69,16 +69,19 @@ pub fn compute_roe(
 ///   that uses it, such as [`mean_to_state`](crate::elements::mean_to_state),
 ///   returns an error for invalid elements.
 ///
-/// # Singularities
+/// # Invariants
+/// - `chief.a_km > 0`, and `roe` small enough for a bound deputy orbit. The
+///   result is not validated; converting it to a state is what checks it.
 ///
-/// For near-equatorial chiefs (`|sin(i_c)| < INC_TOL`) the RAAN difference
-/// `δΩ = δiy / sin(i_c)` is undefined. The deputy then takes the chief's RAAN,
-/// which drops `δiy`, so that the result is a valid orbit instead of NaN.
-#[must_use]
+/// # Errors
+/// `ConversionError::EquatorialChief` if `|sin(i_c)| <= INC_TOL`, where the RAAN
+/// difference `δΩ = δiy / sin(i_c)` is undefined.
 #[allow(clippy::similar_names)] // dex/dey/dix are standard QNS ROE component names
-pub fn deputy_from_roe(chief: &MeanElements, roe: &QuasiNonsingularROE) -> MeanElements {
-    let sin_i = chief.i_rad.sin();
-    let d_raan = if sin_i.abs() > INC_TOL { roe.diy / sin_i } else { 0.0 };
+pub fn deputy_from_roe(
+    chief: &MeanElements,
+    roe: &QuasiNonsingularROE,
+) -> Result<MeanElements, ConversionError> {
+    let d_raan = roe.diy / chief_sin_inclination(chief)?;
 
     let (sin_aop, cos_aop) = chief.aop_rad.sin_cos();
     let ex = chief.e * cos_aop + roe.dex;
@@ -88,14 +91,23 @@ pub fn deputy_from_roe(chief: &MeanElements, roe: &QuasiNonsingularROE) -> MeanE
     let lambda_c = chief.mean_anomaly_rad + chief.aop_rad;
     let lambda_d = lambda_c + roe.dlambda - d_raan * chief.i_rad.cos();
 
-    MeanElements {
+    Ok(MeanElements {
         a_km: chief.a_km * (1.0 + roe.da),
         e: ex.hypot(ey),
         i_rad: chief.i_rad + roe.dix,
         raan_rad: chief.raan_rad + d_raan,
         aop_rad: aop.rem_euclid(TWO_PI),
         mean_anomaly_rad: (lambda_d - aop).rem_euclid(TWO_PI),
+    })
+}
+
+/// `sin(i)` of the chief, which the ROE divide by.
+fn chief_sin_inclination(chief: &MeanElements) -> Result<f64, ConversionError> {
+    let sin_i = chief.i_rad.sin();
+    if sin_i.abs() <= INC_TOL {
+        return Err(ConversionError::EquatorialChief { i_rad: chief.i_rad });
     }
+    Ok(sin_i)
 }
 
 /// Wrap angle to [-π, π].
@@ -210,7 +222,7 @@ mod tests {
         let expected_roe = damico_table21_case1_roe();
 
         // Construct deputy by inverting the ROE formulas from the known Table 2.1 Case 1 ROE
-        let deputy = deputy_from_roe(&chief, &expected_roe);
+        let deputy = deputy_from_roe(&chief, &expected_roe).unwrap();
 
         // Compute ROE from the constructed chief/deputy pair
         let computed_roe = compute_roe(&chief, &deputy).unwrap();
@@ -266,6 +278,32 @@ mod tests {
             roe.diy.abs() < NEAR_EQUATORIAL_DIY_BOUND,
             "diy should be small for near-equatorial orbit (sin(i)≈0), got {}", roe.diy
         );
+    }
+
+    /// Chief and deputy on either side of RAAN 0 are next to each other.
+    #[test]
+    fn raan_difference_is_wrapped() {
+        let chief = MeanElements { raan_rad: 1e-4, ..iss_like_elements() };
+        let deputy = MeanElements { raan_rad: TWO_PI - 1e-4, ..chief };
+        let roe = compute_roe(&chief, &deputy).unwrap();
+        let expected_diy = -2e-4 * chief.i_rad.sin();
+        assert!((roe.diy - expected_diy).abs() < ROE_EXACT_RATIO_TOL, "diy = {}", roe.diy);
+    }
+
+    /// The ROE of an equatorial chief do not determine the deputy's plane.
+    #[test]
+    fn equatorial_chief_is_rejected() {
+        for i_rad in [0.0, std::f64::consts::PI] {
+            let chief = MeanElements { i_rad, ..iss_like_elements() };
+            assert!(matches!(
+                compute_roe(&chief, &chief),
+                Err(ConversionError::EquatorialChief { .. })
+            ));
+            assert!(matches!(
+                deputy_from_roe(&chief, &QuasiNonsingularROE::default()),
+                Err(ConversionError::EquatorialChief { .. })
+            ));
+        }
     }
 
     #[test]

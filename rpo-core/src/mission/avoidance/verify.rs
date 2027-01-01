@@ -8,10 +8,9 @@
 use hifitime::{Duration, Epoch};
 use nalgebra::Vector3;
 
-use crate::constants::TWO_PI;
-use crate::elements::gve;
+use crate::elements::gve::apply_maneuver;
 use crate::mission::closest_approach::find_closest_approaches;
-use crate::propagation::propagator::{PropagatedState, PropagationError, PropagationModel};
+use crate::propagation::propagator::{PropagatedState, PropagationModel};
 use crate::types::{MeanElements, QuasiNonsingularROE};
 
 use super::types::{AvoidanceError, COLA_VERIFICATION_STEPS};
@@ -21,8 +20,7 @@ use super::types::{AvoidanceError, COLA_VERIFICATION_STEPS};
 /// Covers the path after the burn only. The caller picks a burn that comes
 /// before the first pass it has to prevent.
 ///
-/// Propagates to the burn, applies the maneuver via GVE
-/// (D'Amico Eq. 2.38), then propagates the remainder of the leg and
+/// Propagates to the burn, applies the maneuver, then propagates the remainder of the leg and
 /// finds the minimum distance via Brent refinement. Falls back to
 /// grid-based minimum if Brent fails.
 ///
@@ -54,18 +52,11 @@ pub(super) fn verify_avoidance(
     burn_elapsed_s: f64,
     model: &PropagationModel,
 ) -> Result<f64, AvoidanceError> {
-    let n = chief_mean.mean_motion().map_err(|e| {
-        AvoidanceError::PropagationFailure(PropagationError::KeplerFailure(e))
-    })?;
     // Propagate ROE from departure to burn time using the selected model
     let state_at_burn = model.propagate(roe, chief_mean, departure_epoch, burn_elapsed_s)?;
 
-    // Advance chief mean anomaly: M(t_burn) = M₀ + n·Δt (mod 2π)
-    let mut chief_at_burn = *chief_mean;
-    chief_at_burn.mean_anomaly_rad = (chief_mean.mean_anomaly_rad + n * burn_elapsed_s).rem_euclid(TWO_PI);
-
-    // Apply maneuver via GVE (Eq. 2.38): δα_post = δα_pre + B(u_m) · Δv
-    let post_burn_roe = gve::apply_maneuver(&state_at_burn.roe, dv_ric, &chief_at_burn)?;
+    let chief_at_burn = state_at_burn.chief_mean;
+    let post_burn_roe = apply_maneuver(&state_at_burn.roe, dv_ric, &chief_at_burn)?;
 
     // Propagate post-burn
     let remaining_tof = tof_s - burn_elapsed_s;
@@ -117,15 +108,15 @@ mod tests {
     #![allow(clippy::similar_names)]
 
     use super::*;
-    use crate::elements::gve;
     use crate::mission::avoidance::solve::solve_inplane_eccentricity_only;
     use crate::mission::closest_approach::ClosestApproach;
     use crate::test_helpers::{damico_table21_chief, damico_table21_case1_roe, test_epoch};
     use crate::types::QuasiNonsingularROE;
 
-    /// GVE roundtrip tolerance: apply maneuver, check ΔROE matches expected.
-    /// Two matrix multiplications accumulate ~O(1e-15) error; 1e-12 is conservative.
-    const ROUNDTRIP_TOL: f64 = 1e-12;
+    /// Near-circular sizing against the exact burn (dimensionless). The sizing
+    /// uses D'Amico Eq. 2.38, whose relative error is of order `e` and J2 (1e-3
+    /// each). On the 5.7e-5 change of this test that allows 1e-7.
+    const NEAR_CIRCULAR_BURN_TOL: f64 = 1e-7;
 
     #[test]
     fn gve_roundtrip_avoidance_dv() {
@@ -146,20 +137,20 @@ mod tests {
         chief_at_burn.aop_rad = 0.0;
         chief_at_burn.mean_anomaly_rad = u_m;
 
-        // Apply maneuver via GVE
-        let post_roe = gve::apply_maneuver(&roe, &dv, &chief_at_burn).unwrap();
+        // Apply the burn exactly
+        let post_roe = apply_maneuver(&roe, &dv, &chief_at_burn).unwrap();
         let actual_delta = post_roe.to_vector() - roe.to_vector();
 
         // The eccentricity components should match expected changes
         // Note: radial impulse also changes dlambda (B[1,0] = -2/(na))
         // so we only check dex, dey here
         assert!(
-            (actual_delta[2] - delta_dex).abs() < ROUNDTRIP_TOL,
+            (actual_delta[2] - delta_dex).abs() < NEAR_CIRCULAR_BURN_TOL,
             "dex change: actual = {}, expected = {delta_dex}",
             actual_delta[2]
         );
         assert!(
-            (actual_delta[3] - delta_dey).abs() < ROUNDTRIP_TOL,
+            (actual_delta[3] - delta_dey).abs() < NEAR_CIRCULAR_BURN_TOL,
             "dey change: actual = {}, expected = {delta_dey}",
             actual_delta[3]
         );

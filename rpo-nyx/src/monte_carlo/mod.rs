@@ -660,8 +660,9 @@ mod tests {
 
         let nav = NavigationAccuracy::default();
         let chief_ke = rpo_core::test_helpers::iss_like_elements();
-        let initial_cov =
-            ric_accuracy_to_roe_covariance(&nav, &chief_ke).expect("covariance init should work");
+        let perch_roe = mission.legs[0].pre_departure_roe;
+        let initial_cov = ric_accuracy_to_roe_covariance(&nav, &perch_roe, &chief_ke)
+            .expect("covariance init should work");
         let cov_report =
             propagate_mission_covariance(&mission, &initial_cov, &nav, None, &propagator, 20)
                 .expect("covariance propagation should succeed");
@@ -732,8 +733,9 @@ mod tests {
 
         let nav = NavigationAccuracy::default();
         let chief_ke = rpo_core::test_helpers::iss_like_elements();
-        let initial_cov =
-            ric_accuracy_to_roe_covariance(&nav, &chief_ke).expect("covariance init should work");
+        let perch_roe = mission.legs[0].pre_departure_roe;
+        let initial_cov = ric_accuracy_to_roe_covariance(&nav, &perch_roe, &chief_ke)
+            .expect("covariance init should work");
         let cov_report =
             propagate_mission_covariance(&mission, &initial_cov, &nav, None, &propagator, 20)
                 .expect("covariance propagation should succeed");

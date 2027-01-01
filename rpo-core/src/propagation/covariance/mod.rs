@@ -1,8 +1,8 @@
 //! Covariance propagation using STM-based linear mapping.
 //!
 //! Implements P₁ = Φ P₀ Φᵀ using J2/drag STMs, RIC↔ROE covariance
-//! conversion via the T matrix, maneuver covariance updates via the
-//! B matrix, and Mahalanobis distance computation.
+//! conversion via the Jacobian of the exact ROE to RIC map (T), maneuver
+//! covariance updates via the Jacobian of the exact burn map (B), and Mahalanobis distance computation.
 //!
 //! Mission-level orchestration (`propagate_mission_covariance`) lives in
 //! `mission::covariance` and threads these kernels across a multi-leg
@@ -15,8 +15,7 @@ use crate::elements::keplerian_conversions::ConversionError;
 use crate::propagation::propagator::PropagationError;
 
 pub use propagate::{
-    compute_mahalanobis_distance, propagate_covariance, propagate_covariance_with_drag,
-    propagate_covariance_with_params, ric_accuracy_to_roe_covariance,
+    compute_mahalanobis_distance, propagate_covariance, ric_accuracy_to_roe_covariance,
     roe_covariance_to_ric_position, update_covariance_at_maneuver,
 };
 pub use types::{
@@ -29,8 +28,8 @@ pub use types::{
 /// Errors from covariance propagation.
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum CovarianceError {
-    /// T matrix is singular (cannot invert for ROE↔RIC conversion).
-    #[error("T matrix is singular")]
+    /// The ROE to RIC Jacobian is singular (cannot invert for ROE↔RIC conversion).
+    #[error("ROE to RIC Jacobian is singular")]
     SingularTMatrix,
     /// Underlying STM computation failed.
     #[error(transparent)]

@@ -7,13 +7,10 @@
 use nalgebra::{Matrix3, SMatrix, Vector3};
 
 use crate::constants::DV_NORM_ZERO_THRESHOLD_KM_S;
-use crate::elements::gve::compute_b_matrix;
-use crate::elements::roe_to_ric::{compute_t_matrix, compute_t_position};
-use crate::propagation::drag_stm::{compute_j2_drag_stm, compute_j2_drag_stm_with_params};
-use crate::propagation::j2_params::J2Params;
-use crate::propagation::propagator::PropagationModel;
-use crate::propagation::stm::{compute_stm, compute_stm_with_params};
-use crate::types::{MeanElements, Matrix6, Matrix9};
+use crate::elements::gve::maneuver_jacobian;
+use crate::elements::roe_to_ric::roe_to_ric_jacobian;
+use crate::propagation::stm::compute_stm;
+use crate::types::{Matrix6, MeanElements, QuasiNonsingularROE};
 
 use super::types::{ManeuverUncertainty, NavigationAccuracy};
 use super::CovarianceError;
@@ -23,8 +20,8 @@ use super::CovarianceError;
 /// Constructs a diagonal 6×6 RIC covariance from per-axis sigmas,
 /// then maps to ROE space: `P_roe` = T⁻¹ × `P_ric` × (T⁻¹)ᵀ.
 ///
-/// The T matrix is the 6×6 ROE-to-RIC transformation from D'Amico Eq. 2.17
-/// (computed by `compute_t_matrix()` in `elements/ric.rs`).
+/// T is the derivative of the exact ROE to RIC map at the nominal state
+/// ([`roe_to_ric_jacobian`]).
 ///
 /// # Invariants
 /// - `chief.a_km > 0` and `0 <= chief.e < 1`
@@ -32,13 +29,15 @@ use super::CovarianceError;
 ///
 /// # Arguments
 /// * `nav` - Navigation accuracy in RIC frame (1-sigma per axis)
-/// * `chief` - Chief mean elements (for T matrix computation)
+/// * `roe` - Nominal ROE of the deputy, where T is evaluated
+/// * `chief` - Chief mean elements at the same instant
 ///
 /// # Errors
 /// Returns `CovarianceError::SingularTMatrix` if T is not invertible.
 /// Returns `CovarianceError::InvalidChiefElements` if chief elements are invalid.
 pub fn ric_accuracy_to_roe_covariance(
     nav: &NavigationAccuracy,
+    roe: &QuasiNonsingularROE,
     chief: &MeanElements,
 ) -> Result<Matrix6, CovarianceError> {
     // Build diagonal 6×6 P_ric from sigma² values
@@ -55,7 +54,7 @@ pub fn ric_accuracy_to_roe_covariance(
     }));
 
     // T matrix: ROE → RIC
-    let t = compute_t_matrix(chief)?;
+    let t = roe_to_ric_jacobian(roe, chief)?;
     let t_inv = t.try_inverse().ok_or(CovarianceError::SingularTMatrix)?;
 
     // P_roe = T⁻¹ × P_ric × (T⁻¹)ᵀ
@@ -67,6 +66,9 @@ pub fn ric_accuracy_to_roe_covariance(
 ///
 /// Implements P(t) = Φ(t) × P(0) × Φ(t)ᵀ using the 6×6 J2 STM
 /// from `compute_stm()` in `propagation/stm.rs`.
+///
+/// Holds with differential drag as well: the drag rates are deterministic, so
+/// they move the nominal path and leave the covariance as it is.
 ///
 /// # Invariants
 /// - `chief_mean.a_km > 0` and `0 <= chief_mean.e < 1`
@@ -90,72 +92,11 @@ pub fn propagate_covariance(
     Ok(symmetrize6(&p1))
 }
 
-/// Propagate covariance with precomputed J2 parameters.
-///
-/// Uses `compute_stm_with_params()` which skips J2 parameter
-/// validation — caller is responsible for providing valid `J2Params`.
-/// Returns `Matrix6` directly (infallible once `J2Params` are validated).
-///
-/// # Invariants
-/// - `j2p` must correspond to `chief_mean` (caller responsibility)
-/// - `covariance_roe` should be symmetric PSD
-/// - `tau_s` must be finite
-#[must_use]
-pub fn propagate_covariance_with_params(
-    covariance_roe: &Matrix6,
-    j2p: &J2Params,
-    chief_mean: &MeanElements,
-    tau_s: f64,
-) -> Matrix6 {
-    let phi = compute_stm_with_params(j2p, chief_mean, tau_s);
-    let p1 = phi * covariance_roe * phi.transpose();
-    symmetrize6(&p1)
-}
-
-/// Propagate ROE covariance through the J2+drag STM.
-///
-/// Uses the 9×9 augmented STM from `compute_j2_drag_stm()`.
-/// The 6×6 input covariance is embedded in the upper-left block of a
-/// 9×9 matrix (drag rate rows/cols are zero — drag rates are treated
-/// as deterministic). Returns the 6×6 upper-left block of the result.
-///
-/// # Invariants
-/// - `chief_mean.a_km > 0` and `0 <= chief_mean.e < 1`
-/// - `covariance_roe` should be symmetric PSD
-/// - `tau_s` must be finite
-/// - Drag rates are treated as deterministic (no uncertainty on drag state)
-///
-/// # Arguments
-/// * `covariance_roe` - Initial 6×6 ROE covariance
-/// * `chief_mean` - Chief mean elements
-/// * `tau_s` - Propagation time (seconds)
-///
-/// # Errors
-/// Returns `CovarianceError::StmFailure` if STM computation fails.
-pub fn propagate_covariance_with_drag(
-    covariance_roe: &Matrix6,
-    chief_mean: &MeanElements,
-    tau_s: f64,
-) -> Result<Matrix6, CovarianceError> {
-    let phi9 = compute_j2_drag_stm(chief_mean, tau_s)?;
-
-    // Embed 6×6 covariance into upper-left block of 9×9
-    let mut p9 = Matrix9::zeros();
-    p9.fixed_view_mut::<6, 6>(0, 0).copy_from(covariance_roe);
-
-    // P₉_out = Φ₉ × P₉ × Φ₉ᵀ
-    let p9_out = phi9 * p9 * phi9.transpose();
-
-    // Extract upper-left 6×6
-    let p6_out: Matrix6 = p9_out.fixed_view::<6, 6>(0, 0).into();
-    Ok(symmetrize6(&p6_out))
-}
-
 /// Project ROE covariance to 3×3 RIC position covariance.
 ///
 /// `P_ric_pos` = `T_pos` × `P_roe` × `T_pos`ᵀ
-/// where `T_pos` is the 3×6 position submatrix of the T matrix
-/// (computed by `compute_t_position()` in `elements/ric.rs`).
+/// where `T_pos` holds the position rows of [`roe_to_ric_jacobian`] at the
+/// nominal state.
 ///
 /// # Invariants
 /// - `chief.a_km > 0` and `0 <= chief.e < 1`
@@ -163,15 +104,18 @@ pub fn propagate_covariance_with_drag(
 ///
 /// # Arguments
 /// * `covariance_roe` - 6×6 ROE covariance
-/// * `chief` - Chief mean elements (for T matrix)
+/// * `roe` - Nominal ROE of the deputy
+/// * `chief` - Chief mean elements at the same instant
 ///
 /// # Errors
-/// Returns `CovarianceError::InvalidChiefElements` if T matrix computation fails.
+/// Returns `CovarianceError::InvalidChiefElements` if the Jacobian cannot be computed.
 pub fn roe_covariance_to_ric_position(
     covariance_roe: &Matrix6,
+    roe: &QuasiNonsingularROE,
     chief: &MeanElements,
 ) -> Result<SMatrix<f64, 3, 3>, CovarianceError> {
-    let t_pos = compute_t_position(chief)?;
+    let jacobian = roe_to_ric_jacobian(roe, chief)?;
+    let t_pos = jacobian.fixed_rows::<3>(0);
     let p_ric_pos = t_pos * covariance_roe * t_pos.transpose();
     Ok(symmetrize3(p_ric_pos))
 }
@@ -183,8 +127,8 @@ pub fn roe_covariance_to_ric_position(
 ///
 ///   `P_post` = `P_pre` + B × `Q_dv` × Bᵀ
 ///
-/// where B is the 6×3 GVE B matrix (maps RIC Δv to ROE change, from
-/// `compute_b_matrix()` in `elements/gve.rs`) and `Q_dv` is the 3×3
+/// where B is the 6×3 derivative of the post-burn ROE with respect to the RIC
+/// Δv ([`maneuver_jacobian`]) and `Q_dv` is the 3×3
 /// Δv execution covariance in RIC frame.
 ///
 /// `Q_dv` is constructed from the maneuver uncertainty model:
@@ -200,7 +144,8 @@ pub fn roe_covariance_to_ric_position(
 /// * `covariance_roe` - Pre-maneuver 6×6 ROE covariance
 /// * `uncertainty` - Maneuver execution uncertainty model
 /// * `nominal_dv_ric_km_s` - Nominal Δv vector in RIC frame
-/// * `chief` - Chief mean elements (for B matrix)
+/// * `roe` - Nominal ROE before the burn
+/// * `chief` - Chief mean elements at the burn
 ///
 /// # Errors
 /// Returns `CovarianceError::InvalidChiefElements` if B matrix computation fails.
@@ -208,6 +153,7 @@ pub fn update_covariance_at_maneuver(
     covariance_roe: &Matrix6,
     uncertainty: &ManeuverUncertainty,
     nominal_dv_ric_km_s: &Vector3<f64>,
+    roe: &QuasiNonsingularROE,
     chief: &MeanElements,
 ) -> Result<Matrix6, CovarianceError> {
     let dv_norm = nominal_dv_ric_km_s.norm();
@@ -226,7 +172,7 @@ pub fn update_covariance_at_maneuver(
         sigma_mag * sigma_mag * d_dt + sigma_point * sigma_point * (Matrix3::identity() - d_dt);
 
     // B matrix: Δv → ΔROE
-    let b = compute_b_matrix(chief)?;
+    let b = maneuver_jacobian(roe, nominal_dv_ric_km_s, chief)?;
 
     // P_post = P_pre + B × Q_dv × Bᵀ
     let p_post = covariance_roe + b * q_dv * b.transpose();
@@ -262,63 +208,6 @@ pub fn compute_mahalanobis_distance(
     let x = ric_position_km;
     let d_sq = (x.transpose() * p_inv * x)[(0, 0)];
     d_sq.sqrt()
-}
-
-/// Propagate covariance and nominal ROE at a single sample point.
-///
-/// Evaluates the STM once (J2 6×6 or J2+drag 9×9) and reuses it for both
-/// covariance propagation P(τ) = Φ P₀ Φᵀ and nominal ROE evolution
-/// δα(τ) = Φ δα₀. This avoids computing the STM twice per sample.
-///
-/// For the J2+drag path, the 6×6 ROE covariance is embedded in the
-/// upper-left block of a 9×9 zero matrix (drag-rate rows/cols are zero,
-/// treating drag rates as deterministic). The nominal ROE is propagated
-/// using the upper-left 6×6 block of the 9×9 STM, which is identical
-/// to the J2-only STM (drag coupling is in the upper-right 6×3 block).
-///
-/// # Invariants
-/// - `j2p` must correspond to `chief_mean` (caller responsibility)
-/// - `p_post_dep` should be symmetric PSD
-/// - `tau_s` must be finite
-///
-/// # Arguments
-/// * `p_post_dep` - Post-departure 6×6 ROE covariance (symmetric PSD)
-/// * `roe_vec_0` - Initial ROE state vector (6×1)
-/// * `j2p` - Pre-computed J2 perturbation parameters
-/// * `chief_mean` - Chief mean elements at departure epoch
-/// * `propagator` - Propagation model (determines J2 vs J2+drag STM)
-/// * `tau_s` - Propagation time from departure (seconds)
-///
-/// # Returns
-/// Tuple of (propagated covariance, propagated ROE state vector).
-pub(crate) fn propagate_sample(
-    p_post_dep: &Matrix6,
-    roe_vec_0: &nalgebra::SVector<f64, 6>,
-    j2p: &J2Params,
-    chief_mean: &MeanElements,
-    propagator: &PropagationModel,
-    tau_s: f64,
-) -> (Matrix6, nalgebra::SVector<f64, 6>) {
-    match propagator {
-        PropagationModel::J2Stm => {
-            let phi = compute_stm_with_params(j2p, chief_mean, tau_s);
-            let p = symmetrize6(&(phi * p_post_dep * phi.transpose()));
-            let roe = phi * roe_vec_0;
-            (p, roe)
-        }
-        PropagationModel::J2DragStm { drag: _ } => {
-            let phi9 = compute_j2_drag_stm_with_params(j2p, chief_mean, tau_s);
-            // Embed 6×6 covariance in upper-left block of 9×9
-            let mut p9 = Matrix9::zeros();
-            p9.fixed_view_mut::<6, 6>(0, 0).copy_from(p_post_dep);
-            let p9_out = phi9 * p9 * phi9.transpose();
-            let p: Matrix6 = p9_out.fixed_view::<6, 6>(0, 0).into();
-            // Nominal ROE via upper-left 6×6 block of the 9×9 STM
-            let phi6: Matrix6 = phi9.fixed_view::<6, 6>(0, 0).into();
-            let roe = phi6 * roe_vec_0;
-            (symmetrize6(&p), roe)
-        }
-    }
 }
 
 /// Force symmetry on a 6×6 matrix: P = (P + Pᵀ) / 2.
@@ -360,6 +249,11 @@ mod tests {
         Matrix6::from_diagonal(&nalgebra::SVector::<f64, 6>::new(
             1e-8, 1e-8, 1e-8, 1e-8, 1e-8, 1e-8,
         ))
+    }
+
+    /// Deputy 5 km ahead of the chief.
+    fn nominal_roe() -> QuasiNonsingularROE {
+        QuasiNonsingularROE { dlambda: 5.0 / iss_like_elements().a_km, ..Default::default() }
     }
 
     /// ISS orbital period in seconds (≈ 92.5 min).
@@ -436,8 +330,8 @@ mod tests {
     fn ric_projection_diagonal_dominance() {
         let chief = iss_like_elements();
         let nav = NavigationAccuracy::default();
-        let p_roe = ric_accuracy_to_roe_covariance(&nav, &chief).unwrap();
-        let p_ric_pos = roe_covariance_to_ric_position(&p_roe, &chief).unwrap();
+        let p_roe = ric_accuracy_to_roe_covariance(&nav, &nominal_roe(), &chief).unwrap();
+        let p_ric_pos = roe_covariance_to_ric_position(&p_roe, &nominal_roe(), &chief).unwrap();
 
         // Diagonal elements should dominate off-diagonal elements
         for i in 0..3 {
@@ -460,13 +354,13 @@ mod tests {
         let nav = NavigationAccuracy::default();
 
         // RIC → ROE
-        let p_roe = ric_accuracy_to_roe_covariance(&nav, &chief).unwrap();
+        let p_roe = ric_accuracy_to_roe_covariance(&nav, &nominal_roe(), &chief).unwrap();
 
         // ROE → propagate(τ=0) → ROE (should be identity operation)
         let p_roe_prop = propagate_covariance(&p_roe, &chief, 0.0).unwrap();
 
         // ROE → RIC position
-        let p_ric_pos = roe_covariance_to_ric_position(&p_roe_prop, &chief).unwrap();
+        let p_ric_pos = roe_covariance_to_ric_position(&p_roe_prop, &nominal_roe(), &chief).unwrap();
 
         // Original RIC position variances (sigma²)
         let expected_var = nav.position_sigma_ric_km[0] * nav.position_sigma_ric_km[0];
@@ -490,7 +384,7 @@ mod tests {
         let dv = Vector3::new(1e-4, 2e-4, 0.0); // small maneuver
 
         let p_post =
-            update_covariance_at_maneuver(&p_pre, &uncertainty, &dv, &chief).unwrap();
+            update_covariance_at_maneuver(&p_pre, &uncertainty, &dv, &nominal_roe(), &chief).unwrap();
 
         assert!(
             p_post.trace() > p_pre.trace(),
@@ -541,7 +435,8 @@ mod tests {
         use crate::mission::config::MissionConfig;
         use crate::mission::types::Waypoint;
         use crate::propagation::covariance::types::MissionCovarianceReport;
-        use crate::types::{DepartureState, QuasiNonsingularROE};
+        use crate::propagation::propagator::PropagationModel;
+        use crate::types::DepartureState;
 
         let chief = iss_like_elements();
         let propagator = PropagationModel::J2Stm;
@@ -564,7 +459,7 @@ mod tests {
             .expect("single waypoint mission should succeed");
 
         let nav = NavigationAccuracy::default();
-        let p0 = ric_accuracy_to_roe_covariance(&nav, &chief).unwrap();
+        let p0 = ric_accuracy_to_roe_covariance(&nav, &nominal_roe(), &chief).unwrap();
         let report =
             propagate_mission_covariance(&mission, &p0, &nav, None, &propagator, 10).unwrap();
 

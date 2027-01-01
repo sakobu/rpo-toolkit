@@ -34,6 +34,12 @@ pub enum FormationDesignError {
         /// Maximum achievable separation within linearization bound (km).
         achievable_km: f64,
     },
+    /// The safe geometry could not be moved onto the requested position.
+    #[error("safe geometry misses the requested position by {position_error_km:.3e} km")]
+    PositionNotReached {
+        /// Distance left to the requested RIC position (km).
+        position_error_km: f64,
+    },
     /// Chief mean elements are invalid (e.g., `a_km` <= 0, e >= 1).
     #[error(transparent)]
     InvalidChiefElements(#[from] ConversionError),
