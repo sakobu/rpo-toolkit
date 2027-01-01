@@ -233,7 +233,14 @@ fn find_brackets(range_rates: &[f64]) -> Vec<Bracket> {
         if range_rates[i].abs() < POCA_GRAZING_TOL_KM_S {
             let prev_was_grazing =
                 i > 0 && range_rates[i - 1].abs() < POCA_GRAZING_TOL_KM_S;
-            if !prev_was_grazing {
+            // Distance that was growing before, or shrinks after, makes this a
+            // farthest point or a pause rather than a closest approach.
+            let was_receding = i > 0 && range_rates[i - 1] >= POCA_GRAZING_TOL_KM_S;
+            let then_approaches = range_rates[i..]
+                .iter()
+                .find(|rate| rate.abs() >= POCA_GRAZING_TOL_KM_S)
+                .is_some_and(|rate| *rate < 0.0);
+            if !prev_was_grazing && !was_receding && !then_approaches {
                 brackets.push(Bracket::Grazing { index: i });
             }
         }
@@ -525,6 +532,25 @@ mod tests {
                 "residual {residual}: expected one grazing bracket at index 1, got {}",
                 brackets.len(),
             );
+        }
+    }
+
+    /// Range rate also vanishes at the farthest point and where an approach only
+    /// pauses. Neither is a closest approach.
+    #[test]
+    fn stationary_point_that_is_not_a_minimum_is_ignored() {
+        let rate = 1e3 * POCA_GRAZING_TOL_KM_S;
+        for rates in [
+            vec![rate, 0.0, -rate],
+            vec![rate, 0.0, 0.0, -rate],
+            vec![0.0, -rate],
+            vec![-rate, 0.0, -rate],
+            vec![rate, 0.0],
+        ] {
+            assert!(find_brackets(&rates).is_empty(), "{rates:?}");
+        }
+        for rates in [vec![-rate, 0.0, 0.0, rate], vec![0.0, rate], vec![0.0, 0.0]] {
+            assert_eq!(find_brackets(&rates).len(), 1, "{rates:?}");
         }
     }
 
