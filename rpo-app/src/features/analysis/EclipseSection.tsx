@@ -15,7 +15,7 @@ export function EclipseSection({ eclipse }: Props) {
 
   if (eclipse.status === 'err') {
     return (
-      <AnalysisSection title="eclipse" headline="unavailable" headlineColor="text-signal-hold">
+      <AnalysisSection title="Time in shadow" headline="Unavailable" level="warn">
         <Note>{eclipse.message}</Note>
       </AnalysisSection>
     );
@@ -23,16 +23,16 @@ export function EclipseSection({ eclipse }: Props) {
   const { summary } = eclipse.value;
   return (
     <AnalysisSection
-      title="eclipse"
-      headline={`${formatPercent(summary.time_in_shadow_fraction)} in shadow`}
+      title="Time in shadow"
+      headline={formatPercent(summary.time_in_shadow_fraction)}
     >
-      <OverlayToggle label="deputy shadow on path" shown={showShadow} onToggle={toggleShadow} />
-      <KV k="shadow passes" v={String(summary.intervals.length)} />
-      <KV k="total" v={formatDurationShort(summary.total_shadow_duration_s)} />
-      <KV k="longest" v={formatDurationShort(summary.max_shadow_duration_s)} />
+      <OverlayToggle label="Deputy shadow on path" shown={showShadow} onToggle={toggleShadow} />
+      <KV k="Shadow passes" v={String(summary.intervals.length)} />
+      <KV k="Total" v={formatDurationShort(summary.total_shadow_duration_s)} />
+      <KV k="Longest" v={formatDurationShort(summary.max_shadow_duration_s)} />
       <div className="flex items-center justify-between">
-        <Note>times are for the chief.</Note>
-        <InlineActionButton label="open timeline" onClick={openTimeline} />
+        <Note>Times are for the chief.</Note>
+        <InlineActionButton label="Open timeline" onClick={openTimeline} />
       </div>
     </AnalysisSection>
   );

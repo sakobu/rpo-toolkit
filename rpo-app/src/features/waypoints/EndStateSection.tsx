@@ -21,13 +21,13 @@ export function EndStateSection({ mission }: { mission: WaypointMission }) {
   if (last === undefined) return null;
   return (
     <AnalysisSection
-      title="end state"
+      title="End state"
       headline={`${formatDistanceKm(vectorMag(last.to_position_ric_km))} out`}
     >
       <div className="flex gap-0.5 text-xs">
         {FRAMES.map((f) => (
           <SegControl key={f} active={f === frame} onClick={() => setFrame(f)}>
-            {f}
+            {f.toUpperCase()}
           </SegControl>
         ))}
       </div>

@@ -73,10 +73,10 @@ function plannedBurns({ mission }: MissionAnalysis, starts: readonly number[]): 
     const departure = burns[i]?.departure ?? 0;
     const dvKmS = arrival + departure;
     if (dvKmS === 0) return [];
-    const text = i === 0 ? 'start' : `wp${i}`;
+    const text = i === 0 ? 'Start' : `WP${i}`;
     const parts = [
-      ...(arrival > 0 ? [`arrive ${formatDvKmS(arrival)}`] : []),
-      ...(departure > 0 ? [`depart ${formatDvKmS(departure)}`] : []),
+      ...(arrival > 0 ? [`Arrive ${formatDvKmS(arrival)}`] : []),
+      ...(departure > 0 ? [`Depart ${formatDvKmS(departure)}`] : []),
     ];
     return [
       {
@@ -101,10 +101,10 @@ function avoidanceBurns({ avoidance, mission }: MissionAnalysis): Burn[] {
       key: `avoid-${m.leg_index}`,
       atS,
       dvKmS: m.fuel_cost_km_s,
-      text: 'suggested avoid',
+      text: 'Suggested avoid',
       edge: 'top',
       color: 'bg-signal-go',
-      title: `suggested avoidance on leg ${m.leg_index + 1}, ${formatDvKmS(m.fuel_cost_km_s)}, ${at(atS)}`,
+      title: `Suggested avoidance on leg ${m.leg_index + 1}, ${formatDvKmS(m.fuel_cost_km_s)}, ${at(atS)}`,
     };
   });
 }
@@ -114,7 +114,7 @@ function maneuverRow(analysis: MissionAnalysis, starts: readonly number[]): Time
   const largest = Math.max(...burns.map((b) => b.dvKmS));
   return {
     id: 'maneuvers',
-    label: 'maneuvers',
+    label: 'Maneuvers',
     kind: 'ticks',
     ticks: burns.map(({ dvKmS, ...tick }) => ({
       ...tick,
@@ -125,14 +125,14 @@ function maneuverRow(analysis: MissionAnalysis, starts: readonly number[]): Time
 
 const legRow = ({ mission }: MissionAnalysis, starts: readonly number[]): TimelineRow => ({
   id: 'legs',
-  label: 'legs',
+  label: 'Legs',
   kind: 'bars',
   bars: mission.legs.map((leg, i) => ({
     key: `leg-${i}`,
     startS: starts[i],
     endS: starts[i] + leg.tof_s,
     color: 'bg-viz-analytical/25',
-    title: `leg ${i + 1}, ${formatDurationShort(leg.tof_s)}, ${isHold(leg) ? 'hold' : 'transit'} at wp${i + 1}, ${formatDvKmS(leg.total_dv_km_s)}`,
+    title: `Leg ${i + 1}, ${formatDurationShort(leg.tof_s)}, ${isHold(leg) ? 'hold' : 'transit'} at WP${i + 1}, ${formatDvKmS(leg.total_dv_km_s)}`,
     text: `${formatDurationShort(leg.tof_s)}, ${isHold(leg) ? 'hold' : 'transit'}`,
   })),
 });
@@ -155,12 +155,12 @@ const separationRow = (
   starts: readonly number[],
 ): TimelineRow => ({
   id: 'separation',
-  label: 'separation',
+  label: 'Separation',
   kind: 'profile',
   segments: mission.legs.map((leg, i) =>
     leg.trajectory.map((s) => [starts[i] + s.elapsed_s, vectorMag(s.ric.position_ric_km)] as const),
   ),
-  threshold: { value: keepOutKm, label: 'keep-out' },
+  threshold: { value: keepOutKm, label: 'Keep-out' },
   markers: approaches.flatMap((a, i) => {
     if (a === null) return [];
     const atS = starts[i] + a.elapsedS;
@@ -169,7 +169,7 @@ const separationRow = (
         key: `closest-${i}`,
         atS,
         value: a.distanceKm,
-        title: `leg ${i + 1} closest, ${formatDistanceKm(a.distanceKm)}, ${at(atS)}`,
+        title: `Leg ${i + 1} closest, ${formatDistanceKm(a.distanceKm)}, ${at(atS)}`,
       },
     ];
   }),
@@ -187,7 +187,7 @@ function eiRows({ transit }: MissionAnalysis, starts: readonly number[]): Timeli
       segments: legs.flatMap((leg, i) =>
         leg ? [leg.profile.map((p) => [starts[i] + p.elapsed_s, p.ei_separation_km] as const)] : [],
       ),
-      threshold: { value: minSeparationKm, label: 'minimum' },
+      threshold: { value: minSeparationKm, label: 'Minimum' },
       markers: [],
       format: formatDistanceKm,
     },
@@ -202,8 +202,8 @@ export function timelineRows(analysis: MissionAnalysis): TimelineRow[] {
     legRow(analysis, starts),
     ...(eclipse.status === 'ok'
       ? [
-          shadowRow('chief-eclipse', 'chief eclipse', eclipse.value.bands.chief),
-          shadowRow('deputy-eclipse', 'deputy eclipse', eclipse.value.bands.deputy),
+          shadowRow('chief-eclipse', 'Chief eclipse', eclipse.value.bands.chief),
+          shadowRow('deputy-eclipse', 'Deputy eclipse', eclipse.value.bands.deputy),
         ]
       : []),
     separationRow(analysis, starts),

@@ -11,10 +11,10 @@ const EPOCH_RE =
 
 const epochField = S.required(
   S.chain(
-    S.string('epoch must be a string'),
+    S.string('Epoch must be a string'),
     S.transform<string, string>((s) => s.trim().replaceAll(/\s+/g, ' ')),
-    S.nonEmpty('epoch is required'),
-    S.pattern(EPOCH_RE, 'epoch must look like 2024-01-01T00:00:00 UTC'),
+    S.nonEmpty('Epoch is required'),
+    S.pattern(EPOCH_RE, 'Epoch must look like 2024-01-01T00:00:00 UTC'),
   ),
 );
 

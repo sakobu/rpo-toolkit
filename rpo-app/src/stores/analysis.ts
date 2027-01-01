@@ -96,7 +96,7 @@ const toComputed = <T>(result: Result<T, WasmError>): Computed<T> =>
 
 const POCA_UNAVAILABLE: WasmError = {
   code: 'avoidance',
-  message: 'closest approach could not be computed for this plan',
+  message: 'Closest approach could not be computed for this plan',
 };
 
 function deriveAnalysis(

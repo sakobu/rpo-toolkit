@@ -25,7 +25,7 @@ export function SegControl({
       type="button"
       disabled={disabled}
       onClick={withBlur(onClick)}
-      className={`duration-fast rounded-xs border px-2 py-0.5 font-mono tracking-wider uppercase transition-colors ease-out ${
+      className={`duration-fast rounded-xs border px-2 py-0.5 transition-colors ease-out ${
         disabled ? 'cursor-not-allowed' : 'cursor-pointer'
       } ${active ? activeStyle : idleStyle}`}
     >

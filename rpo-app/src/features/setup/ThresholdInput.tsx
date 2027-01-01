@@ -7,7 +7,6 @@ import { proximityConfigSchema, ROE_THRESHOLD_MIN } from '@/features/setup/proxi
 import { selectProximityConfig, usePlanner } from '@/stores/planner';
 import { FieldErrorContext } from '@/ui/FieldErrorContext';
 import { Input } from '@/ui/Input';
-import { Notation } from '@/ui/Notation';
 import { getEngineConstants } from '@/wasm/constants';
 
 export function ThresholdInput() {
@@ -38,7 +37,7 @@ export function ThresholdInput() {
         setError(undefined);
       },
       err: (errors) => {
-        setError(errors[0]?.message ?? 'invalid threshold');
+        setError(errors[0]?.message ?? 'Invalid threshold');
       },
     });
   };
@@ -46,11 +45,8 @@ export function ThresholdInput() {
   return (
     <div className="flex flex-col gap-1">
       <div className="flex flex-wrap items-baseline gap-3">
-        <label
-          htmlFor="roe-threshold"
-          className="text-xs font-medium tracking-wide text-text-muted uppercase"
-        >
-          <Notation>δr/r threshold</Notation>
+        <label htmlFor="roe-threshold" className="text-xs text-text-muted">
+          δr/r threshold
         </label>
         <FieldErrorContext value={error}>
           <Input

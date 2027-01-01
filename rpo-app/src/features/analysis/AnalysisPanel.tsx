@@ -11,7 +11,7 @@ export function AnalysisPanel() {
   const analysis = useAnalysis((s) => s.analysis);
   if (analysis === null) return null;
   return (
-    <section aria-label="plan analysis" className="flex flex-col gap-1.5">
+    <section aria-label="Plan analysis" className="flex flex-col gap-1.5">
       <ApproachSection approaches={analysis.approaches} keepOutKm={analysis.keepOutKm} />
       <MissedBurnSection missedBurns={analysis.missedBurns} keepOutKm={analysis.keepOutKm} />
       <AvoidanceSection

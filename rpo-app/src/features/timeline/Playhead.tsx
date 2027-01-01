@@ -25,7 +25,7 @@ export function PlayheadSlider({ totalS }: { totalS: number }) {
       onChange={(e) => seek(e.currentTarget.valueAsNumber)}
       // Hotkeys are ignored while an input has focus.
       onPointerUp={(e) => e.currentTarget.blur()}
-      aria-label="mission time"
+      aria-label="Mission time"
       aria-valuetext={`T+ ${formatClock(atS)}`}
       className={SLIDER_CLASS}
     />

@@ -32,11 +32,10 @@ import { selectProximityConfig, selectTransferSubSurface, usePlanner } from '@/s
 import { STEP_PATHS } from '@/stores/steps';
 import { ActionButton } from '@/ui/ActionButton';
 import { Callout } from '@/ui/Callout';
-import { Caps } from '@/ui/Caps';
 import { FieldErrorContext } from '@/ui/FieldErrorContext';
 import { FormField } from '@/ui/FormField';
 import { Input } from '@/ui/Input';
-import { Notation } from '@/ui/Notation';
+import { Label } from '@/ui/Label';
 import { SegControl } from '@/ui/SegControl';
 import { Slider } from '@/ui/Slider';
 import { formatDurationShort } from '@/utils/format';
@@ -93,7 +92,7 @@ export function TransferPanel() {
     if (!formIsValid) return { kind: 'idle' };
 
     if (chiefState.status !== 'loaded' || deputyState.status !== 'loaded') {
-      return { kind: 'error', message: 'chief and deputy must be loaded' };
+      return { kind: 'error', message: 'Chief and deputy must be loaded' };
     }
 
     const lambertConfig: LambertConfig = {
@@ -174,15 +173,13 @@ export function TransferPanel() {
       {form.values.perch_mode === 'custom' ? (
         <div className="flex flex-col gap-1.5">
           <div className="flex items-center justify-between">
-            <Caps>
-              <Notation>custom roe (δα · dimensionless)</Notation>
-            </Caps>
+            <Label>custom roe (δα · dimensionless)</Label>
           </div>
           <div className="grid grid-cols-3 gap-1.5">
             {QNS_COMPONENTS.map((c) => (
               <FormField
                 key={c}
-                label={<Notation>{QNS_LABELS[c]}</Notation>}
+                label={QNS_LABELS[c]}
                 name={`perch_${c}` as const}
                 form={form}
                 idPrefix="lambert"
@@ -200,7 +197,7 @@ export function TransferPanel() {
       ) : (
         <FieldErrorContext value={form.getFieldError('perch_offset_km')}>
           <Slider
-            label={`offset (${form.values.perch_mode === 'v_bar' ? 'along-track' : 'radial'})`}
+            label={`Offset (${form.values.perch_mode === 'v_bar' ? 'along-track' : 'radial'})`}
             readout={`${form.values.perch_offset_km.toFixed(1)} km`}
             min={PERCH_OFFSET_MIN_KM}
             max={PERCH_OFFSET_MAX_KM}
@@ -212,7 +209,7 @@ export function TransferPanel() {
 
       <FieldErrorContext value={form.getFieldError('lambert_tof_s')}>
         <Slider
-          label="lambert tof"
+          label="Flight time"
           readout={formatDurationShort(form.values.lambert_tof_s)}
           min={LAMBERT_TOF_MIN_S}
           max={LAMBERT_TOF_MAX_S}
@@ -240,7 +237,7 @@ export function TransferPanel() {
 
       <FieldErrorContext value={form.getFieldError('revolutions')}>
         <Slider
-          label="revolutions"
+          label="Revolutions"
           readout={`${form.values.revolutions} rev`}
           min={REVOLUTIONS_MIN}
           max={REVOLUTIONS_MAX}
@@ -253,8 +250,8 @@ export function TransferPanel() {
       {lambertError !== null ? (
         <Callout tone="abort">
           <div className="flex flex-col gap-1">
-            <span className="tracking-wider uppercase">transfer unavailable</span>
-            <span className="text-xs lowercase">{lambertError}</span>
+            <span className="font-semibold">Transfer unavailable</span>
+            <span className="text-xs">{lambertError}</span>
           </div>
         </Callout>
       ) : null}

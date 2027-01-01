@@ -1,6 +1,6 @@
 import { type PointerEvent, useState } from 'react';
 
-import { Caps } from '@/ui/Caps';
+import { Label } from '@/ui/Label';
 
 export type LinePoint = readonly [x: number, y: number];
 export type LineSeries = { label: string; color: string; points: readonly LinePoint[] };
@@ -50,7 +50,7 @@ export function LineChart({ title, series, markers = [], formatX, formatY }: Pro
   return (
     <figure className="flex flex-col gap-1">
       <figcaption className="flex items-baseline justify-between">
-        <Caps>{title}</Caps>
+        <Label>{title}</Label>
         <span className="font-mono text-xs text-text-dim">
           {hoverX === null ? `max ${formatY(yMax)}` : `T+ ${formatX(hoverX)}`}
         </span>

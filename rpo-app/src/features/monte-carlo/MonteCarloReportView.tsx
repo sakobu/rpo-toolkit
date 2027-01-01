@@ -1,7 +1,7 @@
 import type { DispersionEnvelope, MonteCarloReport, PercentileStats, SafetyConfig } from 'rpo-wasm';
 
-import { Caps } from '@/ui/Caps';
 import { KV } from '@/ui/KV';
+import { Label } from '@/ui/Label';
 import { LineChart, type LinePoint } from '@/ui/LineChart';
 import { StatTable } from '@/ui/StatTable';
 import {
@@ -19,9 +19,9 @@ const AXES: readonly {
   color: string;
   read: (e: DispersionEnvelope) => PercentileStats;
 }[] = [
-  { label: 'radial', color: 'var(--color-viz-radial)', read: (e) => e.radial_km },
-  { label: 'in-track', color: 'var(--color-viz-in-track)', read: (e) => e.in_track_km },
-  { label: 'cross-track', color: 'var(--color-viz-cross-track)', read: (e) => e.cross_track_km },
+  { label: 'Radial', color: 'var(--color-viz-radial)', read: (e) => e.radial_km },
+  { label: 'In-track', color: 'var(--color-viz-in-track)', read: (e) => e.in_track_km },
+  { label: 'Cross-track', color: 'var(--color-viz-cross-track)', read: (e) => e.cross_track_km },
 ];
 
 /// Share of the mission the spread chart must reach before it counts as whole.
@@ -54,30 +54,30 @@ export function MonteCarloReportView({ report, limits, missionDurationS }: Props
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-col gap-1 rounded-xs border border-border bg-surface-2 px-2 py-1.5">
-        <Caps>
+        <Label>
           {MC_MODE_LABELS[config.mode]} · {config.num_samples} samples
-        </Caps>
+        </Label>
         <KV
-          k="within 100 m of chief"
-          v={hasSafety ? formatPercent(stats.collision_probability) : 'not evaluated'}
+          k="Within 100 m of chief"
+          v={hasSafety ? formatPercent(stats.collision_probability) : 'Not evaluated'}
           color={hasSafety ? alertColor(stats.collision_probability) : 'text-text-dim'}
         />
         <KV
-          k="keep-out violations"
-          v={hasSafety && limits ? formatPercent(stats.keepout_violation_rate) : 'no limit set'}
+          k="Keep-out violations"
+          v={hasSafety && limits ? formatPercent(stats.keepout_violation_rate) : 'No limit set'}
           color={hasSafety && limits ? alertColor(stats.keepout_violation_rate) : 'text-text-dim'}
         />
-        <KV k="converged" v={formatPercent(stats.convergence_rate)} />
+        <KV k="Converged" v={formatPercent(stats.convergence_rate)} />
         <KV
-          k="failed samples"
+          k="Failed samples"
           v={`${report.num_failures} / ${config.num_samples}`}
           color={alertColor(report.num_failures)}
         />
-        <KV k="nominal Δv" v={formatDvKmS(report.nominal_dv_km_s)} />
-        <KV k="run time" v={formatDurationShort(report.elapsed_wall_s)} />
+        <KV k="Nominal Δv" v={formatDvKmS(report.nominal_dv_km_s)} />
+        <KV k="Run time" v={formatDurationShort(report.elapsed_wall_s)} />
       </div>
       <LineChart
-        title="spread (1 sigma)"
+        title="Spread (1 sigma)"
         series={AXES.map(({ label, color, read }) => ({
           label,
           color,
@@ -93,35 +93,35 @@ export function MonteCarloReportView({ report, limits, missionDurationS }: Props
         </span>
       ) : null}
       <StatTable
-        caption="ensemble percentiles"
+        caption="Ensemble percentiles"
         columns={PERCENTILE_COLUMNS}
         rows={[
-          percentileRow('total Δv', stats.total_dv_km_s, formatDvKmS),
+          percentileRow('Total Δv', stats.total_dv_km_s, formatDvKmS),
           ...(hasSafety
             ? [
-                percentileRow('min 3D', stats.min_3d_distance_km, formatDistanceKm),
-                percentileRow('min R/C', stats.min_rc_distance_km, formatDistanceKm),
-                percentileRow('min e/i', stats.min_ei_separation_km, formatDistanceKm),
+                percentileRow('Min 3D', stats.min_3d_distance_km, formatDistanceKm),
+                percentileRow('Min R/C', stats.min_rc_distance_km, formatDistanceKm),
+                percentileRow('Min e/i', stats.min_ei_separation_km, formatDistanceKm),
               ]
             : []),
         ]}
       />
       <StatTable
-        caption="waypoint miss distance"
+        caption="Waypoint miss distance"
         columns={PERCENTILE_COLUMNS}
         rows={stats.waypoint_miss_km.map((miss, i) =>
-          percentileRow(`wp ${i + 1}`, miss, formatDistanceKm),
+          percentileRow(`WP ${i + 1}`, miss, formatDistanceKm),
         )}
       />
       {crossCheck ? (
         <div className="flex flex-col gap-1 rounded-xs border border-border bg-surface-2 px-2 py-1.5">
-          <Caps>covariance cross-check</Caps>
-          <KV k="inside 3 sigma at end" v={formatPercent(crossCheck.terminal_3sigma_containment)} />
+          <Label>Covariance cross-check</Label>
+          <KV k="Inside 3 sigma at end" v={formatPercent(crossCheck.terminal_3sigma_containment)} />
           <KV
-            k="ratio (R I C)"
+            k="Ratio (R I C)"
             v={crossCheck.sigma_ratio_ric.map((r) => formatNumber(r)).join('  ')}
           />
-          <KV k="closest approach (sigma)" v={formatNumber(crossCheck.min_mahalanobis_distance)} />
+          <KV k="Closest approach (sigma)" v={formatNumber(crossCheck.min_mahalanobis_distance)} />
         </div>
       ) : null}
     </div>

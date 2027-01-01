@@ -13,7 +13,7 @@ import { type StateVectorInput, stateVectorSchema } from '@/domain/stateVector';
 export function loadStateVectorFromFile(file: File): Promise<Result<StateVectorInput, string>> {
   return pipeAsync(
     fromPromise(file.text()),
-    mapErrWith((msg) => `could not read file: ${msg}`),
+    mapErrWith((msg) => `Could not read file: ${msg}`),
     flatMapWith(parseJson),
     flatMapWith(validateStateVector),
   );
@@ -22,7 +22,7 @@ export function loadStateVectorFromFile(file: File): Promise<Result<StateVectorI
 function parseJson(text: string): Result<unknown, string> {
   return pipe(
     fromTry(() => JSON.parse(text)),
-    mapErrWith((msg) => `invalid JSON: ${msg}`),
+    mapErrWith((msg) => `Invalid JSON: ${msg}`),
   );
 }
 
@@ -32,7 +32,7 @@ function validateStateVector(value: unknown): Result<StateVectorInput, string> {
 
 function formatValidationErrors(errors: ValidationError[]): string {
   const first = errors[0];
-  if (!first) return 'invalid state vector';
+  if (!first) return 'Invalid state vector';
   const path = first.path.length > 0 ? `${first.path.join('.')}: ` : '';
   return `${path}${first.message}`;
 }

@@ -39,9 +39,7 @@ export function SafeAlternativeCard({ waypoint, name, leg, requirements, onChang
 
   if (typeof alternative === 'string') {
     return (
-      <span className="font-mono text-xs text-text-dim lowercase">
-        {`no safe alternative here. ${alternative}`}
-      </span>
+      <span className="text-xs text-text-dim">{`No safe alternative here. ${alternative}`}</span>
     );
   }
 
@@ -50,7 +48,7 @@ export function SafeAlternativeCard({ waypoint, name, leg, requirements, onChang
   const accepted = isSafeArrival(waypoint.arrival);
   const planned = (
     <KV
-      k="passive separation"
+      k="Passive separation"
       v={formatDistanceKm(plannedEiKm)}
       color={met ? 'text-signal-go' : 'text-signal-hold'}
     />
@@ -62,9 +60,9 @@ export function SafeAlternativeCard({ waypoint, name, leg, requirements, onChang
         {planned}
         {accepted ? (
           <div className="flex items-center justify-between">
-            <span className="font-mono text-xs text-text-dim">safe arrival accepted</span>
+            <span className="text-xs text-text-dim">Safe arrival accepted</span>
             <InlineActionButton
-              label="undo"
+              label="Undo"
               onClick={() => onChange({ arrival: 'transit' })}
               aria-label={`undo safe arrival for ${name}`}
             />
@@ -79,8 +77,8 @@ export function SafeAlternativeCard({ waypoint, name, leg, requirements, onChang
     return (
       <div className="flex flex-col gap-1 border-t border-border pt-1.5">
         {planned}
-        <span className="font-mono text-xs leading-relaxed text-text-dim">
-          a hold fixes the arrival velocity. switch to transit for a safe alternative.
+        <span className="text-xs leading-relaxed text-text-dim">
+          A hold fixes the arrival velocity. Switch to transit for a safe alternative.
         </span>
       </div>
     );
@@ -92,7 +90,7 @@ export function SafeAlternativeCard({ waypoint, name, leg, requirements, onChang
         {planned}
         <div className="flex justify-end">
           <InlineActionButton
-            label="show safe alternative"
+            label="Show safe alternative"
             onClick={() => onChange({ alternative_dismissed: false })}
             aria-label={`show safe alternative for ${name}`}
           />
@@ -106,24 +104,22 @@ export function SafeAlternativeCard({ waypoint, name, leg, requirements, onChang
       aria-label={`safe alternative for ${name}`}
       className="flex flex-col gap-1 rounded-xs border border-signal-hold/40 px-2 py-1.5"
     >
-      <span className="font-mono text-xs tracking-wider text-signal-hold uppercase">
-        safe alternative
-      </span>
+      <span className="text-xs font-semibold text-signal-hold">Safe alternative</span>
       {planned}
-      <KV k="safe arrival" v={formatDistanceKm(safeEiKm)} color="text-signal-go" />
-      <KV k="alignment" v={ALIGNMENT_LABELS[alignment].toLowerCase()} />
+      <KV k="Safe arrival" v={formatDistanceKm(safeEiKm)} color="text-signal-go" />
+      <KV k="Alignment" v={ALIGNMENT_LABELS[alignment].toLowerCase()} />
       <KV k="δroe norm" v={perturbationNorm.toExponential(1)} />
-      <span className="font-mono text-xs leading-relaxed text-text-dim">
-        same position, different arrival velocity. later legs replan.
+      <span className="text-xs leading-relaxed text-text-dim">
+        Same position, different arrival velocity. Later legs replan.
       </span>
       <div className="flex justify-end gap-1">
         <InlineActionButton
-          label="dismiss"
+          label="Dismiss"
           onClick={() => onChange({ alternative_dismissed: true })}
           aria-label={`dismiss safe alternative for ${name}`}
         />
         <InlineActionButton
-          label="accept"
+          label="Accept"
           onClick={() => onChange({ arrival: { safe_velocity_ric_km_s: velocityRicKmS } })}
           aria-label={`accept safe alternative for ${name}`}
         />

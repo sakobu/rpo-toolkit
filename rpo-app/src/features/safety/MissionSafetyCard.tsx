@@ -2,7 +2,7 @@ import { useMemo } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 
 import { usePlanner } from '@/stores/planner';
-import { Caps } from '@/ui/Caps';
+import { Label } from '@/ui/Label';
 import { NumberField } from '@/ui/NumberField';
 import { SegControl } from '@/ui/SegControl';
 import { Select } from '@/ui/Select';
@@ -36,38 +36,38 @@ export function MissionSafetyCard() {
 
   return (
     <section
-      aria-label="mission safety"
+      aria-label="Mission safety"
       className="flex flex-col gap-1 rounded-xs border border-border bg-surface-2 px-2 py-1.5"
     >
       <div className="flex items-center justify-between">
-        <Caps>mission safety</Caps>
-        <Caps className="w-16 px-2">km</Caps>
+        <Label>Mission safety</Label>
+        <Label className="w-16 px-2">km</Label>
       </div>
       <NumberField
         id="safety-keep-out"
-        label="keep-out"
+        label="Keep-out"
         layout="inline"
-        aria-label="keep-out distance in km"
+        aria-label="Keep-out distance in km"
         value={limits.min_distance_3d_km}
         schema={keepOutSchema}
         onCommit={(min_distance_3d_km) => setSafetyConfig({ min_distance_3d_km })}
       />
       <NumberField
         id="safety-passive-separation"
-        label="passive separation"
+        label="Passive separation"
         layout="inline"
-        aria-label="passive separation in km"
+        aria-label="Passive separation in km"
         value={limits.min_ei_separation_km}
         schema={separationSchema}
         onCommit={(min_ei_separation_km) => setSafetyConfig({ min_ei_separation_km })}
       />
       {limits.min_ei_separation_km > capKm ? (
-        <span className="font-mono text-xs text-signal-hold">
-          {`passive separation is above the ${capKm.toFixed(1)} km this orbit supports.`}
+        <span className="text-xs text-signal-hold">
+          {`Passive separation is above the ${capKm.toFixed(1)} km this orbit supports.`}
         </span>
       ) : null}
       <div className="flex items-center justify-between">
-        <Caps>formation design</Caps>
+        <Label>Formation design</Label>
         <div className="flex gap-0.5 text-xs">
           <SegControl active={!designing} onClick={() => setFormationAlignment(null)}>
             Off
@@ -85,7 +85,7 @@ export function MissionSafetyCard() {
       {requirements !== null ? (
         <div className="flex items-center justify-between">
           <label htmlFor="safety-alignment">
-            <Caps>alignment</Caps>
+            <Label>Alignment</Label>
           </label>
           <Select
             id="safety-alignment"
@@ -103,10 +103,10 @@ export function MissionSafetyCard() {
           </Select>
         </div>
       ) : null}
-      <span className="font-mono text-xs leading-relaxed text-text-dim">
+      <span className="text-xs leading-relaxed text-text-dim">
         {designing
-          ? 'keep-out blocks the plan. passive separation warns, and shapes the enriched perch and safe arrivals.'
-          : 'keep-out blocks the plan. passive separation only warns.'}
+          ? 'Keep-out blocks the plan. Passive separation warns, and shapes the enriched perch and safe arrivals.'
+          : 'Keep-out blocks the plan. Passive separation only warns.'}
       </span>
     </section>
   );

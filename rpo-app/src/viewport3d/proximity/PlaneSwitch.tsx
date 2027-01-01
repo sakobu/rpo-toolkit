@@ -12,7 +12,7 @@ export default function PlaneSwitch() {
   return (
     <div
       role="group"
-      aria-label="view plane"
+      aria-label="View plane"
       style={{ bottom: GIZMO_CLEARANCE_PX }}
       className="absolute right-4 z-30 flex w-32 justify-center gap-0.5 text-xs"
     >

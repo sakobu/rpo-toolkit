@@ -1,7 +1,7 @@
 import { type InputHTMLAttributes, type ReactNode } from 'react';
 
-import { Caps } from './Caps';
 import { useFieldError } from './FieldErrorContext';
+import { Label } from './Label';
 
 type SliderProps = Omit<InputHTMLAttributes<HTMLInputElement>, 'type'> & {
   label: ReactNode;
@@ -26,7 +26,7 @@ export function Slider({ label, readout, min, max, value, className, ...rest }: 
   return (
     <div className={`flex flex-col gap-1 ${className ?? ''}`}>
       <div className="flex items-center justify-between">
-        <Caps>{label}</Caps>
+        <Label>{label}</Label>
         <span className={`font-mono text-xs tabular-nums ${readoutColor}`}>{readout}</span>
       </div>
       <div className="relative flex h-4 items-center">
