@@ -42,6 +42,37 @@ jobs:
       - name: Docs
         run: cargo doc --workspace --no-deps
 
+  # Runs every test marked #[ignore]: the nyx full-physics checks and the long
+  # Lambert sweeps. Separate from `check` because it downloads orbital data, so
+  # an outage there cannot be mistaken for a broken build.
+  full-physics:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+
+      # Reuses the debug build saved by `check` and saves nothing itself.
+      - uses: actions/cache/restore@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-cargo-
+
+      # The anise version in Cargo.lock decides which files are needed. anise
+      # checks their checksums and always downloads the Earth orientation file,
+      # which has none because it changes daily.
+      - uses: actions/cache@v5
+        with:
+          path: ~/.local/share/nyx-space/anise
+          key: anise-kernels-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: anise-kernels-
+
+      - name: Test
+        run: cargo test --workspace --tests --no-fail-fast -- --ignored
+
   web:
     runs-on: ubuntu-latest
     env:
