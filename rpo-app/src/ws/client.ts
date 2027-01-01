@@ -5,6 +5,7 @@ import { useConnection } from '@/ws/connection';
 import {
   type CancelMsg,
   type ClientMessage,
+  type ProgressMsg,
   type ResponseForRequest,
   type ServerError,
   type ServerMessage,
@@ -36,6 +37,11 @@ type RequestKind = Exclude<ClientMessage, CancelMsg>;
 // without a second cast.
 type Pending = {
   resolve: (r: Result<unknown, ServerError>) => void;
+  onProgress?: (msg: ProgressMsg) => void;
+};
+
+type SendOptions = {
+  onProgress?: (msg: ProgressMsg) => void;
 };
 
 // ─── Module-level singleton state ──────────────────────────────────────────
@@ -91,6 +97,7 @@ export function disconnect(): void {
 
 export function send<TReq extends RequestKind>(
   msg: TReq,
+  { onProgress }: SendOptions = {},
 ): Promise<Result<ResponseForRequest<TReq>, ServerError>> {
   if (!socket || socket.readyState !== WebSocket.OPEN) {
     return Promise.resolve(
@@ -105,7 +112,12 @@ export function send<TReq extends RequestKind>(
     // The narrow from `Result<unknown, ...>` to the call-site's response type
     // is valid because dispatch keys off `msg.request_id`, which only this
     // send() produced.
+    //
+    // The server only heartbeats while a job is active, so an idle connection
+    // looks stale. Restart the clock when going from idle to busy.
+    if (inFlight.size === 0) markAlive();
     inFlight.set(msg.request_id, {
+      onProgress,
       resolve: (r) => resolve(r as Result<ResponseForRequest<TReq>, ServerError>),
     });
     try {
@@ -113,6 +125,7 @@ export function send<TReq extends RequestKind>(
       updateBusyCount();
     } catch (e) {
       inFlight.delete(msg.request_id);
+      updateBusyCount();
       resolve(
         err({
           code: 'connection_lost',
@@ -229,12 +242,12 @@ function handleFrame(raw: string): void {
 function dispatch(msg: ServerMessage): void {
   switch (msg.type) {
     case 'heartbeat': {
-      lastHeartbeatAt = Date.now();
-      useConnection.getState().setHeartbeatWarning(false);
+      markAlive();
       return;
     }
     case 'progress': {
-      // Phase 2 has no UI for progress; schema is validated so Phase 5+ can wire.
+      markAlive();
+      inFlight.get(msg.request_id)?.onProgress?.(msg);
       return;
     }
     case 'error': {
@@ -255,12 +268,27 @@ function dispatch(msg: ServerMessage): void {
     }
     case 'drag_result':
     case 'validation_result':
-    case 'monte_carlo_result':
-    case 'cancelled': {
+    case 'monte_carlo_result': {
       const pending = inFlight.get(msg.request_id);
       if (!pending) return;
       inFlight.delete(msg.request_id);
       pending.resolve(ok(msg));
+      updateBusyCount();
+      return;
+    }
+    case 'cancelled': {
+      // Settles the cancelled request, whose caller is typed to receive its own
+      // result message on ok. Cancellation therefore has to travel as an err.
+      const pending = inFlight.get(msg.request_id);
+      if (!pending) return;
+      inFlight.delete(msg.request_id);
+      pending.resolve(
+        err({
+          request_id: msg.request_id,
+          code: 'cancelled',
+          message: 'Operation cancelled',
+        }),
+      );
       updateBusyCount();
       return;
     }
@@ -295,6 +323,12 @@ function updateBusyCount(): void {
 }
 
 // ─── Heartbeat watchdog ────────────────────────────────────────────────────
+
+function markAlive(): void {
+  lastHeartbeatAt = Date.now();
+  const { heartbeatWarning, setHeartbeatWarning } = useConnection.getState();
+  if (heartbeatWarning) setHeartbeatWarning(false);
+}
 
 function startHeartbeatWatchdog(): void {
   if (heartbeatTimer !== null) return;
