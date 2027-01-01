@@ -19,7 +19,9 @@
 //! A = mu^2 J2 R^2 / (2 G^3),   s = sin i,   u = true argument of latitude
 //! ```
 //!
-//! which solves `n dW/dl = H1 - <H1>` for the J2 potential `H1`. Because the
+//! which solves `n dW/dl = H1 - <H1>` for the J2 potential `H1`. This is
+//! Brouwer's determining function with the sign reversed, `W = -S1` (Eq. 15),
+//! with `k2 = J2 R^2 / 2`, `2g + f = 2u - f` and `2g + 3f = 2u + f`. Because the
 //! transformation is canonical it can be evaluated in any canonical variables.
 //! Position and velocity are used here, so that
 //!
@@ -37,7 +39,8 @@
 //! - First order in J2. What is left is of order `J2^2`: meters of mean
 //!   semi-major axis for one spacecraft, and below a millimeter for the
 //!   difference between two spacecraft a few kilometers apart.
-//! - Only short-period terms are removed. Mean elements keep the long-period
+//! - Only short-period terms are removed: these are Brouwer's primed variables
+//!   (Sec. 3), not the double-primed ones. Mean elements keep the long-period
 //!   motion, so there is no singularity at the critical inclination.
 //! - J2 is the only perturbation, symmetric about the J2000 `+Z` axis.
 //! - Any bound orbit that stays clear of Earth's center.
@@ -45,7 +48,8 @@
 //! # References
 //!
 //! - Brouwer, "Solution of the Problem of Artificial Satellite Theory Without
-//!   Drag", *Astronomical Journal* 64 (1959), short-period generating function
+//!   Drag", *Astronomical Journal* 64 (1959): Eq. 15, determining function;
+//!   Eqs. 17 to 22, short-period terms of the elements
 //! - Koenig, Guffanti, D'Amico, JGCD 2017, for the mean-element STMs this feeds
 
 use hifitime::Epoch;
@@ -277,6 +281,13 @@ mod tests {
     const GRADIENT_POSITION_STEP_KM: f64 = 1.0;
     /// Velocity step of the central differences (km/s), about 1e-4 of the speed.
     const GRADIENT_VELOCITY_STEP_KM_S: f64 = 1e-3;
+    /// Part of the shift applied on either side to isolate its first-order effect
+    /// (dimensionless). Leaves a truncation error of about 1e-10.
+    const SHIFT_FRACTION: f64 = 1e-3;
+    /// Agreement with Brouwer's printed terms, relative to `L` or in radians. The
+    /// terms themselves are of order 1e-3; rounding of the elements divided by
+    /// `SHIFT_FRACTION` leaves about 1e-11.
+    const BROUWER_TERM_TOL: f64 = 1e-9;
     /// Largest ratio of the swing left in the mean semi-major axis to the swing
     /// of the osculating one. Expected to be of order J2 times a small factor.
     const RESIDUAL_SWING_RATIO: f64 = 5e-3;
@@ -372,6 +383,95 @@ mod tests {
                 let velocity_error = (shift.velocity_eci_km_s + by_position).norm() / by_position.norm();
                 assert!(position_error < GRADIENT_RELATIVE_TOL, "{mean:?}: {position_error:e}");
                 assert!(velocity_error < GRADIENT_RELATIVE_TOL, "{mean:?}: {velocity_error:e}");
+            }
+        }
+    }
+
+    /// Delaunay variables of Brouwer Sec. 1, `[L, G, H, l, g, h]`.
+    fn delaunay(s: &StateVector) -> [f64; 6] {
+        let ke = state_to_keplerian(s).unwrap();
+        let big_l = (MU_EARTH * ke.a_km).sqrt();
+        let big_g = big_l * (1.0 - ke.e * ke.e).sqrt();
+        [big_l, big_g, big_g * ke.i_rad.cos(), ke.mean_anomaly_rad, ke.aop_rad, ke.raan_rad]
+    }
+
+    /// Short-period terms of the Delaunay variables, osculating minus primed, as
+    /// printed in Brouwer Eqs. 17 to 22. Singular at `e = 0`.
+    fn brouwer_short_period_terms(mean: &MeanElements) -> [f64; 6] {
+        let f = image_from_mean(mean).true_anomaly().unwrap();
+        let (e, l, g) = (mean.e, mean.mean_anomaly_rad, mean.aop_rad);
+        let theta2 = mean.i_rad.cos().powi(2); // H^2 / G'^2
+        let eta = (1.0 - e * e).sqrt(); // G' / L'
+        let a_r = (1.0 + e * f.cos()) / (eta * eta); // a / r
+        let k2 = 0.5 * J2 * R_EARTH * R_EARTH;
+        let gamma2 = k2 / (mean.a_km * mean.a_km);
+        let gamma2_g = gamma2 / eta.powi(4);
+        let big_l = (MU_EARTH * mean.a_km).sqrt();
+        let big_g = big_l * eta;
+
+        let big_a = -0.5 + 1.5 * theta2; // Eq. 12
+        let big_b = 1.5 - 1.5 * theta2;
+        let center = wrap_angle(f - l) + e * f.sin();
+        let sines = 0.5 * (2.0 * g + 2.0 * f).sin()
+            + e / 2.0 * (2.0 * g + f).sin()
+            + e / 6.0 * (2.0 * g + 3.0 * f).sin();
+        let cosines = (2.0 * g + 2.0 * f).cos()
+            + e * (2.0 * g + f).cos()
+            + e / 3.0 * (2.0 * g + 3.0 * f).cos();
+        let q = a_r * a_r * eta * eta + a_r;
+        let braces = big_a * (q + 1.0) * f.sin()
+            + 0.5
+                * big_b
+                * ((1.0 - q) * (2.0 * g + f).sin() + (q + 1.0 / 3.0) * (2.0 * g + 3.0 * f).sin());
+        [
+            big_l
+                * gamma2
+                * (big_a * (a_r.powi(3) - eta.powi(-3))
+                    + big_b * a_r.powi(3) * (2.0 * g + 2.0 * f).cos()),
+            big_g * gamma2_g * big_b * cosines,
+            0.0,
+            -gamma2 / (e * eta) * braces,
+            gamma2 / (e * eta * eta) * braces
+                + gamma2_g * ((-1.5 + 7.5 * theta2) * center + (4.5 - 7.5 * theta2) * sines),
+            -3.0 * gamma2_g * (center - sines) * mean.i_rad.cos(),
+        ]
+    }
+
+    /// Regression against the published solution: to first order in J2 the shift
+    /// moves every Delaunay variable by Brouwer's Eqs. 17 to 22.
+    #[test]
+    fn shift_matches_brouwer_eqs_17_to_22() {
+        // Away from e = 0 and i = 0, where the printed form is singular.
+        for orbit in [
+            koenig_table2_case3(),
+            MeanElements { e: 0.1, ..iss_like_elements() },
+            MeanElements { a_km: 15_000.0, e: 0.5, i_rad: 2.0, ..iss_like_elements() },
+        ] {
+            for k in 0..8 {
+                let mean = with_anomaly(&orbit, 0.3 + f64::from(k) * 0.7);
+                let image = keplerian_to_state(&image_from_mean(&mean), test_epoch()).unwrap();
+                let shift = short_period_shift(&image);
+                let moved = |fraction: f64| {
+                    delaunay(&StateVector {
+                        position_eci_km: image.position_eci_km + fraction * shift.position_eci_km,
+                        velocity_eci_km_s: image.velocity_eci_km_s
+                            + fraction * shift.velocity_eci_km_s,
+                        ..image
+                    })
+                };
+                let (plus, minus) = (moved(SHIFT_FRACTION), moved(-SHIFT_FRACTION));
+                let printed = brouwer_short_period_terms(&mean);
+                // Actions relative to L, angles in radians: all of order J2.
+                let action_scale = (MU_EARTH * mean.a_km).sqrt();
+                for (n, name) in ["L", "G", "H", "l", "g", "h"].iter().enumerate() {
+                    let (change, scale) = if n < 3 {
+                        (plus[n] - minus[n], action_scale)
+                    } else {
+                        (wrap_angle(plus[n] - minus[n]), 1.0)
+                    };
+                    let error = (change / (2.0 * SHIFT_FRACTION) - printed[n]).abs() / scale;
+                    assert!(error < BROUWER_TERM_TOL, "{name} at {mean:?}: {error:e}");
+                }
             }
         }
     }
