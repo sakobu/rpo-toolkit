@@ -8,9 +8,9 @@
 //! # Method
 //!
 //! Between two samples each ECI position follows the cubic Hermite polynomial
-//! that matches the flown position and velocity at both of them. The distance
-//! is scanned on a fixed number of points per span, and every local minimum of
-//! the scan is refined by golden-section search.
+//! that matches the flown position and velocity at both of them, and
+//! [`distance_search`](rpo_core::mission::distance_search) finds the smallest
+//! distance along it.
 //!
 //! ECI states are used because their velocity is the exact time derivative of
 //! their position. In RIC the frame also turns with the perturbed orbit plane,
@@ -28,6 +28,7 @@ use hifitime::Duration;
 use nalgebra::Vector3;
 
 use rpo_core::elements::eci_ric_dcm::{eci_to_ric_relative, DcmError};
+use rpo_core::mission::distance_search::{find_minimum_distance, DistanceMinimum};
 use rpo_core::mission::types::OperationalSafety;
 use rpo_core::types::StateVector;
 
@@ -42,29 +43,14 @@ const MAX_SPAN_ARC_RAD: f64 = 0.1;
 /// the chief circling for more than a hundred orbits between samples.
 const MAX_SAMPLE_MULTIPLE: u32 = 10_000;
 
-/// Scan points per span. At `MAX_SPAN_ARC_RAD` they are 0.01 rad apart, far
-/// below the scale on which relative motion can turn twice.
+/// Scan points per span, which puts them [`MAX_SCAN_ARC_RAD`] apart.
+///
+/// [`MAX_SCAN_ARC_RAD`]: rpo_core::mission::distance_search::MAX_SCAN_ARC_RAD
 const SCAN_STEPS_PER_SPAN: u32 = 10;
-
-/// Convergence tolerance of the time of a minimum, as a fraction of its span.
-/// A span is at most about 90 s in low orbit, so this is 0.1 ms. The distance
-/// error is of second order in it.
-const SPAN_FRACTION_TOL: f64 = 1.0e-6;
-
-/// Golden-section steps to shrink a whole span below [`SPAN_FRACTION_TOL`]:
-/// `ln(1e6) / ln(1.618) = 28.7`.
-const MAX_GOLDEN_STEPS: u32 = 30;
-
-/// Inverse golden ratio, `(sqrt(5) - 1) / 2`.
-const INV_GOLDEN_RATIO: f64 = 0.618_033_988_749_894_9;
 
 /// Smallest value of a distance along a trajectory and the states where it
 /// happens.
-#[derive(Debug, Clone)]
-struct Minimum {
-    distance_km: f64,
-    at: ChiefDeputySnapshot,
-}
+type Minimum = DistanceMinimum<ChiefDeputySnapshot>;
 
 /// How densely to sample one coast.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -145,43 +131,6 @@ fn snapshot_between(
     }
 }
 
-/// Refine a minimum of `distance` inside `[lo, hi]`, given as fractions of the
-/// span between two samples, by golden-section search.
-fn golden_section<E>(
-    distance: &impl Fn(&ChiefDeputySnapshot) -> Result<f64, E>,
-    from: &ChiefDeputySnapshot,
-    to: &ChiefDeputySnapshot,
-    (mut lo, mut hi): (f64, f64),
-) -> Result<Minimum, E> {
-    let evaluate = |fraction: f64| -> Result<Minimum, E> {
-        let at = snapshot_between(from, to, fraction);
-        Ok(Minimum { distance_km: distance(&at)?, at })
-    };
-    let mut x1 = hi - INV_GOLDEN_RATIO * (hi - lo);
-    let mut x2 = lo + INV_GOLDEN_RATIO * (hi - lo);
-    let mut m1 = evaluate(x1)?;
-    let mut m2 = evaluate(x2)?;
-    for _ in 0..MAX_GOLDEN_STEPS {
-        if hi - lo < SPAN_FRACTION_TOL {
-            break;
-        }
-        if m1.distance_km < m2.distance_km {
-            hi = x2;
-            x2 = x1;
-            m2 = m1;
-            x1 = hi - INV_GOLDEN_RATIO * (hi - lo);
-            m1 = evaluate(x1)?;
-        } else {
-            lo = x1;
-            x1 = x2;
-            m1 = m2;
-            x2 = lo + INV_GOLDEN_RATIO * (hi - lo);
-            m2 = evaluate(x2)?;
-        }
-    }
-    Ok(if m1.distance_km < m2.distance_km { m1 } else { m2 })
-}
-
 /// Smallest `distance` over one coast, ends included. `None` without samples.
 ///
 /// `samples` must be time-ordered. Two samples at the same time, as on both
@@ -200,25 +149,18 @@ fn minimize<E>(
     for at in samples {
         keep(Minimum { distance_km: distance(at)?, at: at.clone() });
     }
-
-    let step = 1.0 / f64::from(SCAN_STEPS_PER_SPAN);
     for pair in samples.windows(2) {
         let (from, to) = (&pair[0], &pair[1]);
         if to.elapsed_s <= from.elapsed_s {
             continue;
         }
-        let mut scan = Vec::with_capacity(SCAN_STEPS_PER_SPAN as usize + 1); // u32 → usize: always safe (usize ≥ 32 bits)
-        for i in 0..=SCAN_STEPS_PER_SPAN {
-            let fraction = f64::from(i) * step;
-            scan.push((fraction, distance(&snapshot_between(from, to, fraction))?));
-        }
-        for (i, &(fraction, value)) in scan.iter().enumerate() {
-            let below_previous = i == 0 || value <= scan[i - 1].1;
-            let below_next = scan.get(i + 1).is_none_or(|next| value <= next.1);
-            if below_previous && below_next {
-                let bracket = ((fraction - step).max(0.0), (fraction + step).min(1.0));
-                keep(golden_section(&distance, from, to, bracket)?);
-            }
+        let state_at = |fraction: f64| snapshot_between(from, to, fraction);
+        let scan: Vec<(f64, ChiefDeputySnapshot)> = (0..=SCAN_STEPS_PER_SPAN)
+            .map(|i| f64::from(i) / f64::from(SCAN_STEPS_PER_SPAN))
+            .map(|fraction| (fraction, state_at(fraction)))
+            .collect();
+        if let Some(found) = find_minimum_distance(&scan, |f| Ok(state_at(f)), &distance)? {
+            keep(found);
         }
     }
     Ok(best)

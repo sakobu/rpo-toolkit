@@ -26,11 +26,12 @@ use nalgebra::Vector3;
 
 use serde::{Deserialize, Serialize};
 
-use crate::propagation::propagator::PropagatedState;
-use crate::types::{MeanElements, QuasiNonsingularROE};
+use crate::propagation::propagator::{PropagatedState, PropagationError, PropagationModel};
+use crate::types::{DepartureState, KeplerError, MeanElements, QuasiNonsingularROE};
 
 use super::config::SafetyConfig;
-use super::types::{OperationalSafety, PassiveSafety, SafetyMetrics};
+use super::distance_search::{find_minimum_distance, MAX_SCAN_ARC_RAD};
+use super::types::{ManeuverLeg, OperationalSafety, PassiveSafety, SafetyMetrics};
 
 /// Degenerate e/i vector guard for D'Amico Eq. 2.22 — below this magnitude,
 /// the e/i separation formula is undefined (division by zero).
@@ -62,6 +63,12 @@ pub enum SafetyError {
     /// Trajectory slice is empty; cannot analyze safety.
     #[error("trajectory is empty; cannot analyze safety")]
     EmptyTrajectory,
+    /// Chief elements do not describe a closed orbit.
+    #[error(transparent)]
+    Kepler(#[from] KeplerError),
+    /// Propagation along the coast failed.
+    #[error(transparent)]
+    Propagation(#[from] PropagationError),
 }
 
 /// E/I vector separation metrics for a single ROE state.
@@ -204,7 +211,7 @@ pub struct SafetyAssessment {
 ///
 /// # Arguments
 /// * `metrics` — Safety measurements from [`analyze_safety`] or
-///   [`analyze_trajectory_safety`]
+///   [`analyze_mission_safety`]
 /// * `config` — Safety thresholds for PASS/FAIL determination
 #[must_use]
 pub fn assess_safety(metrics: &SafetyMetrics, config: &SafetyConfig) -> SafetyAssessment {
@@ -285,85 +292,171 @@ pub fn analyze_safety(
     }
 }
 
-/// Analyze safety along a trajectory, returning the worst-case metrics.
+/// Worst passive safety over a set of states.
 ///
-/// Evaluates safety at every point in the trajectory. Tracks the minimum
-/// R/C separation, minimum e/i separation, and minimum 3D distance
-/// independently, then returns a composite with all worst-case values.
-///
-/// # Sampling considerations
-///
-/// Both the **R/C distance** (`sqrt(R^2 + C^2)`) and **3D distance**
-/// (`‖RIC‖`) oscillate at 1× and 2× orbital frequency. Their minima
-/// between sample points are subject to quantization error
-/// ≈ `sin(π/N) × amplitude`, where N = samples per orbit. The default 200
-/// trajectory steps gives ~1.6% quantization error per single-orbit leg.
-/// For safety-critical missions, increase `TargetingConfig::trajectory_steps`
-/// to reduce this error further.
-///
-/// The **e/i separation** (D'Amico Eq. 2.22) is an analytic orbit-averaged
-/// bound and varies slowly with secular J2 drift.
-///
-/// # Invariants
-/// - Trajectory states must be time-ordered
-/// - Each state's ROE and RIC position must be self-consistent
-///
-/// # Arguments
-/// * `trajectory` — Time-ordered slice of propagated states along one leg
+/// Returns the metrics of the state with the smallest e/i separation (D'Amico
+/// Eq. 2.22). That separation is an orbit-averaged bound that only drifts
+/// secularly, so it can be read at samples.
 ///
 /// # Errors
-/// Returns `SafetyError::EmptyTrajectory` if the trajectory slice is empty.
-pub fn analyze_trajectory_safety(
-    trajectory: &[PropagatedState],
+/// Returns [`SafetyError::EmptyTrajectory`] if `states` is empty.
+pub fn analyze_passive_safety(states: &[PropagatedState]) -> Result<PassiveSafety, SafetyError> {
+    let mut worst: Option<PassiveSafety> = None;
+    for state in states {
+        let ei = compute_ei_separation(&state.roe, &state.chief_mean);
+        if worst.is_none_or(|w| ei.min_separation_km < w.min_ei_separation_km) {
+            worst = Some(PassiveSafety {
+                min_ei_separation_km: ei.min_separation_km,
+                de_magnitude: ei.de_magnitude,
+                di_magnitude: ei.di_magnitude,
+                ei_phase_angle_rad: ei.phase_angle_rad,
+            });
+        }
+    }
+    worst.ok_or(SafetyError::EmptyTrajectory)
+}
+
+/// Worst-case safety metrics over one coast without maneuvers.
+///
+/// The closest 3D and R/C distances are those of the continuous path, found by
+/// evaluating the closed-form propagation model wherever the search needs it.
+/// They do not depend on any trajectory sampling. Both ends of the coast count.
+///
+/// Leg indices are 0 and times count from the start of the coast.
+///
+/// # Arguments
+/// * `departure`: state at the start of the coast, after any burn there
+/// * `duration_s`: length of the coast (seconds)
+/// * `propagator`: propagation model
+///
+/// # Invariants
+/// - `duration_s >= 0`
+/// - `departure.chief.a_km > 0` and `0 <= departure.chief.e < 1`
+///
+/// # Validity regime
+/// That of `propagator` and of the relative position it returns. The search adds
+/// no approximation of the motion.
+///
+/// # Errors
+/// - [`SafetyError::Kepler`] if the chief elements are invalid.
+/// - [`SafetyError::Propagation`] if propagation fails.
+pub fn analyze_coast_safety(
+    departure: &DepartureState,
+    duration_s: f64,
+    propagator: &PropagationModel,
 ) -> Result<SafetyMetrics, SafetyError> {
-    if trajectory.is_empty() {
-        return Err(SafetyError::EmptyTrajectory);
+    let states = propagator.propagate_with_steps(
+        &departure.roe,
+        &departure.chief,
+        departure.epoch,
+        duration_s,
+        scan_steps(&departure.chief, duration_s)?,
+    )?;
+    let passive = analyze_passive_safety(&states)?;
+
+    let scan: Vec<(f64, PropagatedState)> =
+        states.into_iter().map(|state| (state.elapsed_s, state)).collect();
+    let state_at = |elapsed_s: f64| {
+        propagator
+            .propagate(&departure.roe, &departure.chief, departure.epoch, elapsed_s)
+            .map_err(SafetyError::from)
+    };
+    let in_3d = find_minimum_distance(&scan, state_at, |s| Ok(s.ric.position_ric_km.norm()))?
+        .ok_or(SafetyError::EmptyTrajectory)?;
+    let in_rc = find_minimum_distance(&scan, state_at, |s| {
+        Ok(s.ric.position_ric_km.x.hypot(s.ric.position_ric_km.z))
+    })?
+    .ok_or(SafetyError::EmptyTrajectory)?;
+
+    Ok(SafetyMetrics {
+        operational: OperationalSafety {
+            min_rc_separation_km: in_rc.distance_km,
+            min_distance_3d_km: in_3d.distance_km,
+            min_rc_leg_index: 0,
+            min_rc_elapsed_s: in_rc.at.elapsed_s,
+            min_rc_ric_position_km: in_rc.at.ric.position_ric_km,
+            min_3d_leg_index: 0,
+            min_3d_elapsed_s: in_3d.at.elapsed_s,
+            min_3d_ric_position_km: in_3d.at.ric.position_ric_km,
+        },
+        passive,
+    })
+}
+
+/// Number of scan steps that keeps the chief within [`MAX_SCAN_ARC_RAD`] per
+/// step, at the angular rate of its perigee `n (1 + e)^2 / (1 - e^2)^(3/2)`.
+fn scan_steps(chief: &MeanElements, duration_s: f64) -> Result<usize, SafetyError> {
+    chief.validate()?;
+    let perigee_rate_rad_s =
+        chief.mean_motion()? * (1.0 + chief.e).powi(2) / (1.0 - chief.e * chief.e).powf(1.5);
+    let steps = (perigee_rate_rad_s * duration_s / MAX_SCAN_ARC_RAD).ceil().max(1.0);
+    // f64 -> usize: positive whole number; the cast saturates, and propagation
+    // rejects step counts above u32::MAX.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    Ok(steps as usize)
+}
+
+/// Worst-case safety metrics over all legs of a mission.
+///
+/// Each distance and the e/i separation is the smallest over all legs, with the
+/// leg it belongs to and the time from mission start. Returns `None` if there
+/// are no legs.
+///
+/// # Invariants
+/// - `legs` must have been planned with `propagator`
+///
+/// # Errors
+/// See [`analyze_coast_safety`].
+pub fn analyze_mission_safety(
+    legs: &[ManeuverLeg],
+    propagator: &PropagationModel,
+) -> Result<Option<SafetyMetrics>, SafetyError> {
+    let mut worst: Option<SafetyMetrics> = None;
+    let mut leg_start_s = 0.0;
+    for (leg_index, leg) in legs.iter().enumerate() {
+        let departure = DepartureState {
+            roe: leg.post_departure_roe,
+            chief: leg.departure_chief_mean,
+            epoch: leg.departure_maneuver.epoch,
+        };
+        let mut on_leg = analyze_coast_safety(&departure, leg.tof_s, propagator)?;
+        on_leg.operational.min_rc_leg_index = leg_index;
+        on_leg.operational.min_3d_leg_index = leg_index;
+        on_leg.operational.min_rc_elapsed_s += leg_start_s;
+        on_leg.operational.min_3d_elapsed_s += leg_start_s;
+        worst = Some(worst.map_or(on_leg, |so_far| worse_of(&so_far, &on_leg)));
+        leg_start_s += leg.tof_s;
     }
-
-    // Skip the t=0 initial state for min-tracking: it is the commanded
-    // waypoint position, not a propagated state. Safety analysis should
-    // measure trajectory behavior after the maneuver. For single-point
-    // trajectories, fall back to the only available state.
-    let start = usize::from(trajectory.len() > 1);
-    let seed = &trajectory[start];
-    let mut worst = analyze_safety(&seed.roe, &seed.chief_mean, &seed.ric.position_ric_km);
-    worst.operational.min_rc_elapsed_s = seed.elapsed_s;
-    worst.operational.min_3d_elapsed_s = seed.elapsed_s;
-    worst.operational.min_rc_ric_position_km = seed.ric.position_ric_km;
-    let mut min_rc = worst.operational.min_rc_separation_km;
-    let mut min_ei = worst.passive.min_ei_separation_km;
-    let mut min_3d = worst.operational.min_distance_3d_km;
-    let mut min_3d_elapsed_s = seed.elapsed_s;
-    let mut min_3d_ric_position_km = seed.ric.position_ric_km;
-
-    for state in &trajectory[start + 1..] {
-        let metrics = analyze_safety(&state.roe, &state.chief_mean, &state.ric.position_ric_km);
-        if metrics.operational.min_rc_separation_km < min_rc {
-            min_rc = metrics.operational.min_rc_separation_km;
-            // Keep the passive fields from the worst R/C point
-            worst = metrics;
-            worst.operational.min_rc_elapsed_s = state.elapsed_s;
-            worst.operational.min_rc_ric_position_km = state.ric.position_ric_km;
-        }
-        if metrics.passive.min_ei_separation_km < min_ei {
-            min_ei = metrics.passive.min_ei_separation_km;
-        }
-        if metrics.operational.min_distance_3d_km < min_3d {
-            min_3d = metrics.operational.min_distance_3d_km;
-            min_3d_elapsed_s = state.elapsed_s;
-            min_3d_ric_position_km = state.ric.position_ric_km;
-        }
-    }
-
-    // Composite: all minimums
-    worst.operational.min_rc_separation_km = min_rc;
-    worst.passive.min_ei_separation_km = min_ei;
-    worst.operational.min_distance_3d_km = min_3d;
-    worst.operational.min_3d_elapsed_s = min_3d_elapsed_s;
-    worst.operational.min_3d_ric_position_km = min_3d_ric_position_km;
-    // leg_index stays 0 — set by compute_worst_safety
-
     Ok(worst)
+}
+
+/// Combine two sets of metrics, taking the smaller of each distance together
+/// with where it happens. Ties keep `a`.
+fn worse_of(a: &SafetyMetrics, b: &SafetyMetrics) -> SafetyMetrics {
+    let closer_rc = if b.operational.min_rc_separation_km < a.operational.min_rc_separation_km {
+        b.operational
+    } else {
+        a.operational
+    };
+    let closer_3d = if b.operational.min_distance_3d_km < a.operational.min_distance_3d_km {
+        b.operational
+    } else {
+        a.operational
+    };
+    SafetyMetrics {
+        operational: OperationalSafety {
+            min_rc_separation_km: closer_rc.min_rc_separation_km,
+            min_rc_leg_index: closer_rc.min_rc_leg_index,
+            min_rc_elapsed_s: closer_rc.min_rc_elapsed_s,
+            min_rc_ric_position_km: closer_rc.min_rc_ric_position_km,
+            ..closer_3d
+        },
+        passive: if b.passive.min_ei_separation_km < a.passive.min_ei_separation_km {
+            b.passive
+        } else {
+            a.passive
+        },
+    }
 }
 
 #[cfg(test)]
@@ -378,7 +471,7 @@ mod tests {
     //   SAFETY_METRIC     — analytical safety metric agreement
     //   EI_SEPARATION     — D'Amico Eq. 2.22/2.23 e/i separation
     //   TRAJECTORY_MATCH  — trajectory point lookup and RIC matching
-    //   MONOTONICITY      — sampling density convergence guard
+    //   DENSE_SCAN        — refined minimum against a dense scan
 
     /// Analytical safety metric agreement (e/i separation, 3D distance).
     /// Computed from ROE formulas with O(1e-15) precision; 1e-10 is conservative.
@@ -388,17 +481,15 @@ mod tests {
     /// 1e-9 km tolerance for separations on the order of 0.200–0.300 km.
     const EI_SEPARATION_TOL_KM: f64 = 1e-9;
 
-    /// Trajectory point matching: find the point at a given `elapsed_s`.
-    /// Exact f64 comparison after propagation; 1e-12 s.
-    const ELAPSED_TIME_MATCH_TOL_S: f64 = 1e-12;
-
     /// RIC position vector matching at trajectory points.
     /// Same propagated value looked up by time; 1e-12 km.
     const RIC_POSITION_MATCH_TOL_KM: f64 = 1e-12;
 
-    /// Sampling density monotonicity: finer ≤ coarser + epsilon.
-    /// 1e-12 guards against f64 non-determinism.
-    const SAMPLING_MONOTONICITY_GUARD: f64 = 1e-12;
+    /// Slack for a 0.5 s scan: a pass at up to 10 m/s and 1 km lies at most
+    /// `(10 * 0.25)^2 / 2000 m = 3 mm` below its nearest scan point. The R/C
+    /// distance can reach zero, where the scan is off by up to speed * 0.25 s,
+    /// 2.5 m at 10 m/s.
+    const DENSE_SCAN_TOL_KM: f64 = 2.5e-3;
 
     /// Tolerance for `compute_ei_separation` regression tests (km).
     /// 1e-6 km = 1 mm. The formula is exact for the given ROE; the only error
@@ -409,7 +500,7 @@ mod tests {
     /// Empty trajectory returns `SafetyError::EmptyTrajectory`.
     #[test]
     fn empty_trajectory_returns_error() {
-        let result = analyze_trajectory_safety(&[]);
+        let result = analyze_passive_safety(&[]);
         assert!(
             matches!(result, Err(SafetyError::EmptyTrajectory)),
             "Empty trajectory should return EmptyTrajectory, got {result:?}"
@@ -588,122 +679,127 @@ mod tests {
         );
     }
 
-    /// Higher sampling density should find a tighter (or equal) 3D minimum.
-    #[test]
-    fn sampling_density_convergence() {
-        use crate::test_helpers::{propagate_test_trajectory_at, test_epoch};
-
-        let chief = iss_like_elements();
-        let epoch = test_epoch();
-        let period = std::f64::consts::TAU / chief.mean_motion().unwrap();
-
-        // Formation with nonzero δe/δi so 3D distance oscillates
-        let roe = QuasiNonsingularROE {
-            da: 0.0,
-            dlambda: 0.001,
-            dex: 0.001,
-            dey: 0.0,
-            dix: 0.0,
-            diy: 0.001,
+    /// Formations whose 3D and R/C distances both oscillate, one of them slowly
+    /// drifting past the chief.
+    fn oscillating_formations() -> [QuasiNonsingularROE; 3] {
+        let base = QuasiNonsingularROE {
+            da: 0.0, dlambda: 0.001, dex: 0.001, dey: 0.0, dix: 0.0, diy: 0.001,
         };
-
-        let coarse = propagate_test_trajectory_at(&roe, &chief, epoch, period, 20);
-        let fine = propagate_test_trajectory_at(&roe, &chief, epoch, period, 200);
-
-        let coarse_metrics = analyze_trajectory_safety(&coarse).unwrap();
-        let fine_metrics = analyze_trajectory_safety(&fine).unwrap();
-
-        // Finer sampling can only find a tighter or equal minimum
-        assert!(
-            fine_metrics.operational.min_distance_3d_km <= coarse_metrics.operational.min_distance_3d_km + SAMPLING_MONOTONICITY_GUARD,
-            "200-step minimum ({:.6} km) should be ≤ 20-step minimum ({:.6} km)",
-            fine_metrics.operational.min_distance_3d_km,
-            coarse_metrics.operational.min_distance_3d_km,
-        );
+        [
+            base,
+            QuasiNonsingularROE { dex: 0.0, dey: 0.001, ..base },
+            QuasiNonsingularROE { da: 5.0e-5, dlambda: 0.0004, dex: 0.0001, diy: 0.0002, ..base },
+        ]
     }
 
-    /// Trajectory worst-case analysis.
-    #[test]
-    fn trajectory_worst_case() {
-        use crate::test_helpers::{propagate_test_trajectory_at, test_epoch};
-
-        let chief = iss_like_elements();
-        let epoch = test_epoch();
-        let period = std::f64::consts::TAU / chief.mean_motion().unwrap();
-
-        // Parallel e/i vectors (both along +y) so e/i separation is nonzero
-        let roe = QuasiNonsingularROE {
-            da: 0.0,
-            dlambda: 0.001,
-            dex: 0.0,
-            dey: 0.001,
-            dix: 0.0,
-            diy: 0.001,
-        };
-
-        let trajectory = propagate_test_trajectory_at(&roe, &chief, epoch, period, 20);
-
-        let worst = analyze_trajectory_safety(&trajectory).unwrap();
-
-        // Should have valid metrics
-        assert!(worst.passive.de_magnitude > 0.0);
-        assert!(worst.passive.di_magnitude > 0.0);
-        assert!(worst.operational.min_distance_3d_km > 0.0, "3D distance should be positive");
-        assert!(worst.passive.min_ei_separation_km > 0.0, "e/i separation should be positive");
+    fn coast_from(roe: QuasiNonsingularROE) -> DepartureState {
+        DepartureState {
+            roe,
+            chief: iss_like_elements(),
+            epoch: crate::test_helpers::test_epoch(),
+        }
     }
 
-    /// Provenance fields are populated by `analyze_trajectory_safety`.
+    /// Smallest 3D and R/C distance of a dense sampling of the same coast.
+    fn sampled_minima_km(departure: &DepartureState, duration_s: f64, n_steps: usize) -> (f64, f64) {
+        PropagationModel::J2Stm
+            .propagate_with_steps(
+                &departure.roe, &departure.chief, departure.epoch, duration_s, n_steps,
+            )
+            .unwrap()
+            .iter()
+            .map(|s| s.ric.position_ric_km)
+            .fold((f64::INFINITY, f64::INFINITY), |(d3, rc), p| {
+                (d3.min(p.norm()), rc.min(p.x.hypot(p.z)))
+            })
+    }
+
+    /// Distances match a 0.5 s scan of the same model, over several orbits.
     #[test]
-    fn trajectory_provenance_populated() {
-        use crate::test_helpers::{propagate_test_trajectory_at, test_epoch};
+    fn coast_distances_match_dense_scan() {
+        let duration_s = 3.3 * iss_like_elements().period().unwrap();
+        // whole number of 0.5 s steps, positive and far below 2^32
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let n_steps = (duration_s / 0.5).ceil() as usize;
+        for roe in oscillating_formations() {
+            let departure = coast_from(roe);
+            let found = analyze_coast_safety(&departure, duration_s, &PropagationModel::J2Stm)
+                .unwrap()
+                .operational;
+            let (d3, rc) = sampled_minima_km(&departure, duration_s, n_steps);
+            for (label, found_km, scan_km) in [
+                ("3D", found.min_distance_3d_km, d3),
+                ("R/C", found.min_rc_separation_km, rc),
+            ] {
+                assert!(
+                    found_km <= scan_km + SAFETY_METRIC_TOL,
+                    "{label}: {found_km} km is above the scan, {scan_km} km"
+                );
+                assert!(
+                    scan_km - found_km < DENSE_SCAN_TOL_KM,
+                    "{label}: {found_km} km, scan {scan_km} km"
+                );
+            }
+        }
+    }
 
-        let chief = iss_like_elements();
-        let epoch = test_epoch();
-        let period = std::f64::consts::TAU / chief.mean_motion().unwrap();
+    /// The reported time and position are where the path has that distance.
+    #[test]
+    fn coast_provenance_is_on_the_path() {
+        let duration_s = iss_like_elements().period().unwrap();
+        for roe in oscillating_formations() {
+            let departure = coast_from(roe);
+            let model = PropagationModel::J2Stm;
+            let m = analyze_coast_safety(&departure, duration_s, &model).unwrap().operational;
+            for (elapsed_s, position, distance_km, p_to_d) in [
+                (m.min_3d_elapsed_s, m.min_3d_ric_position_km, m.min_distance_3d_km,
+                    (|p| p.norm()) as fn(&Vector3<f64>) -> f64),
+                (m.min_rc_elapsed_s, m.min_rc_ric_position_km, m.min_rc_separation_km,
+                    |p| p.x.hypot(p.z)),
+            ] {
+                assert!((0.0..=duration_s).contains(&elapsed_s));
+                let there = model
+                    .propagate(&departure.roe, &departure.chief, departure.epoch, elapsed_s)
+                    .unwrap();
+                assert!((there.ric.position_ric_km - position).norm() < RIC_POSITION_MATCH_TOL_KM);
+                assert!((p_to_d(&position) - distance_km).abs() < RIC_POSITION_MATCH_TOL_KM);
+            }
+        }
+    }
 
-        let roe = QuasiNonsingularROE {
-            da: 0.0,
-            dlambda: 0.001,
-            dex: 0.001,
-            dey: 0.0,
-            dix: 0.0,
-            diy: 0.001,
-        };
-
-        let trajectory = propagate_test_trajectory_at(&roe, &chief, epoch, period, 200);
-
-        let worst = analyze_trajectory_safety(&trajectory).unwrap();
-
-        // Elapsed times should be non-negative and within the trajectory span
-        assert!(worst.operational.min_rc_elapsed_s >= 0.0, "R/C elapsed_s should be non-negative");
-        assert!(worst.operational.min_3d_elapsed_s >= 0.0, "3D elapsed_s should be non-negative");
-        assert!(
-            worst.operational.min_rc_elapsed_s <= period + crate::constants::ELAPSED_TIME_TOL_S,
-            "R/C elapsed_s should be within trajectory span"
-        );
-        assert!(
-            worst.operational.min_3d_elapsed_s <= period + crate::constants::ELAPSED_TIME_TOL_S,
-            "3D elapsed_s should be within trajectory span"
-        );
-
-        // RIC positions should match the trajectory points at those times
-        let rc_match = trajectory.iter().find(|s| {
-            (s.elapsed_s - worst.operational.min_rc_elapsed_s).abs() < ELAPSED_TIME_MATCH_TOL_S
+    /// A deputy that starts at its closest point and drifts away.
+    #[test]
+    fn coast_counts_its_start() {
+        let departure = coast_from(QuasiNonsingularROE {
+            da: -1.0e-5, dlambda: 1.0e-4, ..QuasiNonsingularROE::default()
         });
-        assert!(rc_match.is_some(), "Should find trajectory point matching R/C elapsed_s");
-        assert!(
-            (rc_match.unwrap().ric.position_ric_km - worst.operational.min_rc_ric_position_km).norm() < RIC_POSITION_MATCH_TOL_KM,
-            "R/C RIC position should match trajectory point"
-        );
+        let m = analyze_coast_safety(&departure, 600.0, &PropagationModel::J2Stm).unwrap();
+        assert!(m.operational.min_3d_elapsed_s.abs() < f64::EPSILON);
+    }
 
-        let d3_match = trajectory.iter().find(|s| {
-            (s.elapsed_s - worst.operational.min_3d_elapsed_s).abs() < ELAPSED_TIME_MATCH_TOL_S
-        });
-        assert!(d3_match.is_some(), "Should find trajectory point matching 3D elapsed_s");
-        assert!(
-            (d3_match.unwrap().ric.position_ric_km - worst.operational.min_3d_ric_position_km).norm() < RIC_POSITION_MATCH_TOL_KM,
-            "3D RIC position should match trajectory point"
-        );
+    /// Passive metrics all come from the state with the smallest separation.
+    #[test]
+    fn passive_safety_is_the_worst_state() {
+        let model = PropagationModel::J2Stm;
+        let departure = coast_from(oscillating_formations()[1]);
+        let states = model
+            .propagate_with_steps(&departure.roe, &departure.chief, departure.epoch, 86_400.0, 50)
+            .unwrap();
+        let worst = analyze_passive_safety(&states).unwrap();
+        let separations: Vec<EiSeparation> =
+            states.iter().map(|s| compute_ei_separation(&s.roe, &s.chief_mean)).collect();
+        assert!(separations
+            .iter()
+            .all(|ei| worst.min_ei_separation_km <= ei.min_separation_km));
+        assert!(separations.iter().any(|ei| {
+            (ei.min_separation_km - worst.min_ei_separation_km).abs() < SAFETY_METRIC_TOL
+                && (ei.phase_angle_rad - worst.ei_phase_angle_rad).abs() < SAFETY_METRIC_TOL
+        }));
+    }
+
+    #[test]
+    fn mission_without_legs_has_no_metrics() {
+        assert!(analyze_mission_safety(&[], &PropagationModel::J2Stm).unwrap().is_none());
     }
 
     // --- Paper-traced regression tests (D'Amico Eq. 2.22/2.23) ---

@@ -1,6 +1,6 @@
 //! Safety metrics of a mission flown in full physics.
 
-use rpo_core::mission::safety::analyze_trajectory_safety;
+use rpo_core::mission::safety::analyze_passive_safety;
 use rpo_core::mission::types::SafetyMetrics;
 use rpo_core::propagation::propagator::PropagatedState;
 
@@ -55,11 +55,10 @@ impl FlownSafetySamples {
         &self,
         reported_states: &[PropagatedState],
     ) -> Result<SafetyMetrics, NyxBridgeError> {
-        let sampled =
-            analyze_trajectory_safety(reported_states).map_err(|_| NyxBridgeError::EmptyResult)?;
         Ok(SafetyMetrics {
             operational: closest_distances(&self.legs)?.ok_or(NyxBridgeError::EmptyResult)?,
-            ..sampled
+            passive: analyze_passive_safety(reported_states)
+                .map_err(|_| NyxBridgeError::EmptyResult)?,
         })
     }
 }

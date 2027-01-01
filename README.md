@@ -149,7 +149,7 @@ RPO Toolkit    : compute baseline + enriched plans → present both →
                  (advisory, human-in-the-loop, ground)
 ```
 
-The toolkit implements the quasi-nonsingular ROE formation-design vocabulary from D'Amico 2010 as an advisory layer with accept/dismiss affordance. Short maneuver legs naturally produce poor intermediate e/i geometry even when 3D keep-out is fully satisfied, so the tool enforces what must not be violated (keep-out distance, checked at every trajectory sample) and evaluates what requires analyst judgment (passive safety, advisory cards with explicit opt-in).
+The toolkit implements the quasi-nonsingular ROE formation-design vocabulary from D'Amico 2010 as an advisory layer with accept/dismiss affordance. Short maneuver legs naturally produce poor intermediate e/i geometry even when 3D keep-out is fully satisfied, so the tool enforces what must not be violated (keep-out distance, checked along the whole path, not only at samples) and evaluates what requires analyst judgment (passive safety, advisory cards with explicit opt-in).
 
 See [docs/formation-design.md](docs/formation-design.md) for the primitives (e/i separation, null-space waypoint enrichment, perch enrichment, transit monitoring, free-drift abort) and their equation-to-function mapping.
 
@@ -290,7 +290,7 @@ The CLI provides batch execution and shell-composable plumbing for scripting. Th
 
 ## Testing
 
-733 tests across 5 crates (481 rpo-core, 111 rpo-nyx, 79 rpo-cli, 51 rpo-wasm, 11 rpo-api). 40 slow tests, 38 of them full-physics, are `#[ignore]` by default and run in their own CI job — running `validate`, `mc`, or `cargo test -- --ignored` downloads ~50 MB of ANISE kernels (DE440s, PCK) on first use and caches them. Analytical-only operations (`mission` without `--auto-drag`, all WASM functions) have no external dependencies.
+739 tests across 5 crates (478 rpo-core, 111 rpo-nyx, 87 rpo-cli, 51 rpo-wasm, 12 rpo-api). 40 slow tests, 38 of them full-physics, are `#[ignore]` by default and run in their own CI job — running `validate`, `mc`, or `cargo test -- --ignored` downloads ~50 MB of ANISE kernels (DE440s, PCK) on first use and caches them. Analytical-only operations (`mission` without `--auto-drag`, all WASM functions) have no external dependencies.
 
 ```bash
 cargo test                      # full suite (5 crates)

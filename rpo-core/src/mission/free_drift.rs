@@ -19,11 +19,11 @@ use hifitime::Epoch;
 use serde::{Deserialize, Serialize};
 
 use crate::constants::{J2, R_EARTH};
-use crate::mission::safety::{analyze_trajectory_safety, SafetyError};
+use crate::mission::safety::{analyze_coast_safety, SafetyError};
 use crate::mission::types::SafetyMetrics;
 use crate::propagation::j2_params::compute_j2_params;
 use crate::propagation::propagator::{PropagatedState, PropagationError, PropagationModel};
-use crate::types::{MeanElements, QuasiNonsingularROE};
+use crate::types::{DepartureState, MeanElements, QuasiNonsingularROE};
 
 // ---------------------------------------------------------------------------
 // Types
@@ -131,7 +131,7 @@ pub fn bounded_motion_residual(
 ///
 /// Propagates from the pre-burn ROE state (departure burn skipped) for
 /// the same time-of-flight as the nominal leg. Runs safety analysis on
-/// the resulting trajectory and computes the bounded-motion diagnostic
+/// the whole drift, independent of `num_steps`, and computes the bounded-motion diagnostic
 /// (D'Amico Eq. 2.33).
 ///
 /// # Arguments
@@ -175,7 +175,12 @@ pub fn compute_free_drift(
         num_steps,
     )?;
 
-    let safety = analyze_trajectory_safety(&trajectory)?;
+    let departure = DepartureState {
+        roe: *departure_roe,
+        chief: *chief_mean,
+        epoch: departure_epoch,
+    };
+    let safety = analyze_coast_safety(&departure, tof_s, model)?;
     let residual = bounded_motion_residual(departure_roe, chief_mean)?;
 
     Ok(FreeDriftAnalysis {

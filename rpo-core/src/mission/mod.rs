@@ -5,6 +5,7 @@ pub mod closest_approach;
 pub mod cola_assessment;
 pub mod config;
 pub mod covariance;
+pub mod distance_search;
 pub mod errors;
 pub mod formation;
 pub mod free_drift;
@@ -40,7 +41,8 @@ pub use planning::{
     classify_separation, compute_transfer_eclipse, dimensionless_separation, eci_separation_km,
 };
 pub use safety::{
-    analyze_safety, analyze_trajectory_safety, assess_safety, compute_ei_separation,
+    analyze_coast_safety, analyze_mission_safety, analyze_passive_safety, analyze_safety,
+    assess_safety, compute_ei_separation,
     EiSeparation, RcContext, SafetyAssessment, SafetyError,
 };
 pub use targeting::{optimize_tof, solve_leg, ArrivalVelocityStrategy};
