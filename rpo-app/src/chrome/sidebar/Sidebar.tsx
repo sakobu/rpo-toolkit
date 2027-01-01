@@ -9,6 +9,7 @@ import { MissionHeader } from '@/chrome/sidebar/MissionHeader';
 import { PhaseCard } from '@/chrome/sidebar/PhaseCard';
 import { SidebarRail } from '@/chrome/sidebar/SidebarRail';
 import { TransferPanel } from '@/features/transfer/TransferPanel';
+import { PlanSummary } from '@/features/waypoints/PlanSummary';
 import { WaypointsPanel } from '@/features/waypoints/WaypointsPanel';
 import { useHotkey } from '@/hooks/useHotkey';
 import { PHASE_KEYS, type PhaseKey, type PhaseState, usePlanner } from '@/stores/planner';
@@ -27,6 +28,7 @@ const PHASE_RENDERERS: Record<PhaseKey, PhaseRenderers> = {
     renderPanel: () => <TransferPanel />,
   },
   px: {
+    renderSummary: (state) => (state === 'done' ? <PlanSummary /> : null),
     renderPanel: () => <WaypointsPanel />,
   },
   val: {

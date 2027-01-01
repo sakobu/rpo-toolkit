@@ -62,3 +62,42 @@ export const CELESTIAL_INDICATOR = {
   // fade to invisible at the line's opacityFar.
   iconOpacityBias: 0.2,
 } as const;
+
+// Planned trajectory. Hex mirrors @theme tokens in src/index.css:
+//   PATH     → --color-viz-analytical
+//   ABORT    → --color-viz-free-drift
+//   BURN     → --color-viz-numerical
+//   WAYPOINT → --color-accent
+//   CLOSEST  → --color-signal-hold
+//   KEEP_OUT → --color-signal-abort
+export const PLAN_COLORS = {
+  path: '#60a5fa',
+  abort: '#f43f5e',
+  burn: '#fb923c',
+  waypoint: '#4fd1c5',
+  closest: '#f5a524',
+  keepOut: '#f43f5e',
+} as const;
+
+export const PLAN_LINE_WIDTH_PX = 2;
+export const ABORT_LINE_WIDTH_PX = 1;
+export const ABORT_LINE_OPACITY = 0.7;
+export const KEEP_OUT_OPACITY = 0.12;
+export const KEEP_OUT_VIOLATED_OPACITY = 0.3;
+export const KEEP_OUT_SEGMENTS = 16;
+
+// Marker sizes as fractions of one grid section, so they hold their on-screen
+// size as the grid scales.
+export const PLAN_MARKER_RATIOS = {
+  waypointRadius: 0.06,
+  closestRadius: 0.045,
+  burnLength: 0.6,
+  burnHeadLength: 0.14,
+  burnHeadWidth: 0.08,
+  labelOffset: 0.16,
+} as const;
+
+// A shift-click that travels further than this is a pan, not a placement.
+export const PLACEMENT_MAX_DRAG_PX = 4;
+// Placed waypoints snap to this fraction of a grid section.
+export const PLACEMENT_SNAP_RATIO = 0.05;

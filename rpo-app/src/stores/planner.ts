@@ -6,18 +6,38 @@ import { match } from '@railway-ts/pipelines/result';
 
 import type {
   EnrichmentSuggestion,
+  MissionConfig,
   MissionPhase,
+  PropagatorChoice,
   ProximityConfig,
+  SafetyConfig,
   SafetyRequirements,
   TransferFeasibility,
   TransferResult,
   WasmError,
 } from 'rpo-wasm';
 
+import {
+  assessPlan,
+  IDLE_PLAN,
+  type MissionPlan,
+  type MissionSlot,
+  type MissionStart,
+  type SafetyVerdict,
+  startFromProximity,
+  startFromTransfer,
+} from '@/domain/missionPlan';
+import {
+  DEFAULT_SAFETY_CONFIG,
+  toWaypointInput,
+  type WaypointDraft,
+  type WaypointPatch,
+} from '@/features/waypoints/waypoint';
 import { classify } from '@/wasm/classify';
 import { getEngineConstants } from '@/wasm/constants';
+import { planMission } from '@/wasm/mission';
 
-import { useConfig, type VehicleStateSlot } from './configuration';
+import { loadedVector, useConfig, type VehicleStateSlot } from './configuration';
 
 // ─── Types ─────────────────────────────────────────────────────────────────
 
@@ -80,7 +100,20 @@ type PhaseSlice = {
   editPhase: (key: PhaseKey) => void;
 };
 
-export type PlannerState = MissionSlice & PhaseSlice;
+type WaypointSlice = {
+  waypoints: readonly WaypointDraft[];
+  safetyConfig: SafetyConfig;
+  // Derived from the waypoints, thresholds and mission start by the
+  // subscription at the bottom of this file. Never set directly.
+  missionPlan: MissionPlan;
+  addWaypoint: (positionRicKm: WaypointDraft['position_ric_km']) => void;
+  updateWaypoint: (id: number, patch: WaypointPatch) => void;
+  removeWaypoint: (id: number) => void;
+  clearWaypoints: () => void;
+  setSafetyConfig: (patch: Partial<SafetyConfig>) => void;
+};
+
+export type PlannerState = MissionSlice & PhaseSlice & WaypointSlice;
 
 // ─── Defaults ──────────────────────────────────────────────────────────────
 
@@ -130,6 +163,43 @@ export function selectTransferSubSurface(s: PlannerState): TransferFeasibility |
   return feasibility?.kind === 'sub_surface' ? feasibility : null;
 }
 
+/// Read the planned mission (or `null` when there are no waypoints, the plan
+/// failed, or the start state was reset). A new reference on every replan.
+export const selectMissionSlot = (s: PlannerState): MissionSlot | null =>
+  s.missionPlan.status === 'ok' ? s.missionPlan.slot : null;
+
+/// Resolve where waypoint planning begins: the accepted transfer's perch, or
+/// the loaded states when the mission is already in proximity. `null` until one
+/// of those applies. An unaccepted transfer does not count.
+export function resolveMissionStart(
+  s: Pick<PlannerState, 'phases' | 'transferSlot' | 'classification'>,
+  chiefSlot: VehicleStateSlot,
+  deputySlot: VehicleStateSlot,
+): MissionStart | null {
+  switch (s.phases.xfr.state) {
+    case 'done':
+      return s.transferSlot ? startFromTransfer(s.transferSlot.transfer) : null;
+    case 'skipped': {
+      const chief = loadedVector(chiefSlot);
+      const deputy = loadedVector(deputySlot);
+      return s.classification.status === 'ok' && chief && deputy
+        ? startFromProximity(s.classification.phase, chief, deputy)
+        : null;
+    }
+    case 'active':
+    case 'idle':
+    case 'locked':
+      return null;
+  }
+}
+
+/// Judge a plan against the thresholds it was planned with. Builds a new
+/// object, so call it inside `useMemo` rather than as a store selector.
+export function planVerdict(plan: MissionPlan): SafetyVerdict | null {
+  if (plan.status !== 'ok' || !plan.slot.config.safety) return null;
+  return assessPlan(plan.slot.mission, plan.safety, plan.slot.config.safety);
+}
+
 // ─── Slices ────────────────────────────────────────────────────────────────
 
 const createMissionSlice: StateCreator<
@@ -157,14 +227,14 @@ const createPhaseSlice: StateCreator<
 > = (set, get) => ({
   phases: INITIAL_FAR_FIELD,
   initFromClassification: (isProximity) => {
-    // Reseeding phases is the moment a prior transfer becomes stale. Cascade
-    // directly instead of relying on a separate subscription.
-    const prevXfrState = get().phases.xfr.state;
+    // Reseeding phases is the moment a prior transfer and its waypoints become
+    // stale. Cascade directly instead of relying on a separate subscription.
+    // This also covers a transfer that was computed but never accepted, which
+    // would otherwise survive a switch to a deputy already in proximity.
     const next = isProximity ? INITIAL_PROXIMITY : INITIAL_FAR_FIELD;
     set({ phases: next }, false, 'initFromClassification');
-    if (prevXfrState === 'done' && next.xfr.state === 'active') {
-      get().clearTransfer();
-    }
+    get().clearTransfer();
+    get().clearWaypoints();
   },
   acceptTransfer: () =>
     set(
@@ -225,6 +295,7 @@ const createPhaseSlice: StateCreator<
         if (prevXfrState === 'done') {
           get().clearTransfer();
         }
+        get().clearWaypoints();
         return;
       }
       case 'px': {
@@ -253,6 +324,44 @@ const createPhaseSlice: StateCreator<
   },
 });
 
+const createWaypointSlice: StateCreator<
+  PlannerState,
+  [['zustand/subscribeWithSelector', never], ['zustand/devtools', never]],
+  [],
+  WaypointSlice
+> = (set) => ({
+  waypoints: [],
+  safetyConfig: DEFAULT_SAFETY_CONFIG,
+  missionPlan: IDLE_PLAN,
+  addWaypoint: (positionRicKm) =>
+    set(
+      (s) => ({
+        waypoints: [
+          ...s.waypoints,
+          {
+            id: Math.max(0, ...s.waypoints.map((w) => w.id)) + 1,
+            position_ric_km: positionRicKm,
+            arrival: 'transit',
+            tof_s: null,
+          },
+        ],
+      }),
+      false,
+      'addWaypoint',
+    ),
+  updateWaypoint: (id, patch) =>
+    set(
+      (s) => ({ waypoints: s.waypoints.map((w) => (w.id === id ? { ...w, ...patch } : w)) }),
+      false,
+      'updateWaypoint',
+    ),
+  removeWaypoint: (id) =>
+    set((s) => ({ waypoints: s.waypoints.filter((w) => w.id !== id) }), false, 'removeWaypoint'),
+  clearWaypoints: () => set({ waypoints: [] }, false, 'clearWaypoints'),
+  setSafetyConfig: (patch) =>
+    set((s) => ({ safetyConfig: { ...s.safetyConfig, ...patch } }), false, 'setSafetyConfig'),
+});
+
 // ─── Store ─────────────────────────────────────────────────────────────────
 
 export const usePlanner = create<PlannerState>()(
@@ -261,6 +370,7 @@ export const usePlanner = create<PlannerState>()(
       (...a) => ({
         ...createMissionSlice(...a),
         ...createPhaseSlice(...a),
+        ...createWaypointSlice(...a),
       }),
       { name: 'planner', enabled: import.meta.env.DEV },
     ),
@@ -312,3 +422,55 @@ useConfig.subscribe((s) => [s.chiefState, s.deputyState] as const, recomputeClas
 });
 
 usePlanner.subscribe((s) => s.proximityConfig?.roe_threshold, recomputeClassification);
+
+// ─── Mission plan derivation ───────────────────────────────────────────────
+// Like classification, the plan is derived rather than owned. It lives in the
+// store instead of a component because the sidebar, HUD and 3D view all read
+// it, and any of them can be unmounted.
+
+// Differential drag needs rates from the server's full-physics model, so the
+// in-browser plan is J2 only for now.
+const PROPAGATOR: PropagatorChoice = 'j2';
+
+function deriveMissionPlan(s: PlannerState): MissionPlan {
+  if (s.waypoints.length === 0) return IDLE_PLAN;
+  const { chiefState, deputyState } = useConfig.getState();
+  const start = resolveMissionStart(s, chiefState, deputyState);
+  if (start === null) return IDLE_PLAN;
+
+  const config: MissionConfig = { safety: s.safetyConfig };
+  return match(
+    planMission({
+      departure: start.departure,
+      waypoints: s.waypoints.map(toWaypointInput),
+      config,
+      propagator: PROPAGATOR,
+    }),
+    {
+      ok: ({ mission, safety }): MissionPlan => ({
+        status: 'ok',
+        slot: {
+          mission,
+          config,
+          propagator: PROPAGATOR,
+          chief: start.chief,
+          deputy: start.deputy,
+        },
+        safety,
+      }),
+      err: (e): MissionPlan => ({ status: 'err', message: e.message }),
+    },
+  );
+}
+
+usePlanner.subscribe(
+  (s) =>
+    [s.waypoints, s.safetyConfig, s.transferSlot, s.classification, s.phases.xfr.state] as const,
+  () =>
+    usePlanner.setState(
+      { missionPlan: deriveMissionPlan(usePlanner.getState()) },
+      false,
+      'deriveMissionPlan',
+    ),
+  { equalityFn: shallow },
+);

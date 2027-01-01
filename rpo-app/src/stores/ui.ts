@@ -22,6 +22,7 @@ type UIState = {
   previousChrome: ChromeSnapshot | null;
   dockHeight: number;
   hudReadoutFrame: HudReadoutFrame;
+  showAbortPaths: boolean;
   cycleSidebar: () => void;
   cycleHud: () => void;
   cycleDock: () => void;
@@ -30,6 +31,7 @@ type UIState = {
   toggleHideAll: () => void;
   setDockHeight: (height: number) => void;
   setHudReadoutFrame: (frame: HudReadoutFrame) => void;
+  toggleAbortPaths: () => void;
 };
 
 const NEXT_STATE: Record<ChromeState, ChromeState> = {
@@ -53,6 +55,7 @@ export const useUI = create<UIState>()(
       previousChrome: null,
       dockHeight: DOCK_DEFAULT_HEIGHT_PX,
       hudReadoutFrame: 'ric',
+      showAbortPaths: false,
       cycleSidebar: () => set((s) => ({ sidebar: NEXT_STATE[s.sidebar] }), false, 'cycleSidebar'),
       cycleHud: () => set((s) => ({ hud: NEXT_STATE[s.hud] }), false, 'cycleHud'),
       cycleDock: () => set((s) => ({ dock: NEXT_STATE[s.dock] }), false, 'cycleDock'),
@@ -93,6 +96,8 @@ export const useUI = create<UIState>()(
       setDockHeight: (height) =>
         set((s) => (s.dockHeight === height ? s : { dockHeight: height }), false, 'setDockHeight'),
       setHudReadoutFrame: (frame) => set({ hudReadoutFrame: frame }, false, 'setHudReadoutFrame'),
+      toggleAbortPaths: () =>
+        set((s) => ({ showAbortPaths: !s.showAbortPaths }), false, 'toggleAbortPaths'),
     }),
     { name: 'ui', enabled: import.meta.env.DEV },
   ),

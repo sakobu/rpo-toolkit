@@ -22,3 +22,12 @@ export function formatRoeComponent(x: number): string {
   if (abs < 1e-3) return `${sign}${abs.toExponential(2)}`;
   return `${sign}${abs.toFixed(4)}`;
 }
+
+// Proximity distances run from meters to tens of km. Below 1 km show meters.
+export function formatDistanceKm(km: number): string {
+  return Math.abs(km) < 1 ? `${(km * 1000).toFixed(1)} m` : `${km.toFixed(3)} km`;
+}
+
+export function formatDvKmS(kmS: number): string {
+  return `${(kmS * 1000).toFixed(2)} m/s`;
+}
