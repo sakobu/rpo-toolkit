@@ -79,6 +79,8 @@ cargo run -p rpo-cli -- validate -i examples/validate.json --auto-enrich
 
 Full-physics Monte Carlo ensemble analysis. Requires `monte_carlo` config in the input JSON. Uses rayon for parallel sample execution.
 
+`monte_carlo.mode` is `open_loop` (flies the nominal burns without corrections) or `closed_loop` (re-plans at the start and at every waypoint, from the true relative state plus a new navigation error). Dispersions that the file leaves out come from `navigation_accuracy`, which sets both the start error and the error of each navigation fix, and from `maneuver_uncertainty`. The report lists the errors it assumed. [API.md](API.md#run_mc) lists the assumptions of the closed loop.
+
 | Flag                      | Type | Default  | Description                                                              |
 | ------------------------- | ---- | -------- | ------------------------------------------------------------------------ |
 | `-i, --input`             | path | required | JSON input file (PipelineInput with spacecraft + MC configs)             |

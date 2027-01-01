@@ -113,7 +113,7 @@ pub enum ClientMessage {
         chief_config: SpacecraftConfig,
         /// Deputy spacecraft physical properties.
         deputy_config: SpacecraftConfig,
-        /// Mission targeting configuration (for closed-loop re-targeting).
+        /// Mission targeting configuration (its targeting settings drive closed-loop re-planning).
         mission_config: MissionConfig,
         /// Propagator selection (J2 or J2+Drag).
         propagator: PropagatorChoice,

@@ -58,11 +58,11 @@ impl Distribution {
     }
 }
 
-/// Initial state uncertainty model (RIC frame, applied to deputy relative to chief).
+/// Random error of the deputy state relative to the chief.
 ///
-/// Dispersions are added to the deputy's initial RIC state offset.
+/// Added to the RIC position and to the RIC velocity, which is the rate seen in
+/// the rotating frame. [`NavigationAccuracy`] uses the same definition.
 /// Each axis is sampled independently (uncorrelated).
-/// Uses descriptive RIC axis names to avoid ambiguity.
 #[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
 #[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
@@ -132,7 +132,7 @@ impl StateDispersion {
 pub struct ManeuverDispersion {
     /// Proportional 1-sigma magnitude error (dimensionless, e.g. 0.01 = 1%).
     pub magnitude_sigma: f64,
-    /// 1-sigma pointing error (rad), applied as isotropic rotation about Δv axis.
+    /// 1-sigma pointing error (rad) about each of the two axes perpendicular to the Δv.
     pub pointing_sigma_rad: f64,
 }
 
@@ -232,8 +232,13 @@ impl SpacecraftDispersion {
 #[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
 pub struct DispersionConfig {
-    /// Initial state uncertainty (RIC frame).
+    /// Offset of the true deputy state from the plan at mission start.
     pub state: Option<StateDispersion>,
+    /// Error of the state that closed-loop re-planning starts from, drawn anew at
+    /// mission start and at each waypoint. `None` means perfect navigation.
+    /// Not used open loop.
+    #[serde(default)]
+    pub navigation: Option<StateDispersion>,
     /// Maneuver execution uncertainty.
     pub maneuver: Option<ManeuverDispersion>,
     /// Spacecraft property uncertainty (deputy only).
@@ -245,7 +250,9 @@ impl DispersionConfig {
     ///
     /// When MC dispersion fields are not explicitly set, derive them from
     /// the top-level `NavigationAccuracy` and `ManeuverUncertainty` to avoid
-    /// duplicating identical sigma values in the input JSON.
+    /// duplicating identical sigma values in the input JSON. The navigation
+    /// accuracy fills both `state` and `navigation`: the plan was made from a
+    /// state known that well, and later fixes are as good.
     /// Explicit dispersions are never overwritten.
     #[must_use]
     pub fn resolved(
@@ -256,6 +263,9 @@ impl DispersionConfig {
         Self {
             state: self
                 .state
+                .or_else(|| nav.map(|n| StateDispersion::from(*n))),
+            navigation: self
+                .navigation
                 .or_else(|| nav.map(|n| StateDispersion::from(*n))),
             maneuver: self
                 .maneuver
@@ -271,6 +281,9 @@ impl DispersionConfig {
     pub fn validate(&self) -> Result<(), super::MonteCarloError> {
         if let Some(ref s) = self.state {
             s.validate()?;
+        }
+        if let Some(ref n) = self.navigation {
+            n.validate()?;
         }
         if let Some(ref m) = self.maneuver {
             m.validate()?;
@@ -288,10 +301,17 @@ impl DispersionConfig {
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum MonteCarloMode {
-    /// Apply nominal Δv plan with execution errors (no re-targeting).
+    /// Fly the nominal burns with execution errors, without corrections.
     #[default]
     OpenLoop,
-    /// Re-run targeting from each dispersed initial state.
+    /// Re-plan at mission start and at every waypoint.
+    ///
+    /// Each time the deputy gets its state with a new navigation error
+    /// ([`DispersionConfig::navigation`]) and computes from it the arrival burn
+    /// and the burn to the next waypoint. Waypoints, flight times and the
+    /// planning model stay those of the nominal plan, and there are no
+    /// corrections between waypoints. If a re-plan finds no burn, the nominal
+    /// departure burn of that leg is flown and the sample counts as not converged.
     ClosedLoop,
 }
 
@@ -322,7 +342,7 @@ pub struct MonteCarloConfig {
     pub num_samples: u32,
     /// Dispersion models for state, maneuver, and spacecraft properties.
     pub dispersions: DispersionConfig,
-    /// Open-loop (apply nominal plan) or closed-loop (re-target per sample).
+    /// Open-loop (fly the nominal burns) or closed-loop (re-plan at every waypoint).
     pub mode: MonteCarloMode,
     /// Master RNG seed for deterministic reproducibility (defaults to 42 if None).
     pub seed: Option<u64>,
@@ -382,9 +402,9 @@ pub struct SampleResult {
     pub total_dv_km_s: f64,
     /// Safety metrics for this sample (None if safety analysis not configured).
     pub safety: Option<SafetyMetrics>,
-    /// Per-waypoint miss distance (km), one entry per waypoint.
+    /// True distance to each waypoint at arrival (km), one entry per waypoint.
     pub waypoint_miss_km: Vec<f64>,
-    /// Whether the targeting solver converged for this sample.
+    /// Whether every closed-loop re-plan found a burn. Always true open loop.
     pub converged: bool,
 }
 
@@ -463,7 +483,8 @@ pub struct EnsembleStatistics {
     pub waypoint_miss_km: Vec<Option<PercentileStats>>,
     /// Empirical collision probability (fraction of samples violating keep-out).
     pub collision_probability: f64,
-    /// Fraction of samples where targeting converged.
+    /// Fraction of samples in which every closed-loop re-plan found a burn.
+    /// Failed samples count as not converged. Open loop has no re-plans.
     pub convergence_rate: f64,
     /// Fraction of samples where min e/i separation violated the configured threshold.
     /// 0.0 if no `SafetyConfig` was provided.
@@ -481,13 +502,9 @@ pub struct EnsembleStatistics {
 /// the full-physics Monte Carlo statistics module (nyx integration layer).
 ///
 /// The covariance model propagates uncertainty along the **nominal mission plan**
-/// (open-loop: P = Phi P0 Phi^T). It does not model closed-loop re-targeting feedback.
-///
-/// - **`OpenLoop`**: Sigma ratios near 1.0 indicate a well-calibrated covariance.
-///   Terminal containment should be near 99.7% for Gaussian-distributed errors.
-/// - **`ClosedLoop`**: Sigma ratios << 1.0 because re-targeting from dispersed
-///   states concentrates samples far within the open-loop uncertainty bounds.
-///   Terminal containment often near 100%. These are expected, not a calibration failure.
+/// (open-loop: P = Phi P0 Phi^T). It has no re-planning, so the comparison is made
+/// for `OpenLoop` runs only. Sigma ratios near 1.0 indicate a well-calibrated
+/// covariance.
 #[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
 #[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -495,9 +512,8 @@ pub struct CovarianceCrossCheck {
     /// Fraction of MC samples whose terminal RIC position falls within
     /// the covariance-predicted axis-aligned 3-sigma box at mission end.
     ///
-    /// For a well-calibrated Gaussian covariance in `OpenLoop` mode,
-    /// expect approximately 0.997 (99.7%). In `ClosedLoop` mode, often near 1.0
-    /// since retargeting tends to concentrate samples within the bounds.
+    /// At least 0.992 for a well-calibrated Gaussian covariance: 99.73% per axis,
+    /// and all three axes must be inside.
     pub terminal_3sigma_containment: f64,
     /// Minimum Mahalanobis distance between nominal deputy and chief across
     /// the covariance-predicted (open-loop) trajectory. Measures closest
@@ -585,6 +601,7 @@ mod tests {
         let config = DispersionConfig::default(); // all None
         let resolved = config.resolved(Some(&nav), Some(&mu));
         assert!(resolved.state.is_some(), "state should be derived from nav");
+        assert!(resolved.navigation.is_some(), "navigation should be derived from nav");
         assert!(
             resolved.maneuver.is_some(),
             "maneuver should be derived from uncertainty"
@@ -613,8 +630,7 @@ mod tests {
         };
         let config = DispersionConfig {
             state: Some(explicit_state),
-            maneuver: None,
-            spacecraft: None,
+            ..DispersionConfig::default()
         };
         let resolved = config.resolved(Some(&nav), None);
         // Explicit state should NOT be overwritten
@@ -717,8 +733,7 @@ mod tests {
                     position_radial_km: Distribution::Gaussian { sigma: -1.0 },
                     ..StateDispersion::default()
                 }),
-                maneuver: None,
-                spacecraft: None,
+                ..DispersionConfig::default()
             },
             mode: MonteCarloMode::OpenLoop,
             seed: Some(42),

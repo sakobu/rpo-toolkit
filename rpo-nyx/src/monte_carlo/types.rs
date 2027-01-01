@@ -31,13 +31,13 @@ pub struct MonteCarloInput<'a> {
     pub initial_deputy: &'a StateVector,
     /// Monte Carlo configuration (samples, dispersions, mode, seed).
     pub config: &'a MonteCarloConfig,
-    /// Mission targeting/TOF/safety configuration (used for closed-loop re-targeting).
+    /// Mission targeting/TOF/safety configuration (its targeting settings are used for closed-loop re-planning).
     pub mission_config: &'a MissionConfig,
     /// Chief spacecraft physical properties.
     pub chief_config: &'a SpacecraftConfig,
     /// Deputy spacecraft physical properties.
     pub deputy_config: &'a SpacecraftConfig,
-    /// Propagation model for closed-loop re-targeting.
+    /// Propagation model the plan was made with. Closed-loop re-planning uses it as well.
     pub propagator: &'a PropagationModel,
     /// Preloaded ANISE almanac for nyx propagation.
     pub almanac: &'a Arc<Almanac>,

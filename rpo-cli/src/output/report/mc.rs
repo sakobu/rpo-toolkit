@@ -1,10 +1,15 @@
 use std::fmt::Write;
 
-use rpo_core::mission::{assess_safety, EnsembleStatistics, MonteCarloReport, SafetyConfig};
+use rpo_core::mission::{
+    assess_safety, Distribution, EnsembleStatistics, MonteCarloMode, MonteCarloReport, SafetyConfig,
+    StateDispersion,
+};
 use rpo_core::pipeline::PipelineOutput;
 use rpo_core::propagation::DragConfig;
 
-use crate::output::fmt::{cola_dv_summary, fmt_duration, fmt_m, fmt_m_s, KM_TO_M};
+use crate::output::fmt::{
+    cola_dv_summary, fmt_duration, fmt_m, fmt_m_s, fmt_smart_f64, KM_TO_M, MM_PER_KM,
+};
 use crate::output::verdict::{determine_mc_verdict, McBaseline, VerdictResult};
 use super::sections::formation::write_formation_design_condensed_md;
 use crate::output::insights;
@@ -93,7 +98,7 @@ pub fn mc_to_markdown(
     }
 
     // MC ensemble statistics
-    write_mc_config_section(&mut out, report);
+    write_mc_config_section(&mut out, report, prop_label);
     write_mc_dv_distribution(&mut out, stats);
     write_mc_operational_safety(&mut out, stats, report);
     write_mc_convergence_and_miss(&mut out, stats, report);
@@ -108,7 +113,7 @@ pub fn mc_to_markdown(
     // Linear covariance prediction — juxtaposes against empirical MC dispersion above.
     if let Some(ref cov) = output.covariance {
         covariance::write_covariance_section(&mut out, cov);
-        write_retargeting_benefit(&mut out, cov, stats);
+        write_replanning_benefit(&mut out, cov, report);
     }
 
     // Bottom insights: items NOT already surfaced in the alert box.
@@ -175,7 +180,7 @@ fn write_mc_summary_table(
     if let Some(ref d3d) = stats.min_3d_distance_km {
         let _ = writeln!(
             out,
-            "| Min 3D distance p05 (analytical) | {} | {} | {} |",
+            "| Min 3D distance p05 (full physics) | {} | {} | {} |",
             fmt_m(d3d.p05, 1),
             fmt_m(config.min_distance_3d_km, 0),
             status_emoji(d3d.p05 >= config.min_distance_3d_km),
@@ -292,25 +297,80 @@ fn write_mc_baseline_section(
     let _ = writeln!(out);
 }
 
-/// Write the MC configuration table (samples, mode, seed, wall time).
+/// Write what the ensemble simulates: size, mode, models and assumed errors.
 ///
 /// # Arguments
 /// - `out` — output buffer; the section markdown is appended.
 /// - `report` — the Monte Carlo report carrying config and wall time.
-fn write_mc_config_section(out: &mut String, report: &MonteCarloReport) {
-    let seed = report.config.seed.unwrap_or(mc_thresh::DISPLAY_DEFAULT_SEED);
+/// - `planning_model` — name of the model the plan and the re-plans use.
+fn write_mc_config_section(out: &mut String, report: &MonteCarloReport, planning_model: &str) {
+    let config = &report.config;
+    let seed = config.seed.unwrap_or(mc_thresh::DISPLAY_DEFAULT_SEED);
+    let errors = &config.dispersions;
 
     let _ = writeln!(
         out,
         "## Monte Carlo ({} samples, {}, seed={seed})\n",
-        report.config.num_samples, report.config.mode,
+        config.num_samples, config.mode,
     );
-    let _ = writeln!(
-        out,
-        "> Propagator: J2+Drag STM (analytical). Ensemble statistics are NOT \
-         full-physics Nyx \u{2014} run `validate` for Nyx margins. Wall time: {}.\n",
-        fmt_duration(report.elapsed_wall_s),
+    let (mode, navigation) = match config.mode {
+        MonteCarloMode::OpenLoop => (
+            "Flies the nominal burns. No navigation updates, no corrections.",
+            "Not used (open loop)".to_string(),
+        ),
+        MonteCarloMode::ClosedLoop => (
+            "Re-plans at the start and at every waypoint, from the true relative state plus a \
+             new navigation error. No corrections between waypoints.",
+            fmt_state_dispersion(errors.navigation.as_ref()),
+        ),
+    };
+    let burns = errors.maneuver.map_or_else(
+        || "None".to_string(),
+        |m| {
+            format!(
+                "{:.1}% magnitude, {:.2}\u{00b0} pointing per axis (1\u{03c3})",
+                m.magnitude_sigma * insight_thresh::PERCENT_PER_UNIT,
+                m.pointing_sigma_rad.to_degrees(),
+            )
+        },
     );
+    let spacecraft = if errors.spacecraft.is_some() { "Dispersed" } else { "None" };
+    let _ = writeln!(out, "| Simulation | |");
+    let _ = writeln!(out, "| --- | --- |");
+    let _ = writeln!(out, "| Flight | Full-physics Nyx, chief and deputy |");
+    let _ = writeln!(out, "| Guidance | {mode} |");
+    let _ = writeln!(out, "| Planning model | {planning_model} |");
+    let _ = writeln!(out, "| Start error | {} |", fmt_state_dispersion(errors.state.as_ref()));
+    let _ = writeln!(out, "| Navigation error per fix | {navigation} |");
+    let _ = writeln!(out, "| Burn error | {burns} |");
+    let _ = writeln!(out, "| Deputy Cd, area and mass error | {spacecraft} |");
+    let _ = writeln!(out, "| Wall time | {} |\n", fmt_duration(report.elapsed_wall_s));
+}
+
+/// Format a relative state error per RIC axis, or "None".
+fn fmt_state_dispersion(dispersion: Option<&StateDispersion>) -> String {
+    let Some(d) = dispersion else {
+        return "None".to_string();
+    };
+    let axis = |value: Distribution, per_km: f64| match value {
+        Distribution::Gaussian { sigma } => fmt_smart_f64(sigma * per_km, 1),
+        Distribution::Uniform { half_width } => {
+            format!("\u{00b1}{}", fmt_smart_f64(half_width * per_km, 1))
+        }
+    };
+    let position = [d.position_radial_km, d.position_intrack_km, d.position_crosstrack_km]
+        .map(|x| axis(x, KM_TO_M))
+        .join(" / ");
+    let velocity = [d.velocity_radial_km_s, d.velocity_intrack_km_s, d.velocity_crosstrack_km_s]
+        .map(|x| axis(x, MM_PER_KM))
+        .join(" / ");
+    let figures = format!("position {position} m; velocity {velocity} mm/s");
+    let legend = if figures.contains('\u{00b1}') {
+        "1\u{03c3}, or \u{00b1} for a uniform range"
+    } else {
+        "1\u{03c3}"
+    };
+    format!("{figures} (R/I/C, {legend})")
 }
 
 /// Write the ensemble Dv distribution table (mean, std, percentiles, min/max).
@@ -345,8 +405,8 @@ fn write_mc_operational_safety(
     let _ = writeln!(out, "| --- | --- |");
     let _ = writeln!(
         out,
-        "| Collision probability | {:.0} ({coll_n:.0}/{num_samples}) |",
-        stats.collision_probability,
+        "| Collision probability | {:.1}% ({coll_n:.0}/{num_samples}) |",
+        stats.collision_probability * insight_thresh::PERCENT_PER_UNIT,
     );
     let _ = writeln!(
         out,
@@ -500,99 +560,46 @@ fn write_waypoint_miss_table(
     let _ = writeln!(out);
 }
 
-/// Write the closed-loop retargeting benefit blockquote.
+/// Write how much closed-loop re-planning narrows the end of the mission.
 ///
-/// Emits a blockquote that contrasts the **open-loop** linear covariance
-/// prediction (terminal 3σ position bound) against the **closed-loop**
-/// empirical MC waypoint-miss distribution (final waypoint p95). The ratio
-/// quantifies how much the retargeting loop is suppressing dispersion.
-///
-/// This is the narrative counterpart to the formal `covariance_cross_check`
-/// diagnostic. The cross-check is intentionally disabled for closed-loop
-/// MC runs because the retargeting loop suppresses empirical dispersion by
-/// design — the formal check carries no information in that regime. The
-/// informal side-by-side here is the operationally useful comparison.
+/// Contrasts the linear covariance, which has no corrections, with the miss that
+/// the closed-loop samples flew at the last waypoint. An open-loop run has no
+/// re-planning and gets the formal cross-check instead.
 ///
 /// # Arguments
 /// - `out` — output buffer; the blockquote is appended.
 /// - `covariance` — mission-wide linear covariance report.
-/// - `stats` — ensemble statistics carrying the waypoint-miss distribution.
+/// - `report` — Monte Carlo report with the mode and the miss distribution.
 ///
 /// # Invariants
-/// - Returns silently when the worst-axis terminal 3σ is `<= 0.0`.
-/// - Returns silently when no final-waypoint miss percentile exists
-///   (empty `waypoint_miss_km` or every entry is `None`).
-/// - Returns silently when `final_miss.p95 <= 0.0`.
-/// - Suppresses the callout when the ratio is below
-///   `mc_thresh::RETARGETING_SUPPRESSION_MIN_RATIO`: anything under 2×
-///   is within model noise and the two tables tell the same story.
-fn write_retargeting_benefit(
+/// - Writes nothing for an open-loop run, without a miss at the last waypoint, or
+///   when the ratio is below `mc_thresh::REPLANNING_BENEFIT_MIN_RATIO`.
+fn write_replanning_benefit(
     out: &mut String,
     covariance: &rpo_core::propagation::MissionCovarianceReport,
-    stats: &EnsembleStatistics,
+    report: &MonteCarloReport,
 ) {
-    // Open-loop reference: pick the axis with the largest terminal 3σ. That's
-    // the worst-case dispersion direction, the one where closed-loop help
-    // matters most.
-    let term_sig = &covariance.terminal_sigma3_position_ric_km;
-    let (axis_idx, open_loop_3sigma_km) = {
-        let mut worst_idx = 0;
-        let mut worst_val = term_sig[0].abs();
-        for i in 1..3 {
-            if term_sig[i].abs() > worst_val {
-                worst_idx = i;
-                worst_val = term_sig[i].abs();
-            }
-        }
-        (worst_idx, worst_val)
-    };
-    if open_loop_3sigma_km <= 0.0 {
+    if report.config.mode != MonteCarloMode::ClosedLoop {
         return;
     }
-    let axis_label = match axis_idx {
-        0 => "radial",
-        1 => "in-track",
-        _ => "cross-track",
-    };
-
-    // Closed-loop reference: use the FINAL waypoint's p95 miss distance. The
-    // final waypoint is the deepest accumulated dispersion in closed-loop
-    // mode (the retargeting loop still has to hit it).
-    let Some(final_miss) = stats
-        .waypoint_miss_km
-        .iter()
-        .filter_map(|p| p.as_ref())
-        .next_back()
-    else {
+    let (axis, open_loop_3sigma_km) =
+        covariance.terminal_sigma3_position_ric_km.argmax();
+    let axis_label = ["radial", "in-track", "cross-track"][axis];
+    let Some(last_miss) = report.statistics.waypoint_miss_km.iter().flatten().next_back() else {
         return;
     };
-    let closed_loop_p95_km = final_miss.p95;
-    if closed_loop_p95_km <= 0.0 {
+    // A 3-sigma bound and a 95th percentile are not the same measure, so the
+    // ratio is only good to one digit.
+    let ratio = open_loop_3sigma_km / last_miss.p95;
+    if !ratio.is_finite() || ratio < mc_thresh::REPLANNING_BENEFIT_MIN_RATIO {
         return;
     }
-
-    // Compare as "ellipsoid-equivalent distances". 3σ is a common "contains
-    // 99.7%" band; p95 is the closed-loop 95th percentile. They are not
-    // strict apples-to-apples but tell the same story to one significant
-    // figure, which is all the comparison needs to be.
-    let ratio = open_loop_3sigma_km / closed_loop_p95_km;
-    if ratio < mc_thresh::RETARGETING_SUPPRESSION_MIN_RATIO {
-        // Less than 2× suppression is barely a difference — not worth the
-        // callout. Either the dispersion is already small or the two
-        // propagations agree, in which case the user can read the individual
-        // numbers from their respective tables.
-        return;
-    }
-
     let _ = writeln!(
         out,
-        "> **Closed-loop retargeting benefit:** open-loop linear 3\u{03c3} \
-         {axis_label} bound is {open_loop_3sigma_km:.2} km vs closed-loop MC \
-         final waypoint p95 miss of {closed_loop_p95_km:.2} km \u{2014} retargeting \
-         suppresses terminal dispersion by ~{ratio:.0}\u{00d7}. This is the \
-         informal version of the `covariance_cross_check` diagnostic, which is \
-         gated off for closed-loop runs because the retargeting loop by design \
-         makes the formal check carry no information.\n",
+        "> **Closed-loop benefit:** without corrections the linear 3\u{03c3} {axis_label} bound \
+         at the end is {open_loop_3sigma_km:.2} km. With a re-plan at every waypoint the p95 miss \
+         at the last one is {:.2} km, ~{ratio:.0}\u{00d7} less.\n",
+        last_miss.p95,
     );
 }
 
@@ -638,7 +645,7 @@ mod tests {
     use super::*;
     use nalgebra::Vector3;
     use rpo_core::mission::{
-        AvoidanceManeuver, ColaConfig, CorrectionType, MonteCarloConfig, MonteCarloMode,
+        AvoidanceManeuver, ColaConfig, CorrectionType, MonteCarloConfig,
         PercentileStats,
     };
     use rpo_core::pipeline::PipelineInput;
@@ -991,20 +998,40 @@ mod tests {
     }
 
     #[test]
-    fn mc_report_config_header_carries_propagator_subtitle() {
+    fn mc_report_says_what_is_simulated() {
         let (input, output) = mission_with_cola_injected();
         let report = mc_report_with_nominal_failure();
         let baseline = mc_baseline_realistic();
         let md = mc_to_markdown(&output, &input, &report, &baseline, None);
 
         assert!(
-            md.contains("Propagator: J2+Drag STM (analytical)"),
-            "MC config header must carry the propagator subtitle; got:\n{md}"
+            md.contains("| Flight | Full-physics Nyx, chief and deputy |"),
+            "MC section must say what the samples fly in; got:\n{md}"
         );
         assert!(
-            md.contains("Min 3D distance p05 (analytical)"),
+            md.contains("Min 3D distance p05 (full physics)"),
             "MC summary row must label the propagator; got:\n{md}"
         );
+    }
+
+    /// The report states the assumed navigation error closed loop, and that it
+    /// plays no part open loop.
+    #[test]
+    fn mc_report_states_the_navigation_error() {
+        let (input, output) = mission_with_cola_injected();
+        let baseline = mc_baseline_realistic();
+        let mut report = mc_report_with_nominal_failure();
+        report.config.dispersions.navigation = Some(StateDispersion::default());
+        let md = mc_to_markdown(&output, &input, &report, &baseline, None);
+        assert!(
+            md.contains("| Navigation error per fix | position 100 / 100 / 100 m; velocity 100 / 100 / 100 mm/s"),
+            "{md}"
+        );
+
+        report.config.mode = MonteCarloMode::OpenLoop;
+        let md = mc_to_markdown(&output, &input, &report, &baseline, None);
+        assert!(md.contains("| Navigation error per fix | Not used (open loop) |"), "{md}");
+        assert!(!md.contains("Closed-loop benefit"), "{md}");
     }
 
     #[test]
@@ -1033,8 +1060,8 @@ mod tests {
             "mc.md must emit the 'final waypoint p95 > 1 km' insight; got:\n{md}"
         );
         assert!(
-            md.contains("re-targeting gate before the WP3 arrival burn"),
-            "insight must suggest a re-targeting gate; got:\n{md}"
+            md.contains("or a shorter last leg"),
+            "insight must suggest what reduces a closed-loop miss; got:\n{md}"
         );
     }
 

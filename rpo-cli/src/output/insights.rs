@@ -5,7 +5,8 @@
 //! Used by both terminal and markdown output paths.
 
 use rpo_core::mission::{
-    EnsembleStatistics, LegValidationSummary, MonteCarloReport, SafetyConfig, ValidationReport,
+    EnsembleStatistics, LegValidationSummary, MonteCarloMode, MonteCarloReport, SafetyConfig,
+    ValidationReport,
 };
 
 use super::fmt::KM_TO_M;
@@ -396,8 +397,8 @@ pub fn mc_insights(
         insights.push(Insight {
             severity: Severity::Warning,
             message: format!(
-                "{fail_pct:.1}% of samples failed to converge. Check dispersion magnitudes \
-                 and targeting configuration.",
+                "{fail_pct:.1}% of samples failed to converge (a re-plan found no burn, or the \
+                 flight failed). Check dispersion magnitudes and targeting configuration.",
             ),
         });
     }
@@ -419,11 +420,11 @@ pub fn mc_insights(
         }
     }
 
-    if let Some(insight) = mc_waypoint_growth_insight(stats) {
+    if let Some(insight) = mc_waypoint_growth_insight(stats, report.config.mode) {
         insights.push(insight);
     }
 
-    if let Some(insight) = mc_waypoint_last_p95_insight(stats) {
+    if let Some(insight) = mc_waypoint_last_p95_insight(stats, report.config.mode) {
         insights.push(insight);
     }
 
@@ -435,16 +436,17 @@ pub fn mc_insights(
 ///
 /// Fires only when the last waypoint has a populated `waypoint_miss_km` entry
 /// with `p95` above the cutoff. The message contrasts the last p95 against
-/// WP1 p95 for scale, and suggests operational mitigations (tighter tolerances,
-/// an extra intermediate waypoint, or a re-targeting gate before the arrival
-/// burn). Separate from [`mc_waypoint_growth_insight`], which reports the p50
+/// WP1 p95 for scale, and suggests what reduces a miss in the given mode. Separate from [`mc_waypoint_growth_insight`], which reports the p50
 /// growth *ratio* regardless of absolute scale.
 ///
 /// # Returns
 /// `None` when the ensemble has fewer than two waypoints, any first/last
 /// entry is missing, or the last waypoint's p95 miss is at or below
 /// [`insight_thresh::MC_FINAL_WAYPOINT_P95_ALERT_M`].
-fn mc_waypoint_last_p95_insight(stats: &EnsembleStatistics) -> Option<Insight> {
+fn mc_waypoint_last_p95_insight(
+    stats: &EnsembleStatistics,
+    mode: MonteCarloMode,
+) -> Option<Insight> {
     if stats.waypoint_miss_km.len() < 2 {
         return None;
     }
@@ -460,11 +462,25 @@ fn mc_waypoint_last_p95_insight(stats: &EnsembleStatistics) -> Option<Insight> {
         severity: Severity::Info,
         message: format!(
             "WP{last_idx} p95 miss is {last_p95_km:.2} km (vs {first_p95_m:.0} m at \
-             WP1). In 5% of samples, the final waypoint is missed by more than a kilometer in \
-             closed-loop targeting \u{2014} consider tighter tolerances, an additional \
-             intermediate waypoint, or a re-targeting gate before the WP{last_idx} arrival burn.",
+             WP1). In 5% of samples, the final waypoint is missed by more than that \
+             \u{2014} {}.",
+            miss_mitigation(mode),
         ),
     })
+}
+
+/// What makes the miss at a waypoint smaller.
+const fn miss_mitigation(mode: MonteCarloMode) -> &'static str {
+    match mode {
+        MonteCarloMode::OpenLoop => {
+            "without corrections the errors of every leg add up; fly it closed loop, or reduce \
+             the start and burn errors"
+        }
+        MonteCarloMode::ClosedLoop => {
+            "each leg starts from a new navigation fix, so this comes from the last leg alone; \
+             consider better navigation, smaller burn errors or a shorter last leg"
+        }
+    }
 }
 
 /// Render the per-waypoint miss growth insight when the ratio exceeds the alert.
@@ -472,7 +488,7 @@ fn mc_waypoint_last_p95_insight(stats: &EnsembleStatistics) -> Option<Insight> {
 /// Uses the shared [`waypoint_miss_growth`] helper so the verdict reason
 /// and the insight list stay in sync with a single traversal of
 /// `stats.waypoint_miss_km`.
-fn mc_waypoint_growth_insight(stats: &EnsembleStatistics) -> Option<Insight> {
+fn mc_waypoint_growth_insight(stats: &EnsembleStatistics, mode: MonteCarloMode) -> Option<Insight> {
     let growth = waypoint_miss_growth(stats)?;
     if growth.ratio <= insight_thresh::ERROR_GROWTH_RATIO_ALERT {
         return None;
@@ -485,8 +501,8 @@ fn mc_waypoint_growth_insight(stats: &EnsembleStatistics) -> Option<Insight> {
         severity: Severity::Info,
         message: format!(
             "Waypoint miss distance grows {ratio:.1}\u{00d7} from WP 1 ({first_m:.0}m p50) \
-             to WP {last_wp} ({last_m:.0}m p50). Later waypoints accumulate more dispersion \
-             \u{2014} consider tighter tolerances or additional intermediate waypoints.",
+             to WP {last_wp} ({last_m:.0}m p50) \u{2014} {}.",
+            miss_mitigation(mode),
         ),
     })
 }
@@ -497,7 +513,7 @@ mod tests {
     use nalgebra::Vector3;
     use rpo_core::mission::{
         AvoidanceManeuver, ColaEffectivenessEntry, CorrectionType, DispersionConfig,
-        EnsembleStatistics, MonteCarloConfig, MonteCarloMode, MonteCarloReport, OperationalSafety,
+        EnsembleStatistics, MonteCarloConfig, MonteCarloReport, OperationalSafety,
         PassiveSafety, PercentileStats, SafetyMetrics, ValidationReport,
     };
 

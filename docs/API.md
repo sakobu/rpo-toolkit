@@ -122,13 +122,26 @@ Monte Carlo ensemble with nyx full-physics propagation. Background job (minutes 
 | `deputy_eci`        | `StateVector`             | yes      |         | Deputy ECI state at mission start                                       |
 | `chief_config`      | `SpacecraftConfig`        | yes      |         | Chief spacecraft physical properties                                    |
 | `deputy_config`     | `SpacecraftConfig`        | yes      |         | Deputy spacecraft physical properties                                   |
-| `mission_config`    | `MissionConfig`           | yes      |         | Mission targeting configuration (for closed-loop re-targeting)          |
+| `mission_config`    | `MissionConfig`           | yes      |         | Mission targeting configuration (its targeting settings drive closed-loop re-planning) |
 | `propagator`        | `PropagatorChoice`        | yes      |         | `"j2"` or `{ "j2_drag": { "drag": { ... } } }` (externally-tagged enum) |
 | `drag_config`       | `DragConfig`              | no       | `null`  | Replaces the drag rates inside a `j2_drag` propagator. Ignored with `"j2"` |
 | `monte_carlo`       | `MonteCarloConfig`        | yes      |         | MC configuration (samples, dispersions, mode, seed, trajectory_steps)   |
 | `covariance_report` | `MissionCovarianceReport` | no       | `null`  | Optional covariance predictions for cross-check                         |
 
-`monte_carlo.dispersions` is used as sent. A `state`, `maneuver` or `spacecraft` entry that is missing or `null` is not dispersed. (The CLI fills missing entries from `navigation_accuracy` and `maneuver_uncertainty`; the server does not.)
+`monte_carlo.dispersions` is used as sent. A `state`, `navigation`, `maneuver` or `spacecraft` entry that is missing or `null` is not dispersed, so `closed_loop` without `navigation` means perfect navigation. (The CLI fills missing entries from `navigation_accuracy` and `maneuver_uncertainty`; the server does not.)
+
+Every sample flies chief and deputy in full physics. `monte_carlo.mode` decides which burns it flies:
+
+- `open_loop`: the burns of `mission`, without corrections. The errors of every leg add up. Only this mode can be compared with `covariance_report`.
+- `closed_loop`: re-plans at mission start and at every waypoint. The deputy gets its true relative state plus a new random error from `dispersions.navigation`, and computes the arrival burn and the burn to the next waypoint from it.
+
+Assumptions of `closed_loop`:
+
+- Navigation errors are independent between fixes and between RIC axes. Velocity is the rate in the rotating RIC frame, as in `NavigationAccuracy`.
+- The orbit of the chief is known exactly.
+- Re-plans use `propagator`, the waypoints and the flight times of `mission`. They do not know the dispersed spacecraft properties or the burn errors.
+- There are no corrections between waypoints.
+- If a re-plan finds no burn, the sample flies the nominal departure burn of that leg and has `converged: false`.
 
 Response: `progress` (0 or more), then `monte_carlo_result`
 
