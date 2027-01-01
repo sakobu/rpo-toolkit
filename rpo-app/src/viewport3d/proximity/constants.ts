@@ -25,9 +25,9 @@ export const AXES_GIZMO = {
   labelFontSize: 0.15,
   labelColor: '#000000',
   scale: 55,
-  // Room below for a head that points down, above the hotkey legend.
-  margin: [80, 112],
-} as const;
+  // Room below for a head that points down.
+  margin: [80, 88],
+} as const satisfies { margin: [number, number] } & Record<string, unknown>;
 
 export const ORBIT_CONTROLS = {
   enableDamping: true,

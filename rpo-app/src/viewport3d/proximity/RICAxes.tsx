@@ -1,7 +1,7 @@
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { Billboard, GizmoHelper, Line, Sphere, Text, useCursor } from '@react-three/drei';
 
-import { type ProximityPlane, selectDockOffsetPx, useUI } from '@/stores/ui';
+import { type ProximityPlane, useUI } from '@/stores/ui';
 import type { Vec3 } from '@/viewport3d/types';
 
 import { AXES, AXES_GIZMO, PLACEMENT_MAX_DRAG_PX } from './constants';
@@ -76,18 +76,10 @@ function Axis({ axis }: { axis: RicAxis }) {
 }
 
 export default function RICAxes() {
-  const dockOffsetPx = useUI(selectDockOffsetPx);
   const plane = useUI((s) => s.proximityView.plane);
-  // Lift by the dock's contribution to the chrome stack; the static base already
-  // accounts for the legend's clearance in the dock-hidden ("fine") baseline.
-  // Memoized so GizmoHelper doesn't see a fresh tuple reference per render.
-  const margin = useMemo<[number, number]>(() => {
-    const [mx, my] = AXES_GIZMO.margin;
-    return [mx, my + dockOffsetPx];
-  }, [dockOffsetPx]);
 
   return (
-    <GizmoHelper alignment="bottom-right" margin={margin}>
+    <GizmoHelper alignment="bottom-right" margin={AXES_GIZMO.margin}>
       <group scale={AXES_GIZMO.scale} rotation={PLANE_VIEWS[plane].rotation}>
         <Axis axis="R" />
         <Axis axis="I" />

@@ -81,7 +81,7 @@ export function NumberField({
         </FieldErrorContext>
       </div>
       {error ? (
-        <span role="alert" className="font-mono text-[9px] text-signal-abort">
+        <span role="alert" className="font-mono text-xs text-signal-abort">
           {error}
         </span>
       ) : null}

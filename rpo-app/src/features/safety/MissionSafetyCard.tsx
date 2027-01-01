@@ -37,7 +37,7 @@ export function MissionSafetyCard() {
   return (
     <section
       aria-label="mission safety"
-      className="mt-1.5 flex flex-col gap-1 rounded-xs border border-border bg-surface-2 px-2 py-1.5"
+      className="flex flex-col gap-1 rounded-xs border border-border bg-surface-2 px-2 py-1.5"
     >
       <div className="flex items-center justify-between">
         <Caps>mission safety</Caps>
@@ -62,13 +62,13 @@ export function MissionSafetyCard() {
         onCommit={(min_ei_separation_km) => setSafetyConfig({ min_ei_separation_km })}
       />
       {limits.min_ei_separation_km > capKm ? (
-        <span className="font-mono text-[10px] text-signal-hold">
+        <span className="font-mono text-xs text-signal-hold">
           {`passive separation is above the ${capKm.toFixed(1)} km this orbit supports.`}
         </span>
       ) : null}
       <div className="flex items-center justify-between">
         <Caps>formation design</Caps>
-        <div className="flex gap-0.5 text-[9px]">
+        <div className="flex gap-0.5 text-xs">
           <SegControl active={!designing} onClick={() => setFormationAlignment(null)}>
             Off
           </SegControl>
@@ -103,7 +103,7 @@ export function MissionSafetyCard() {
           </Select>
         </div>
       ) : null}
-      <span className="font-mono text-[10px] leading-relaxed text-text-dim">
+      <span className="font-mono text-xs leading-relaxed text-text-dim">
         {designing
           ? 'keep-out blocks the plan. passive separation warns, and shapes the enriched perch and safe arrivals.'
           : 'keep-out blocks the plan. passive separation only warns.'}

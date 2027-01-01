@@ -1,6 +1,5 @@
 import { useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router';
-import { ArrowRight } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 
 import { match } from '@railway-ts/pipelines/result';
@@ -8,6 +7,7 @@ import { useForm } from '@railway-ts/use-form';
 
 import type { LambertConfig, PerchGeometry, TransferResult } from 'rpo-wasm';
 
+import { SidePanel } from '@/chrome/SidePanel';
 import { PlanViewSwitch } from '@/features/safety/PlanViewSwitch';
 import {
   DIRECTION_LABELS,
@@ -27,7 +27,10 @@ import {
   REVOLUTIONS_MIN,
 } from '@/features/transfer/lambertRequest';
 import { useConfig } from '@/stores/configuration';
+import { readFormDraft, useSaveFormDraft } from '@/stores/formDrafts';
 import { selectProximityConfig, selectTransferSubSurface, usePlanner } from '@/stores/planner';
+import { STEP_PATHS } from '@/stores/steps';
+import { ActionButton } from '@/ui/ActionButton';
 import { Callout } from '@/ui/Callout';
 import { Caps } from '@/ui/Caps';
 import { FieldErrorContext } from '@/ui/FieldErrorContext';
@@ -36,11 +39,8 @@ import { Input } from '@/ui/Input';
 import { Notation } from '@/ui/Notation';
 import { SegControl } from '@/ui/SegControl';
 import { Slider } from '@/ui/Slider';
-import { withBlur } from '@/utils/blur';
 import { formatDurationShort } from '@/utils/format';
 import { computeTransfer } from '@/wasm/transfer';
-
-import { DeltaVReadout } from './DeltaVReadout';
 
 function buildPerch(values: LambertFormValues): PerchGeometry {
   switch (values.perch_mode) {
@@ -81,9 +81,11 @@ export function TransferPanel() {
   const schema = useMemo(() => lambertRequestSchema(), []);
 
   const form = useForm<LambertFormValues>(schema, {
-    initialValues: { ...LAMBERT_REQUEST_DEFAULTS },
+    initialValues: readFormDraft('xfr', LAMBERT_REQUEST_DEFAULTS),
     validationMode: 'live',
   });
+
+  useSaveFormDraft('xfr', form.values);
 
   const formIsValid = form.isValid;
 
@@ -128,20 +130,30 @@ export function TransferPanel() {
   const handleAccept = () => {
     if (transferSlot === null) return;
     usePlanner.getState().acceptTransfer();
-    void navigate('/proximity');
+    void navigate(STEP_PATHS.px);
   };
 
   const subSurface = usePlanner(selectTransferSubSurface);
   const canAccept = transferSlot !== null && lambertError === null && subSurface === null;
   const acceptDisabledReason =
     subSurface !== null
-      ? 'transfer below 200 km altitude floor — adjust tof, revolutions, or direction'
-      : undefined;
+      ? 'The transfer dips below 200 km. Change the flight time, revolutions or direction.'
+      : null;
 
   return (
-    <div className="flex flex-col gap-2.5">
-      <Caps>lambert transfer</Caps>
-
+    <SidePanel
+      title="Design the transfer"
+      intro="Fly the deputy from its own orbit to a perch next to the chief."
+      footer={
+        <ActionButton
+          onClick={handleAccept}
+          disabled={!canAccept}
+          blockedReason={acceptDisabledReason}
+        >
+          Accept transfer, go to Waypoints
+        </ActionButton>
+      }
+    >
       <FormField label="Perch reference" name="perch_mode" form={form} idPrefix="lambert">
         <div className="flex gap-0.5 text-xs">
           {PERCH_MODE_VALUES.map((v) => (
@@ -238,20 +250,6 @@ export function TransferPanel() {
       </FieldErrorContext>
 
       <PlanViewSwitch />
-      <DeltaVReadout />
-
-      <button
-        type="button"
-        onClick={withBlur(handleAccept)}
-        disabled={!canAccept}
-        aria-label={acceptDisabledReason}
-        title={acceptDisabledReason}
-        className="mt-1 flex cursor-pointer items-center justify-center gap-1.5 rounded-xs border border-accent bg-accent-dim px-2 py-1.5 font-mono text-xs tracking-wider text-accent uppercase transition-colors hover:bg-accent/10 disabled:cursor-not-allowed disabled:border-border disabled:bg-surface-2 disabled:text-text-dim disabled:hover:bg-surface-2"
-      >
-        accept transfer
-        <ArrowRight size={11} strokeWidth={1.75} />
-      </button>
-
       {lambertError !== null ? (
         <Callout tone="abort">
           <div className="flex flex-col gap-1">
@@ -260,6 +258,6 @@ export function TransferPanel() {
           </div>
         </Callout>
       ) : null}
-    </div>
+    </SidePanel>
   );
 }

@@ -1,47 +1,28 @@
-import { useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router';
 
-import { selectViewPath, usePlanner } from '@/stores/planner';
-import { Button } from '@/ui/Button';
+import { usePlanner } from '@/stores/planner';
+import { selectCurrentStep, STEP_PATHS, STEP_TITLES } from '@/stores/steps';
+import { ActionButton } from '@/ui/ActionButton';
 
-type ProceedTarget =
-  | { enabled: true; label: string; to: string }
-  | { enabled: false; label: string };
+const BLOCKED_REASON = {
+  idle: 'Load a state for the chief and the deputy to continue.',
+  err: 'The two states cannot be compared. See the error above.',
+  ok: null,
+} as const;
 
 export function ProceedButton() {
-  const classification = usePlanner((s) => s.classification);
-  const viewPath = usePlanner(selectViewPath);
+  const status = usePlanner((s) => s.classification.status);
+  const nextStep = usePlanner(selectCurrentStep);
   const navigate = useNavigate();
-  const ref = useRef<HTMLButtonElement>(null);
-
-  const target = resolveTarget(classification, viewPath);
-
-  useEffect(() => {
-    if (target.enabled) ref.current?.focus();
-  }, [target.enabled]);
-
-  const handleClick = () => {
-    if (target.enabled) void navigate(target.to);
-  };
 
   return (
-    <Button ref={ref} onClick={handleClick} disabled={!target.enabled}>
-      {target.label}
-    </Button>
+    <div className="flex w-80 flex-col gap-2">
+      <ActionButton
+        onClick={() => void navigate(STEP_PATHS[nextStep])}
+        blockedReason={BLOCKED_REASON[status]}
+      >
+        {status === 'ok' ? `Go to ${STEP_TITLES[nextStep]}` : 'Continue'}
+      </ActionButton>
+    </div>
   );
-}
-
-function resolveTarget(
-  classification: ReturnType<typeof usePlanner.getState>['classification'],
-  viewPath: ReturnType<typeof selectViewPath>,
-): ProceedTarget {
-  if (classification.status === 'idle') {
-    return { enabled: false, label: 'complete setup to proceed' };
-  }
-  if (classification.status === 'err') {
-    return { enabled: false, label: 'fix classification error to proceed' };
-  }
-  return viewPath === '/proximity'
-    ? { enabled: true, label: 'Proceed to proximity view →', to: viewPath }
-    : { enabled: true, label: 'Proceed to far-field view →', to: viewPath };
 }

@@ -11,7 +11,7 @@ type Props = Pick<MissionAnalysis, 'eclipse'>;
 export function EclipseSection({ eclipse }: Props) {
   const showShadow = useUI((s) => s.showShadow);
   const toggleShadow = useUI((s) => s.toggleShadow);
-  const expand = useUI((s) => s.expand);
+  const openTimeline = useUI((s) => s.openTimeline);
 
   if (eclipse.status === 'err') {
     return (
@@ -32,7 +32,7 @@ export function EclipseSection({ eclipse }: Props) {
       <KV k="longest" v={formatDurationShort(summary.max_shadow_duration_s)} />
       <div className="flex items-center justify-between">
         <Note>times are for the chief.</Note>
-        <InlineActionButton label="open timeline" onClick={() => expand('dock')} />
+        <InlineActionButton label="open timeline" onClick={openTimeline} />
       </div>
     </AnalysisSection>
   );

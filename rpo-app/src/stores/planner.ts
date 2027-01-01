@@ -58,20 +58,6 @@ export type PhaseState = 'active' | 'done' | 'skipped' | 'idle' | 'locked';
 
 export type PhaseRecord = {
   state: PhaseState;
-  resets?: string;
-};
-
-export const PHASE_KEYS: readonly PhaseKey[] = ['xfr', 'px', 'val', 'mc'] as const;
-
-/// Phases that run as server jobs. Their live state comes from the run store,
-/// not from `phases`, and they have nothing to edit.
-export const isRunPhase = (key: PhaseKey): key is 'val' | 'mc' => key === 'val' || key === 'mc';
-
-export const PHASE_DEFINITIONS: Record<PhaseKey, { title: string; shortLabel: string }> = {
-  xfr: { title: 'Transfer', shortLabel: 'XFR' },
-  px: { title: 'Proximity ops', shortLabel: 'PX' },
-  val: { title: 'Validate', shortLabel: 'VAL' },
-  mc: { title: 'Monte Carlo', shortLabel: 'MC' },
 };
 
 /// The transfer to the requested perch, with the perch it was aimed at.
@@ -253,11 +239,6 @@ export function resolveMissionStart(
   }
 }
 
-/// The view that matches the current phase. Once a transfer is accepted, the
-/// work happens around the chief, not around the Earth.
-export const selectViewPath = (s: Pick<PlannerState, 'phases'>): '/far-field' | '/proximity' =>
-  s.phases.xfr.state === 'active' ? '/far-field' : '/proximity';
-
 /// Judge a plan against the thresholds it was planned with. Builds a new
 /// object, so call it inside `useMemo` rather than as a store selector.
 export function planVerdict(plan: MissionPlan): SafetyVerdict | null {
@@ -338,7 +319,6 @@ const createPhaseSlice: StateCreator<
           ...s.phases,
           xfr: {
             state: 'done',
-            resets: 'all waypoints',
           },
           px: { state: 'active' },
         },

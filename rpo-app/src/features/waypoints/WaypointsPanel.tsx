@@ -1,27 +1,25 @@
-import { useMemo } from 'react';
-import { ArrowRight, Plus } from 'lucide-react';
+import { useNavigate } from 'react-router';
+import { Plus } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 
-import type { MissionPlan, SafetyVerdict } from '@/domain/missionPlan';
-import { AnalysisPanel } from '@/features/analysis/AnalysisPanel';
+import { SidePanel } from '@/chrome/SidePanel';
+import type { MissionPlan } from '@/domain/missionPlan';
 import { PropagatorSwitch } from '@/features/drag/PropagatorSwitch';
+import { MissionSafetyCard } from '@/features/safety/MissionSafetyCard';
 import { PlanViewSwitch } from '@/features/safety/PlanViewSwitch';
 import {
   planVerdict,
   selectIsAwaitingDrag,
   selectMissionSlot,
-  selectProximityConfig,
   selectWaypointRequirements,
   usePlanner,
 } from '@/stores/planner';
+import { STEP_PATHS } from '@/stores/steps';
 import { useMissionStart } from '@/stores/useMissionStart';
-import { Callout } from '@/ui/Callout';
+import { ActionButton } from '@/ui/ActionButton';
 import { Caps } from '@/ui/Caps';
 import { InlineActionButton } from '@/ui/InlineActionButton';
-import { KV } from '@/ui/KV';
-import { withBlur } from '@/utils/blur';
-import { formatDistanceKm, formatDurationShort, formatDvKmS } from '@/utils/format';
-import { vectorMag } from '@/utils/math';
+import { formatDurationShort, formatDvKmS } from '@/utils/format';
 import { relativePositionRicKm } from '@/wasm/ric';
 
 import type { WaypointDraft } from './waypoint';
@@ -52,7 +50,7 @@ export function WaypointsPanel() {
   const slot = usePlanner(selectMissionSlot);
   const start = useMissionStart();
   const requirements = usePlanner(selectWaypointRequirements);
-  const verdict = useMemo(() => planVerdict(plan), [plan]);
+  const accepted = usePlanner((s) => s.phases.px.state === 'done');
 
   const handleAdd = () => {
     const last = waypoints.at(-1)?.position_ric_km;
@@ -61,145 +59,110 @@ export function WaypointsPanel() {
   };
 
   return (
-    <div className="flex flex-col gap-2.5">
-      <PlanViewSwitch />
-      <PropagatorSwitch chiefSmaKm={start?.departure.chief.a_km ?? null} />
-      <div className="flex items-center justify-between">
-        <Caps>waypoints</Caps>
-        <div className="flex gap-1">
-          <InlineActionButton
-            icon={<Plus size={9} strokeWidth={1.75} />}
-            label="add"
-            onClick={handleAdd}
-            aria-label="add waypoint"
-          />
-          {waypoints.length > 0 ? (
+    <SidePanel
+      title="Plan waypoints"
+      intro={
+        accepted
+          ? 'The plan is accepted. Edit it to change anything here.'
+          : 'Shift-click the grid to place a waypoint. Drag it to move it.'
+      }
+      footer={<PlanFooter plan={plan} accepted={accepted} />}
+    >
+      {/* Disables every control inside once the plan is accepted. */}
+      <fieldset disabled={accepted} className="flex min-w-0 flex-col gap-3">
+        <div className="flex items-center justify-between">
+          <Caps>waypoints</Caps>
+          <div className="flex gap-1">
             <InlineActionButton
-              label="× clear"
-              tone="abort"
-              onClick={clearWaypoints}
-              aria-label="clear all waypoints"
+              icon={<Plus size={10} strokeWidth={1.75} />}
+              label="add"
+              onClick={handleAdd}
+              aria-label="add waypoint"
             />
-          ) : null}
+            {waypoints.length > 0 ? (
+              <InlineActionButton
+                label="× clear"
+                tone="abort"
+                onClick={clearWaypoints}
+                aria-label="clear all waypoints"
+              />
+            ) : null}
+          </div>
         </div>
-      </div>
-
-      {waypoints.length === 0 ? (
-        <p className="font-mono text-xs leading-relaxed text-text-dim">
-          add a waypoint here, or shift-click the grid to place one. drag a waypoint to move it.
-          both work in the plane you are viewing.
-        </p>
-      ) : (
-        <ol className="flex flex-col gap-1.5">
-          {waypoints.map((waypoint, index) => (
-            <WaypointCard
-              key={waypoint.id}
-              waypoint={waypoint}
-              number={index + 1}
-              leg={slot?.mission.legs[index] ?? null}
-              requirements={requirements}
-              onChange={(patch) => updateWaypoint(waypoint.id, patch)}
-              onRemove={() => removeWaypoint(waypoint.id)}
-            />
-          ))}
-        </ol>
-      )}
-
-      <PlanReadout plan={plan} verdict={verdict} />
-      <RangeAdvisory waypoints={waypoints} chiefSmaKm={start?.departure.chief.a_km ?? null} />
-      <AnalysisPanel />
-      <AcceptPlanButton
-        ready={plan.status === 'ok'}
-        keepOutViolated={verdict?.keepOutViolated ?? false}
-      />
-    </div>
+        {waypoints.length > 0 ? (
+          <ol className="flex flex-col gap-1.5">
+            {waypoints.map((waypoint, index) => (
+              <WaypointCard
+                key={waypoint.id}
+                waypoint={waypoint}
+                number={index + 1}
+                leg={slot?.mission.legs[index] ?? null}
+                requirements={requirements}
+                onChange={(patch) => updateWaypoint(waypoint.id, patch)}
+                onRemove={() => removeWaypoint(waypoint.id)}
+              />
+            ))}
+          </ol>
+        ) : null}
+        <h3 className="border-t border-border pt-3 text-sm font-semibold text-text">
+          Applies to the whole plan
+        </h3>
+        <MissionSafetyCard />
+        <PlanViewSwitch />
+        <PropagatorSwitch chiefSmaKm={start?.departure.chief.a_km ?? null} />
+      </fieldset>
+    </SidePanel>
   );
 }
 
-function PlanReadout({ plan, verdict }: { plan: MissionPlan; verdict: SafetyVerdict | null }) {
+function PlanFooter({ plan, accepted }: { plan: MissionPlan; accepted: boolean }) {
+  const navigate = useNavigate();
+  const acceptProximity = usePlanner((s) => s.acceptProximity);
+  const editPhase = usePlanner((s) => s.editPhase);
+  const awaitingDrag = usePlanner(selectIsAwaitingDrag);
+  const mission = plan.status === 'ok' ? plan.slot.mission : null;
+  const goToValidate = () => void navigate(STEP_PATHS.val);
+
+  return (
+    <>
+      {mission ? (
+        <div className="flex items-baseline justify-between text-sm">
+          <span className="text-text-muted">Total</span>
+          <span className="font-mono text-text">
+            {`${formatDvKmS(mission.total_dv_km_s)}, ${formatDurationShort(mission.total_duration_s)}`}
+          </span>
+        </div>
+      ) : null}
+      {accepted ? (
+        <>
+          <ActionButton tone="secondary" onClick={() => editPhase('px')}>
+            Edit plan
+          </ActionButton>
+          <ActionButton onClick={goToValidate}>Go to Validate</ActionButton>
+        </>
+      ) : (
+        <ActionButton
+          blockedReason={acceptBlocker(plan, awaitingDrag)}
+          onClick={() => {
+            acceptProximity();
+            goToValidate();
+          }}
+        >
+          Accept plan, go to Validate
+        </ActionButton>
+      )}
+    </>
+  );
+}
+
+function acceptBlocker(plan: MissionPlan, awaitingDrag: boolean): string | null {
   switch (plan.status) {
     case 'idle':
-      return null;
+      return 'Add a waypoint first.';
     case 'err':
-      return (
-        <Callout tone="abort">
-          <div className="flex flex-col gap-1">
-            <span className="tracking-wider uppercase">plan unavailable</span>
-            <span className="text-xs lowercase">{plan.message}</span>
-          </div>
-        </Callout>
-      );
+      return 'The plan could not be computed. See plan checks.';
     case 'ok':
-      return (
-        <>
-          <div className="flex flex-col gap-1 rounded-xs border border-border bg-surface-2 px-2 py-1.5">
-            <KV k="Δv waypoints" v={formatDvKmS(plan.slot.mission.total_dv_km_s)} />
-            <KV k="duration" v={formatDurationShort(plan.slot.mission.total_duration_s)} />
-          </div>
-          {verdict?.keepOutViolated && verdict.closest ? (
-            <Callout tone="abort">
-              <div className="flex flex-col gap-1">
-                <span className="tracking-wider uppercase">keep-out violated</span>
-                <span className="text-[10px] lowercase">
-                  {`leg ${verdict.closest.legIndex + 1} passes ${formatDistanceKm(verdict.closest.distance_km)} from the chief. move a waypoint, change its flight time, or lower the keep-out.`}
-                </span>
-              </div>
-            </Callout>
-          ) : null}
-        </>
-      );
+      if (planVerdict(plan)?.keepOutViolated) return 'The plan enters the keep-out.';
+      return awaitingDrag ? 'Wait for the drag estimate, or switch to J2.' : null;
   }
-}
-
-// The engine will still solve outside the linear regime, just less accurately,
-// so this warns instead of blocking.
-function RangeAdvisory({
-  waypoints,
-  chiefSmaKm,
-}: {
-  waypoints: readonly WaypointDraft[];
-  chiefSmaKm: number | null;
-}) {
-  const threshold = usePlanner((s) => selectProximityConfig(s.proximityConfig).roe_threshold);
-  if (chiefSmaKm === null) return null;
-  const limitKm = chiefSmaKm * threshold;
-  const outside = waypoints.flatMap((w, index) =>
-    vectorMag(w.position_ric_km) > limitKm ? [`wp${index + 1}`] : [],
-  );
-  if (outside.length === 0) return null;
-  return (
-    <Callout tone="hold">
-      <span className="text-xs lowercase">
-        {`${outside.join(', ')} beyond ${limitKm.toFixed(0)} km, outside the proximity range. the plan loses accuracy there.`}
-      </span>
-    </Callout>
-  );
-}
-
-function AcceptPlanButton({
-  ready,
-  keepOutViolated,
-}: {
-  ready: boolean;
-  keepOutViolated: boolean;
-}) {
-  const acceptProximity = usePlanner((s) => s.acceptProximity);
-  const awaitingDrag = usePlanner(selectIsAwaitingDrag);
-  const disabledReason = keepOutViolated
-    ? 'trajectory enters the keep-out distance'
-    : awaitingDrag
-      ? 'wait for the drag estimate, or switch to J2'
-      : undefined;
-  return (
-    <button
-      type="button"
-      onClick={withBlur(acceptProximity)}
-      disabled={!ready || keepOutViolated || awaitingDrag}
-      title={disabledReason}
-      className="mt-1 flex cursor-pointer items-center justify-center gap-1.5 rounded-xs border border-accent bg-accent-dim px-2 py-1.5 font-mono text-xs tracking-wider text-accent uppercase transition-colors hover:bg-accent/10 disabled:cursor-not-allowed disabled:border-border disabled:bg-surface-2 disabled:text-text-dim disabled:hover:bg-surface-2"
-    >
-      accept plan
-      <ArrowRight size={11} strokeWidth={1.75} />
-    </button>
-  );
 }
