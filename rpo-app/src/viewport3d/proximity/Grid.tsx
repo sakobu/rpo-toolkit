@@ -40,9 +40,9 @@ export default function Grid({ sizeM, sectionSizeM }: Props) {
     const offset = sectionSizeM * GRID_LABEL_OFFSET_RATIO;
     const result: Marker[] = [];
     for (let d = sectionSizeM; d <= half; d += sectionSizeM) {
-      // I-axis (X) labels — sit just off the R=0 line, in the grid plane.
-      result.push({ position: [d, -offset, 0], label: formatDistance(d) });
-      result.push({ position: [-d, -offset, 0], label: formatDistance(-d) });
+      // I-axis labels (positive to the left) — just off the R=0 line, in the grid plane.
+      result.push({ position: [-d, -offset, 0], label: formatDistance(d) });
+      result.push({ position: [d, -offset, 0], label: formatDistance(-d) });
       // R-axis (Y) labels — sit just off the I=0 line, in the grid plane.
       result.push({ position: [-offset, d, 0], label: formatDistance(d) });
       result.push({ position: [-offset, -d, 0], label: formatDistance(-d) });

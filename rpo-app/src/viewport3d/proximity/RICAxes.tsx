@@ -5,6 +5,7 @@ import { selectDockOffsetPx, useUI } from '@/stores/ui';
 import type { Vec3 } from '@/viewport3d/types';
 
 import { AXES, AXES_GIZMO } from './constants';
+import { ricToPosition } from './coordinates';
 
 type AxisProps = {
   direction: Vec3;
@@ -44,7 +45,6 @@ function Axis({ direction, color, label }: AxisProps) {
   );
 }
 
-// R = +Y (up), I = +X (right), C = +Z (depth) — matches ricToPosition mapping.
 export default function RICAxes() {
   const dockOffsetPx = useUI(selectDockOffsetPx);
   // Lift by the dock's contribution to the chrome stack; the static base already
@@ -58,9 +58,9 @@ export default function RICAxes() {
   return (
     <GizmoHelper alignment="bottom-right" margin={margin}>
       <group scale={AXES_GIZMO.scale}>
-        <Axis direction={[0, 1, 0]} color={AXES.R.color} label={AXES.R.label} />
-        <Axis direction={[1, 0, 0]} color={AXES.I.color} label={AXES.I.label} />
-        <Axis direction={[0, 0, 1]} color={AXES.C.color} label={AXES.C.label} />
+        <Axis direction={ricToPosition([1, 0, 0])} color={AXES.R.color} label={AXES.R.label} />
+        <Axis direction={ricToPosition([0, 1, 0])} color={AXES.I.color} label={AXES.I.label} />
+        <Axis direction={ricToPosition([0, 0, 1])} color={AXES.C.color} label={AXES.C.label} />
       </group>
     </GizmoHelper>
   );
