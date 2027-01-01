@@ -14,7 +14,7 @@ use rpo_core::propagation::lambert::LambertTransfer;
 use rpo_core::types::{SpacecraftConfig, StateVector};
 
 use super::errors::ValidationError;
-use crate::nyx_bridge::propagate_final_state;
+use crate::nyx_bridge::{fly_both, propagate_final_state};
 use crate::run_control::FlightMeter;
 
 /// Lowest planned altitude that is flown (km).
@@ -78,7 +78,7 @@ pub(super) fn validate_transfer(
             ctx.meter.advance(step_s)
         })
     };
-    let (chief, deputy) = rayon::join(
+    let (chief, deputy) = fly_both(
         || fly(&leg.chief_departure, ctx.chief_config),
         || fly(&transfer.departure_state, ctx.deputy_config),
     );

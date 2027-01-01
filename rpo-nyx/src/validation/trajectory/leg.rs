@@ -18,7 +18,7 @@ use super::super::eclipse::EclipseSample;
 use super::super::errors::ValidationError;
 use super::cola::ColaValidationInput;
 use crate::nyx_bridge::{
-    apply_impulse, min_distance_3d_km, pair_samples, propagate_segment_stepwise,
+    apply_impulse, fly_both, min_distance_3d_km, pair_samples, propagate_segment_stepwise,
     query_anise_eclipse, sample_plan, state_to_orbit, ChiefDeputySnapshot, SamplePlan, TimedState,
 };
 use crate::run_control::FlightMeter;
@@ -199,7 +199,7 @@ fn propagate_segment_parallel(
 ) -> Result<SegmentOutput, ValidationError> {
     let SamplePlan { n_flown, reported } = sample_plan(chief_state, duration_s, n_samples);
     let on_step = |step_s| ctx.meter.advance(step_s);
-    let (chief_result, deputy_result) = rayon::join(
+    let (chief_result, deputy_result) = fly_both(
         || -> Result<Vec<TimedState>, ValidationError> {
             Ok(propagate_segment_stepwise(
                 chief_state,

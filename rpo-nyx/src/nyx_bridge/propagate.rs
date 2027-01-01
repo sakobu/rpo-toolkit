@@ -1,5 +1,6 @@
 //! Nyx-space propagation wrappers, impulse application, and safety state construction.
 
+use std::panic::resume_unwind;
 use std::sync::Arc;
 
 use anise::constants::frames::{SUN_J2000, EARTH_J2000 as ANISE_EARTH_J2000};
@@ -7,7 +8,6 @@ use anise::prelude::{Almanac, Frame, Orbit};
 use hifitime::{Duration, Epoch};
 use nalgebra::Vector3;
 use nyx_space::md::prelude::{Propagator, SpacecraftDynamics};
-use rayon::prelude::*;
 
 use serde::Serialize;
 
@@ -242,6 +242,25 @@ pub fn apply_impulse(
     })
 }
 
+/// Fly chief and deputy at the same time, each on its own thread.
+///
+/// Uses plain threads because a flight takes long enough to fill a shared
+/// thread pool: another run would then wait in its queue, where it cannot see
+/// that it was cancelled.
+///
+/// # Panics
+/// Passes on a panic of `fly_deputy`.
+pub(crate) fn fly_both<C, D: Send>(
+    fly_chief: impl FnOnce() -> C,
+    fly_deputy: impl FnOnce() -> D + Send,
+) -> (C, D) {
+    std::thread::scope(|scope| {
+        let deputy = scope.spawn(fly_deputy);
+        let chief = fly_chief();
+        (chief, deputy.join().unwrap_or_else(|panic| resume_unwind(panic)))
+    })
+}
+
 /// Build [`PropagatedState`] entries from chief/deputy ECI pairs for safety analysis.
 ///
 /// For each pair, converts ECI states to mean elements, computes QNS ROE,
@@ -261,7 +280,7 @@ pub fn build_nyx_safety_states(
     chief_deputy_pairs: &[ChiefDeputySnapshot],
 ) -> Result<Vec<PropagatedState>, NyxBridgeError> {
     chief_deputy_pairs
-        .par_iter()
+        .iter()
         .map(|snapshot| {
             let chief_mean = state_to_mean(&snapshot.chief)?;
             let deputy_mean = state_to_mean(&snapshot.deputy)?;

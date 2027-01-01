@@ -353,7 +353,7 @@ mod tests {
         ValidationError, ValidationPipelineCtx, ValidationReport,
     };
     use crate::nyx_bridge;
-    use crate::run_control::RunProgress;
+    use crate::run_control::{with_busy_global_pool, RunProgress};
     use rpo_core::mission::config::MissionConfig;
     use rpo_core::mission::types::Waypoint;
     use rpo_core::propagation::propagator::PropagationModel;
@@ -1142,5 +1142,23 @@ mod tests {
         // Chief and deputy can each finish the step they were on.
         let last = last.into_inner().unwrap();
         assert!(last < 0.3, "flew on to {last}");
+    }
+
+    /// A validation can be cancelled while an ensemble keeps the global pool
+    /// busy, so it must not wait for that pool.
+    #[test]
+    #[ignore = "requires MetaAlmanac (network on first run)"]
+    fn validation_is_cancelled_while_the_global_pool_is_busy() {
+        // Load it first: the time limit is for the validation alone.
+        let _almanac = nyx_bridge::shared_almanac_for_tests();
+        let result = with_busy_global_pool(|| {
+            validate_followed(&|_, cancel| cancel.store(true, Ordering::Relaxed))
+        })
+        .expect("the validation waited for the global pool");
+        assert!(
+            matches!(&result, Err(ValidationError::NyxBridge(e)) if matches!(**e, NyxBridgeError::Cancelled)),
+            "{:?}",
+            result.err()
+        );
     }
 }
