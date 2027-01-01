@@ -296,24 +296,22 @@ const SAFETY_RC_NEAR_ZERO_KM: f64 = 0.01;
 /// Absolute tolerance for 3D distance comparison (km). Same effects as R/C;
 /// absolute because 3D distance can be small.
 const SAFETY_3D_ABSOLUTE_TOL_KM: f64 = 0.5;
-/// Relative tolerance for e/i vector separation comparison. ROE-level drift
-/// O(1e-5) over 1-3 orbits.
-const SAFETY_EI_RELATIVE_TOL: f64 = 0.50;
-/// Below this threshold (km), e/i separation values are too small for a
-/// meaningful relative-error comparison.
-const SAFETY_EI_NEAR_ZERO_KM: f64 = 1e-6;
+/// Absolute tolerance for the passive separation (km). It cannot change by more
+/// than the ROE times the semi-major axis, and the forces that the plan leaves
+/// out change those by about a meter in these missions. Absolute, because the
+/// path of a mission with waypoints on the V-bar crosses that of the chief.
+const SAFETY_EI_ABSOLUTE_TOL_KM: f64 = 0.002;
 
 /// Assert that analytical and numerical safety metrics agree within the
 /// module-scoped tolerances (`SAFETY_RC_RELATIVE_TOL`,
-/// `SAFETY_3D_ABSOLUTE_TOL_KM`, `SAFETY_EI_RELATIVE_TOL`).
+/// `SAFETY_3D_ABSOLUTE_TOL_KM`, `SAFETY_EI_ABSOLUTE_TOL_KM`).
 ///
 /// Silent on success. On failure, the `assert!` message contains the full
 /// side-by-side comparison banner so CI shows the divergence without
 /// having to re-run locally.
 ///
-/// R/C and e/i comparisons are relative and are skipped when either
-/// reference value is below its `*_NEAR_ZERO_KM` threshold (e.g. a V-bar
-/// configuration has ~zero R/C, making relative error undefined).
+/// The R/C comparison is relative and is skipped below `SAFETY_RC_NEAR_ZERO_KM`
+/// (a V-bar configuration has ~zero R/C, making relative error undefined).
 pub(super) fn assert_safety_agreement(
     analytical: &SafetyMetrics,
     numerical: &SafetyMetrics,
@@ -365,21 +363,14 @@ pub(super) fn assert_safety_agreement(
          (expected < {SAFETY_3D_ABSOLUTE_TOL_KM})",
     );
 
-    let ei_ref = analytical
-        .passive
-        .min_ei_separation_km
-        .max(numerical.passive.min_ei_separation_km);
-    if ei_ref > SAFETY_EI_NEAR_ZERO_KM {
-        let ei_rel_err = (analytical.passive.min_ei_separation_km
-            - numerical.passive.min_ei_separation_km)
-            .abs()
-            / ei_ref;
-        assert!(
-            ei_rel_err < SAFETY_EI_RELATIVE_TOL,
-            "{banner}\ne/i separation relative error = {ei_rel_err:.2} \
-             (expected < {SAFETY_EI_RELATIVE_TOL})",
-        );
-    }
+    let ei_err_km = (analytical.passive.min_ei_separation_km
+        - numerical.passive.min_ei_separation_km)
+        .abs();
+    assert!(
+        ei_err_km < SAFETY_EI_ABSOLUTE_TOL_KM,
+        "{banner}\ne/i separation error = {ei_err_km:.6} km \
+         (expected < {SAFETY_EI_ABSOLUTE_TOL_KM})",
+    );
 }
 
 /// Nyx post-COLA minimum distance must exceed this fraction of the target

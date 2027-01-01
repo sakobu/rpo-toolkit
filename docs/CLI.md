@@ -42,7 +42,7 @@ Free-drift (abort-case) analysis and the closest approaches of every leg, its st
 
 **COLA auto-compute:** When `config.safety` is present and any POCA violates `min_distance_3d_km`, collision avoidance maneuvers are automatically computed using the safety threshold as the target distance and a default budget of 10 m/s. The `--cola-threshold` and `--cola-budget` flags override this auto-derived config. Post-avoidance multi-leg verification detects secondary conjunctions (where an avoidance maneuver on one leg creates a new violation on a downstream leg). Legs where COLA fails (budget exceeded, degenerate geometry) are reported as skipped. A burn whose later legs could not all be checked is listed under "COLA Burns Not Fully Checked" with the reason.
 
-**Formation design:** When `--auto-enrich` is set, the pipeline computes an enrichment suggestion (safe e/i vectors per D'Amico Eq. 2.22) and applies it to the perch ROE before waypoint targeting. Per-waypoint enrichment advisory and per-leg transit e/i separation profiles are computed and displayed alongside the standard mission output.
+**Formation design:** When `--auto-enrich` is set, the pipeline replaces the perch by one that keeps the separation for a day without burns (see [formation-design.md](formation-design.md)) before waypoint targeting. The design uses the propagator of the plan, with the measured drag when `--auto-drag` is set. `safety_requirements.coast_s` in the input sets another duration. Per-waypoint safe arrivals and per-leg transit e/i separation profiles are computed and displayed alongside the standard mission output.
 
 ```bash
 cargo run -p rpo-cli -- mission -i examples/mission.json

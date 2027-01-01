@@ -1,6 +1,6 @@
 # RPO Toolkit
 
-RPO Toolkit is a paper-traceable implementation of spacecraft rendezvous and proximity-operations mission design in Rust. Every algorithm — quasi-nonsingular ROE, J2 and differential-drag analytical propagation, e/i-separation passive safety, null-space-projected formation design, closest approach — cites its source equation (Koenig 2017, D'Amico 2010, Meeus) and is validated against nyx-space full-physics propagation to the meter.
+RPO Toolkit is a paper-traceable implementation of spacecraft rendezvous and proximity-operations mission design in Rust. Every algorithm — quasi-nonsingular ROE, J2 and differential-drag analytical propagation, e/i-separation passive safety, drag-aware formation design, closest approach — cites its source equation (Koenig 2017, D'Amico 2010, Meeus) and is validated against nyx-space full-physics propagation to the meter.
 
 The workspace is split into two engines: a fast, browser-deployable analytical core (MIT/Apache) and a full-physics numerical engine (AGPL, via nyx-space) for drag extraction, validation, and Monte Carlo. The same mission designer that plans a formation in a browser tab runs Monte Carlo on a server.
 
@@ -160,7 +160,7 @@ RPO Toolkit    : compute baseline + enriched plans → present both →
 
 The toolkit implements the quasi-nonsingular ROE formation-design vocabulary from D'Amico 2010 as an advisory layer with accept/dismiss affordance. Short maneuver legs naturally produce poor intermediate e/i geometry even when 3D keep-out is fully satisfied, so the tool enforces what must not be violated (keep-out distance, checked along the whole path, not only at samples) and evaluates what requires analyst judgment (passive safety, advisory cards with explicit opt-in).
 
-See [docs/formation-design.md](docs/formation-design.md) for the primitives (e/i separation, null-space waypoint enrichment, perch enrichment, transit monitoring, free-drift abort) and their equation-to-function mapping.
+See [docs/formation-design.md](docs/formation-design.md) for the primitives (passive separation, perches and arrivals that hold it for a day under J2 and drag, transit monitoring, free-drift abort) and their equation-to-function mapping.
 
 ## Performance
 
@@ -328,9 +328,8 @@ Solo-authored, actively developed, research-grade Rust. Not on `crates.io` — b
 
 **In progress / next:**
 
-1. **Drag-aware formation design** — drag-rate feedback into waypoint null-space enrichment so drift compensation happens upstream of the analyst advisory rather than as a post-hoc warning.
-2. **Attitude timeline** — pointing over the mission, including slews and turning to the burn direction.
-3. **Finite burns** — burns with duration, for maneuvers that cannot be treated as impulsive.
+1. **Attitude timeline** — pointing over the mission, including slews and turning to the burn direction.
+2. **Finite burns** — burns with duration, for maneuvers that cannot be treated as impulsive.
 
 ## Contact & Citation
 

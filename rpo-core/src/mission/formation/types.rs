@@ -3,27 +3,42 @@
 use nalgebra::Vector3;
 use serde::{Deserialize, Serialize};
 
+use crate::constants::SECONDS_PER_DAY;
 use crate::mission::safety::EiSeparation;
 use crate::types::QuasiNonsingularROE;
+
+use super::FormationDesignError;
 
 // ---------------------------------------------------------------------------
 // Configuration
 // ---------------------------------------------------------------------------
 
+/// Coast that a formation has to stay safe over when none is given (s). One
+/// day, the time in which an operator can be expected to notice a silent
+/// spacecraft and act.
+pub const DEFAULT_COAST_S: f64 = SECONDS_PER_DAY;
+
+/// Serde needs a function for a default.
+fn default_coast_s() -> f64 {
+    DEFAULT_COAST_S
+}
+
 /// Safety requirements for formation design enrichment.
 ///
 /// No `Default` — every construction site must specify a positive
-/// `min_separation_km` and an explicit alignment, matching the
-/// `min_separation_km > 0` invariant documented in the `safety_envelope`
-/// module. The "no requirements requested" state is modeled by the
+/// `min_separation_km`, a coast and an explicit alignment. The "no requirements requested" state is modeled by the
 /// [`EnrichmentSuggestion::Baseline`] variant rather than a zero-valued
 /// sentinel of this struct.
 #[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
 #[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct SafetyRequirements {
-    /// Minimum R/C separation (km) — maps to `d_min` in D'Amico Eq. 2.22.
+    /// Minimum R/C separation (km) — maps to `d_min` in D'Amico Eq. 2.24.
     pub min_separation_km: f64,
+    /// Time without burns over which the separation has to hold (s). One day by
+    /// default. Zero asks for the separation at the start only.
+    #[serde(default = "default_coast_s")]
+    pub coast_s: f64,
     /// Preferred e/i alignment strategy.
     #[serde(default)]
     pub alignment: EiAlignment,
@@ -36,7 +51,7 @@ pub struct SafetyRequirements {
 /// maximize the passive safety metric (D'Amico Eq. 2.23).
 #[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
 #[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Default, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum EiAlignment {
     /// Parallel e/i vectors (φ = θ). Maximizes passive safety.
@@ -74,16 +89,17 @@ impl From<AppliedEiAlignment> for EiAlignment {
 // Enrichment results
 // ---------------------------------------------------------------------------
 
-/// How the enrichment was applied.
+/// What the baseline of an enriched waypoint was.
 #[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
 #[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EnrichmentMode {
-    /// Position-only waypoint: 3 DOF free, null-space projection applied.
+    /// Only the position is given. The baseline is the smallest ROE at it.
     PositionOnly,
-    /// Position + velocity specified: 0 DOF free, enrichment is advisory only.
-    /// The enriched ROE shows what a safe state WOULD look like.
+    /// Position and velocity are given, which determines the baseline. It is kept
+    /// if it is safe already, otherwise the enriched ROE is a proposal that
+    /// needs another velocity.
     VelocityConstrained,
 }
 
@@ -94,16 +110,20 @@ pub enum EnrichmentMode {
 pub struct EnrichedWaypoint {
     /// The safety-enriched ROE target.
     pub roe: QuasiNonsingularROE,
-    /// The original (minimum-norm) ROE for comparison.
+    /// The ROE before enrichment, see [`EnrichmentMode`].
     pub baseline_roe: QuasiNonsingularROE,
-    /// RIC position — identical to operator's input (null-space guarantee).
+    /// RIC position, the one that was asked for. Both ROE are at it.
     #[cfg_attr(feature = "wasm", tsify(type = "[number, number, number]"))]
     pub position_ric_km: Vector3<f64>,
-    /// E/I separation of the enriched state (D'Amico Eq. 2.22).
+    /// E/I separation of the enriched state at the waypoint.
     pub enriched_ei: EiSeparation,
-    /// E/I separation of the baseline (unenriched) state.
+    /// E/I separation of the baseline (unenriched) state at the waypoint.
     pub baseline_ei: EiSeparation,
-    /// Euclidean norm of the null-space perturbation (dimensionless ROE).
+    /// Smallest separation of the enriched state over the required coast (km).
+    pub enriched_coast_min_separation_km: f64,
+    /// Smallest separation of the baseline over the required coast (km).
+    pub baseline_coast_min_separation_km: f64,
+    /// Euclidean norm of the change from the baseline (dimensionless ROE).
     pub perturbation_norm: f64,
     /// How enrichment was applied (position-only vs velocity-constrained).
     pub mode: EnrichmentMode,
@@ -114,24 +134,36 @@ pub struct EnrichedWaypoint {
     pub resolved_alignment: AppliedEiAlignment,
 }
 
-/// Drift-aware e/i prediction for the first coast arc, evaluated at the
-/// epoch of parallel alignment (mid-transit).
-///
-/// Populated by [`compute_formation_report`](crate::pipeline::execute::compute_formation_report):
-/// [`enrich_with_drift_compensation`](super::transit::enrich_with_drift_compensation)
-/// produces a pre-rotated departure ROE, which is then propagated forward
-/// by `tof/2` under the J2 STM; the e/i separation is read at that epoch.
-/// Fields reflect the mid-transit state — NOT the departure epoch (which
-/// carries the pre-rotated, lagged phase by construction).
+/// Outcome of looking for a passively safe arrival at one waypoint.
 #[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
 #[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct DriftPrediction {
-    /// Predicted minimum e/i separation at mid-transit (km).
-    pub predicted_min_ei_km: f64,
-    /// Predicted e/i phase angle at mid-transit (rad). Should be
-    /// approximately zero when compensation is working correctly.
-    pub predicted_phase_angle_rad: f64,
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum WaypointEnrichment {
+    /// There is one, possibly the planned arrival itself.
+    Available(EnrichedWaypoint),
+    /// There is none.
+    Unavailable {
+        /// Human-readable cause.
+        reason: String,
+    },
+}
+
+impl WaypointEnrichment {
+    /// The safe arrival, if there is one.
+    #[must_use]
+    pub const fn available(&self) -> Option<&EnrichedWaypoint> {
+        match self {
+            Self::Available(enriched) => Some(enriched),
+            Self::Unavailable { .. } => None,
+        }
+    }
+}
+
+impl From<Result<EnrichedWaypoint, FormationDesignError>> for WaypointEnrichment {
+    fn from(result: Result<EnrichedWaypoint, FormationDesignError>) -> Self {
+        result.map_or_else(|error| Self::Unavailable { reason: error.to_string() }, Self::Available)
+    }
 }
 
 /// Result of enriching a perch geometry with safe e/i vectors.
@@ -143,11 +175,11 @@ pub struct SafePerch {
     pub baseline_roe: QuasiNonsingularROE,
     /// The enriched ROE (geometric perch + safe e/i vectors).
     pub roe: QuasiNonsingularROE,
-    /// E-vector magnitude added (km, dimensional = a * |δe|).
+    /// E-vector magnitude (km, dimensional = a * |δe|).
     pub de_magnitude_km: f64,
-    /// I-vector magnitude added (km, dimensional = a * |δi|).
+    /// I-vector magnitude (km, dimensional = a * |δi|).
     pub di_magnitude_km: f64,
-    /// Resulting minimum R/C separation (D'Amico Eq. 2.23, km).
+    /// Smallest R/C separation over the required coast (km).
     pub min_rc_separation_km: f64,
     /// Which alignment was applied.
     pub alignment: AppliedEiAlignment,
@@ -209,18 +241,6 @@ impl EnrichmentSuggestion {
 // Transit safety
 // ---------------------------------------------------------------------------
 
-/// Whether J2 drift compensation was applied or skipped.
-#[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
-#[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum DriftCompensationStatus {
-    /// Drift compensation was applied (pre-rotated e/i for mid-transit alignment).
-    Applied,
-    /// Drift compensation was skipped (arc too long, near-critical inclination, etc.).
-    Skipped,
-}
-
 /// Single sample in the e/i separation profile.
 #[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
 #[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
@@ -260,8 +280,7 @@ pub struct TransitSafetyReport {
 /// Formation design report for a complete mission.
 ///
 /// The `waypoints` and `transit_safety` vectors are indexed by leg — each
-/// element corresponds to the leg at the same index. `None` entries indicate
-/// that enrichment or assessment failed for that leg (non-fatal).
+/// element corresponds to the leg at the same index.
 #[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
 #[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -269,8 +288,7 @@ pub struct FormationDesignReport {
     /// Perch enrichment outcome — either enriched or baseline.
     pub perch: EnrichmentSuggestion,
     /// Per-waypoint enrichment results (advisory), indexed by leg.
-    /// `None` if enrichment failed for that waypoint.
-    pub waypoints: Vec<Option<EnrichedWaypoint>>,
+    pub waypoints: Vec<WaypointEnrichment>,
     /// Per-leg transit safety profiles, indexed by leg.
     /// `None` if assessment failed for that leg.
     pub transit_safety: Vec<Option<TransitSafetyReport>>,
@@ -278,8 +296,4 @@ pub struct FormationDesignReport {
     /// `None` when no transit assessments succeeded.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mission_min_ei_separation_km: Option<f64>,
-    /// Drift-aware e/i prediction for the leg-1 coast arc.
-    /// Present when leg-1 TOF is within the J2 drift compensation regime.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub drift_prediction: Option<DriftPrediction>,
 }

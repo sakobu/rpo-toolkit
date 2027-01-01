@@ -14,8 +14,10 @@
 //! Orbit-averaged formation geometry bounds from D'Amico Sec. 2.2 —
 //! meaningful for uncontrolled drift, abort/contingency analysis, or
 //! long-coast formation flying:
-//! - **E/I vector separation** (D'Amico Eq. 2.22): orbit-averaged minimum
-//!   R/C bound from relative eccentricity and inclination vector geometry.
+//! - **E/I vector separation** (minimum of D'Amico Eq. 2.21): smallest R/C
+//!   separation over a revolution, from the relative eccentricity and
+//!   inclination vectors and the semi-major axis offset. Eq. 2.22 is the case
+//!   without an offset.
 //!
 //! The passive safety metric is **not enforced during active waypoint
 //! targeting** — the planner does not optimize for e/i separation. High
@@ -32,11 +34,8 @@ use crate::types::{DepartureState, MeanElements, QuasiNonsingularROE};
 use super::coast::{distance_3d_km, distance_rc_km, Coast};
 use super::config::SafetyConfig;
 use super::distance_search::find_minimum_distance;
+use super::rc_ellipse::min_rc_separation;
 use super::types::{ManeuverLeg, OperationalSafety, PassiveSafety, SafetyMetrics};
-
-/// Degenerate e/i vector guard for D'Amico Eq. 2.22 — below this magnitude,
-/// the e/i separation formula is undefined (division by zero).
-pub(crate) const ROE_MAG_EPSILON: f64 = 1e-15;
 
 /// Minimum along-track distance (km) to qualify as along-track dominated.
 /// Prevents degenerate classification when both R/C and along-track are
@@ -71,13 +70,14 @@ pub enum SafetyError {
 
 /// E/I vector separation metrics for a single ROE state.
 ///
-/// Computed from D'Amico Eq. 2.22. Used by both safety analysis and
-/// formation design enrichment.
+/// See [`compute_ei_separation`]. Used by both safety analysis and formation
+/// design enrichment.
 #[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
 #[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct EiSeparation {
-    /// Minimum R/C separation from e/i geometry (km). D'Amico Eq. 2.22.
+    /// Smallest radial/cross-track separation over one revolution, semi-major
+    /// axis offset included (km). Minimum of D'Amico Eq. 2.21.
     pub min_separation_km: f64,
     /// Eccentricity vector magnitude (dimensionless).
     pub de_magnitude: f64,
@@ -87,27 +87,29 @@ pub struct EiSeparation {
     pub phase_angle_rad: f64,
 }
 
-/// Compute the minimum radial/cross-track distance from e/i vector geometry.
+/// Smallest radial/cross-track separation over one revolution.
 ///
-/// Returns separation of 0.0 if either vector magnitude is below `ROE_MAG_EPSILON`.
+/// The minimum of D'Amico Eq. 2.21, with the offset from a semi-major axis
+/// difference included. Without one this is Eq. 2.22, and for parallel e/i
+/// vectors Eq. 2.23, `a * min(|de|, |di|)`. An offset `da` shifts the relative
+/// ellipse by `a * da` and takes up to that much away.
 ///
 /// # Invariants
 /// - `chief_mean.a_km > 0`
 /// - `chief_mean.e < 1`
 ///
 /// # Validity regime
-/// Near-circular chief (e < ~0.1). Same linearization assumptions as `roe_to_ric.rs`.
+/// Near-circular chief (e < ~0.1) and small separations, as for Eq. 2.17. The
+/// neglected terms are of the order of the separation times `e` and of its square
+/// over `a`: 5 m and 2 m for a deputy 5 km ahead at `e = 0.001`.
 ///
 /// # References
-/// - D'Amico Eq. 2.22: `dr_nr^min = sqrt(2)*a*|de*di| / sqrt(|de|^2+|di|^2+|de+di|*|de-di|)`
-/// - D'Amico Eq. 2.23: for parallel e/i, `d_min = a*min(|de|,|di|)`
+/// - D'Amico Eqs. 2.21 to 2.23, and Sec. 2.2.2 on drifting satellites
 #[must_use]
 pub fn compute_ei_separation(
     roe: &QuasiNonsingularROE,
     chief_mean: &MeanElements,
 ) -> EiSeparation {
-    let sma = chief_mean.a_km;
-
     let ecc_mag = roe.de_magnitude();
     let inc_mag = roe.di_magnitude();
 
@@ -122,25 +124,8 @@ pub fn compute_ei_separation(
         ei_phase_raw
     };
 
-    // e/i vector separation (D'Amico Eq. 2.22):
-    // dr_nr^min = sqrt(2) * a * |de . di| / sqrt(de^2 + di^2 + |de+di|*|de-di|)
-    // Dot product |dex*dix + dey*diy| measures e/i parallelism:
-    // parallel -> maximum separation (safe), perpendicular -> zero (unsafe).
-    let min_separation = if ecc_mag > ROE_MAG_EPSILON && inc_mag > ROE_MAG_EPSILON {
-        let dot = (roe.dex * roe.dix + roe.dey * roe.diy).abs();
-        let e_plus_i_mag =
-            ((roe.dex + roe.dix).powi(2) + (roe.dey + roe.diy).powi(2)).sqrt();
-        let e_minus_i_mag =
-            ((roe.dex - roe.dix).powi(2) + (roe.dey - roe.diy).powi(2)).sqrt();
-        let denom =
-            (ecc_mag * ecc_mag + inc_mag * inc_mag + e_plus_i_mag * e_minus_i_mag).sqrt();
-        std::f64::consts::SQRT_2 * sma * dot / denom
-    } else {
-        0.0
-    };
-
     EiSeparation {
-        min_separation_km: min_separation,
+        min_separation_km: chief_mean.a_km * min_rc_separation(roe),
         de_magnitude: ecc_mag,
         di_magnitude: inc_mag,
         phase_angle_rad: ei_phase,
@@ -242,8 +227,8 @@ pub fn assess_safety(metrics: &SafetyMetrics, config: &SafetyConfig) -> SafetyAs
 ///
 /// Computes:
 /// - **Instantaneous R/C distance**: `sqrt(R^2 + C^2)` from the RIC position.
-/// - **e/i vector separation** (D'Amico Eq. 2.22): analytic orbit-averaged
-///   minimum R/C bound from formation geometry.
+/// - **e/i vector separation** (D'Amico Eq. 2.21): analytic minimum R/C
+///   separation over a revolution.
 ///   Parallel e/i vectors → maximum separation (safe);
 ///   perpendicular → zero separation (unsafe). See D'Amico Sec. 2.2.2.
 /// - **3D distance**: `‖RIC position‖`.
@@ -292,9 +277,9 @@ pub fn analyze_safety(
 
 /// Worst passive safety over a set of states.
 ///
-/// Returns the metrics of the state with the smallest e/i separation (D'Amico
-/// Eq. 2.22). That separation is an orbit-averaged bound that only drifts
-/// secularly, so it can be read at samples.
+/// Returns the metrics of the state with the smallest e/i separation (see
+/// [`compute_ei_separation`]). That separation is a bound over a revolution that
+/// only drifts secularly, so it can be read at samples.
 ///
 /// # Errors
 /// Returns [`SafetyError::EmptyTrajectory`] if `states` is empty.

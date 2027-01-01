@@ -1,6 +1,6 @@
 import { ChevronDown, ChevronRight } from 'lucide-react';
 
-import type { ManeuverLeg, SafetyRequirements } from 'rpo-wasm';
+import type { ManeuverLeg, PropagatorChoice, SafetyRequirements } from 'rpo-wasm';
 
 import { legBurnsKmS } from '@/domain/missionPlan';
 import { Chip } from '@/ui/Chip';
@@ -38,6 +38,7 @@ type WaypointCardProps = {
   leg: ManeuverLeg | null;
   // `null` when formation safety is not set.
   requirements: SafetyRequirements | null;
+  propagator: PropagatorChoice;
   onToggle: () => void;
   onChange: (patch: WaypointPatch) => void;
   onRemove: () => void;
@@ -64,6 +65,7 @@ export function WaypointCard({
   locked,
   leg,
   requirements,
+  propagator,
   onToggle,
   onChange,
   onRemove,
@@ -163,6 +165,7 @@ export function WaypointCard({
               name={name}
               leg={leg}
               requirements={requirements}
+              propagator={propagator}
               onChange={onChange}
             />
           ) : null}

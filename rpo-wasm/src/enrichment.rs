@@ -7,7 +7,8 @@ use wasm_bindgen::prelude::*;
 
 use rpo_core::elements::roe_to_ric::roe_to_ric as core_roe_to_ric;
 use rpo_core::mission::formation::{EnrichedWaypoint, EnrichmentSuggestion, SafetyRequirements};
-use rpo_core::pipeline::types::{MissionInput, PipelineOutput, TransferResult};
+use rpo_core::pipeline::to_propagation_model;
+use rpo_core::pipeline::types::{MissionInput, PipelineOutput, PropagatorChoice, TransferResult};
 use rpo_core::types::{MeanElements, QuasiNonsingularROE, RICState};
 
 use crate::error::WasmError;
@@ -34,6 +35,7 @@ pub struct EnrichmentAcceptResult {
 ///
 /// * `transfer` — Pre-computed transfer result (classification + perch ROE).
 /// * `input` — Full pipeline input (must include `safety_requirements` for enrichment).
+///   The perch is designed for the dynamics in `input.propagator`.
 ///
 /// Returns `Ok(None)` when safety requirements are not configured;
 /// `Ok(Some(_))` on successful enrichment; `Err(_)` on enrichment failure.
@@ -46,7 +48,8 @@ pub fn suggest_enrichment(
     transfer: TransferResult,
     input: MissionInput,
 ) -> Result<Option<EnrichmentSuggestion>, WasmError> {
-    rpo_core::pipeline::suggest_enrichment(&transfer, &input).map_err(WasmError::from)
+    let propagator = to_propagation_model(&input.propagator);
+    rpo_core::pipeline::suggest_enrichment(&transfer, &input, &propagator).map_err(WasmError::from)
 }
 
 /// Apply a perch enrichment suggestion to the transfer result.
@@ -109,8 +112,8 @@ pub fn accept_waypoint_enrichment(
 
 /// Compute a safe enriched waypoint for a single position.
 ///
-/// On-demand per-waypoint computation showing baseline vs enriched e/i
-/// vectors for the "safe alternative" card.
+/// On-demand per-waypoint computation of an arrival at the same position that
+/// keeps the separation without burns, for the "safe alternative" card.
 ///
 /// # Arguments
 ///
@@ -118,7 +121,8 @@ pub fn accept_waypoint_enrichment(
 ///   because tsify cannot generate `FromWasmAbi` for bare fixed-size arrays.
 /// * `velocity_ric_km_s` — `Option<[f64; 3]>` as `JsValue` (same reason).
 /// * `chief_mean` — Chief mean elements at the waypoint.
-/// * `requirements` — Safety requirements (e/i threshold, alignment).
+/// * `requirements` — Safety requirements (separation, coast to hold it, alignment).
+/// * `propagator` — Dynamics of the coast, drag included if the plan has it.
 ///
 /// # Invariants
 ///
@@ -127,13 +131,15 @@ pub fn accept_waypoint_enrichment(
 ///
 /// # Errors
 ///
-/// Returns [`WasmError`] if enrichment computation fails.
+/// Returns [`WasmError`] if the position has no safe arrival, or if the
+/// computation fails.
 #[wasm_bindgen]
 pub fn enrich_waypoint(
     position_ric_km: JsValue,
     velocity_ric_km_s: JsValue,
     chief_mean: MeanElements,
     requirements: SafetyRequirements,
+    propagator: PropagatorChoice,
 ) -> Result<EnrichedWaypoint, WasmError> {
     let pos: [f64; 3] = crate::error::deserialize_js(position_ric_km, "position_ric_km")?;
     let vel: Option<[f64; 3]> =
@@ -142,11 +148,12 @@ pub fn enrich_waypoint(
     let pos_vec = Vector3::from(pos);
     let vel_vec = vel.map(Vector3::from);
 
-    rpo_core::mission::formation::safety_envelope::enrich_waypoint(
+    rpo_core::mission::formation::waypoint::enrich_waypoint(
         &pos_vec,
         vel_vec.as_ref(),
         &chief_mean,
         &requirements,
+        &to_propagation_model(&propagator),
     )
     .map_err(WasmError::from)
 }

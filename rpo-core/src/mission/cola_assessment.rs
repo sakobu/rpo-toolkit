@@ -38,8 +38,7 @@
 //! # References
 //! - D'Amico, "Formation Flying" §4.3.4 (AFC mode logic — assessment pattern)
 //! - D'Amico Eqs. 2.38-2.56 (inverse GVE, delegated to `avoidance.rs`)
-//! - D'Amico Eq. 2.22 (e/i separation)
-//! - D'Amico Eq. 2.23 (minimum distance bound)
+//! - D'Amico Eqs. 2.21 to 2.23 (radial/cross-track separation)
 
 use serde::{Deserialize, Serialize};
 

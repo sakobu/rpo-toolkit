@@ -137,7 +137,6 @@ mod tests {
             waypoints: Vec::new(),
             transit_safety: Vec::new(),
             mission_min_ei_separation_km: None,
-            drift_prediction: None,
         }
     }
 
@@ -265,6 +264,7 @@ mod tests {
         .unwrap();
         input.base.safety_requirements = Some(rpo_core::mission::SafetyRequirements {
             min_separation_km: 0.100,
+            coast_s: rpo_core::mission::formation::DEFAULT_COAST_S,
             alignment: rpo_core::mission::EiAlignment::default(),
         });
         let output = execute_mission(&input).unwrap();

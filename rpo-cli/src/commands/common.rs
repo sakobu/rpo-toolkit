@@ -41,7 +41,7 @@ pub struct PlannedMission {
     pub spinner: Option<ProgressBar>,
 }
 
-/// Run the shared pipeline prefix: transfer → enrich → almanac → drag → waypoints.
+/// Run the shared pipeline prefix: transfer → almanac → drag → enrich → waypoints.
 ///
 /// This extracts the identical orchestration logic shared by `validate` and `mc`
 /// commands. Both commands need full-physics support (almanac, optional drag),
@@ -61,10 +61,6 @@ pub fn plan_with_physics(
     status!(spinner, "Classification + Lambert transfer...");
     let transfer_input = TransferComputationInput::from(input);
     let mut transfer = compute_transfer(&transfer_input)?;
-    let suggestion = suggest_enrichment(&transfer, &input.base)?;
-    if let Some(ref s) = suggestion {
-        apply_perch_enrichment(&mut transfer, s)?;
-    }
 
     status!(spinner, "Loading almanac (may download on first run)...");
     let almanac = load_full_almanac()?;
@@ -78,6 +74,12 @@ pub fn plan_with_physics(
         input,
         spinner.as_ref(),
     )?;
+
+    // After the drag: the perch has to stay safe under the dynamics of the plan.
+    let suggestion = suggest_enrichment(&transfer, &input.base, &propagator)?;
+    if let Some(ref s) = suggestion {
+        apply_perch_enrichment(&mut transfer, s)?;
+    }
 
     status!(spinner, "Waypoint targeting...");
     let wp_mission = plan_waypoints_from_transfer(&transfer, &input.base, &propagator)?;

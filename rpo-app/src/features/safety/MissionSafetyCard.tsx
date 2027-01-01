@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 
+import { useDragEstimate } from '@/stores/dragEstimate';
 import { usePlanner } from '@/stores/planner';
 import { Label } from '@/ui/Label';
 import { NumberField } from '@/ui/NumberField';
@@ -11,28 +12,43 @@ import {
   ALIGNMENT_LABELS,
   ALIGNMENT_VALUES,
   DEFAULT_ALIGNMENT,
+  holdHoursSchema,
   keepOutSchema,
   passiveSeparationSchema,
   SAFETY_LIMIT_MAX_KM,
 } from './missionSafety';
 import { useAchievableCap } from './useAchievableCap';
 
+const SECONDS_PER_HOUR = 3600;
+
 /**
  * The mission's two safety limits, and whether the formation is designed to
  * meet the passive one or only checked against it.
  */
 export function MissionSafetyCard() {
-  const { limits, requirements, setSafetyConfig, setFormationAlignment } = usePlanner(
+  const {
+    limits,
+    requirements,
+    holdS,
+    propagatorModel,
+    setSafetyConfig,
+    setFormationAlignment,
+    setFormationHold,
+  } = usePlanner(
     useShallow((s) => ({
       limits: s.safetyConfig,
       requirements: s.safetyRequirements,
+      holdS: s.formationHoldS,
+      propagatorModel: s.propagatorModel,
       setSafetyConfig: s.setSafetyConfig,
       setFormationAlignment: s.setFormationAlignment,
+      setFormationHold: s.setFormationHold,
     })),
   );
   const capKm = Math.min(useAchievableCap() ?? SAFETY_LIMIT_MAX_KM, SAFETY_LIMIT_MAX_KM);
   const separationSchema = useMemo(() => passiveSeparationSchema(capKm), [capKm]);
   const designing = requirements !== null;
+  const hasDragEstimate = useDragEstimate((s) => s.estimate.status === 'ready');
 
   return (
     <section
@@ -83,6 +99,17 @@ export function MissionSafetyCard() {
         </div>
       </div>
       {requirements !== null ? (
+        <NumberField
+          id="safety-hold"
+          label="Hold without burns (h)"
+          layout="inline"
+          aria-label="Time to hold the separation without burns in hours"
+          value={holdS / SECONDS_PER_HOUR}
+          schema={holdHoursSchema}
+          onCommit={(hours) => setFormationHold(hours * SECONDS_PER_HOUR)}
+        />
+      ) : null}
+      {requirements !== null ? (
         <div className="flex items-center justify-between">
           <label htmlFor="safety-alignment">
             <Label>Alignment</Label>
@@ -102,6 +129,11 @@ export function MissionSafetyCard() {
             ))}
           </Select>
         </div>
+      ) : null}
+      {designing && hasDragEstimate && propagatorModel === 'j2' ? (
+        <span className="text-xs leading-relaxed text-signal-hold">
+          Designed without drag. Switch the dynamics to J2 + drag to include it.
+        </span>
       ) : null}
       <span className="text-xs leading-relaxed text-text-dim">
         {designing

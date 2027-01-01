@@ -54,7 +54,9 @@ fn full_input() -> Value {
     input["propagator"] = json!({ "j2_drag": { "drag": {
         "mean": rates, "harmonics": [{ "cos": rates, "sin": rates }],
     } } });
-    input["safety_requirements"] = json!({ "min_separation_km": 0.1, "alignment": "parallel" });
+    input["safety_requirements"] = json!({
+        "min_separation_km": 0.1, "coast_s": 86400.0, "alignment": "parallel",
+    });
     input["monte_carlo"]["dispersions"] = json!({
         "state": {
             "position_radial_km": sigma, "position_intrack_km": sigma,

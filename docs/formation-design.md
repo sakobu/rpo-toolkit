@@ -7,20 +7,19 @@ architectural positioning (advisory vs enforced, ground-based vs flight software
 The toolkit implements the quasi-nonsingular ROE formation-design vocabulary from D'Amico
 2010 directly:
 
-- **e/i vector separation** (D'Amico Eq. 2.22) — the passive-safety metric. A formation
-  maintains minimum radial/cross-track separation across phasing as long as the eccentricity
-  and inclination vectors are properly separated, independent of along-track drift. The
-  planner computes it; the analyst decides whether to act on it.
-- **Null-space-projected waypoint enrichment** (D'Amico Eq. 2.17, 2.23) — for each
-  user-placed waypoint, the toolkit computes a "safe alternative" ROE that preserves the
-  chosen RIC position _exactly_ but adjusts the approach velocity along the null space of the
-  position-to-ROE map. The design uses the near-circular Eq. 2.17; the result is then moved
-  onto the position with the exact map. Improves e/i separation without moving the waypoint. Shown as an
-  advisory card with baseline-vs-enriched comparison.
-- **Perch enrichment** (D'Amico Eq. 2.32) — on departure from a far-field approach, the
-  perch state's e/i vectors can be adjusted to a user-requested minimum R/C separation. The
-  solver returns **both** a baseline (unenriched) and an enriched plan. Default is baseline;
-  the analyst explicitly opts in.
+- **Passive separation** (minimum of D'Amico Eq. 2.21): the smallest radial/cross-track
+  distance over a revolution. Seen along the flight path, the deputy moves on an ellipse that
+  the e/i vectors shape and the relative semi-major axis shifts up or down. The separation is
+  the distance from the chief to that ellipse. D'Amico Eq. 2.22 is the case without a shift;
+  it overstates the separation as soon as drag changes the relative semi-major axis.
+- **Perch enrichment** (D'Amico Eq. 2.32): on departure from a far-field approach, the perch
+  can be replaced by one that keeps a requested separation without burns for a requested time,
+  one day unless set. The solver returns **both** a baseline (unenriched) and an enriched
+  plan. Default is baseline; the analyst explicitly opts in. A perch that already keeps the
+  separation stays as it is.
+- **Safe arrivals at waypoints** (D'Amico Eqs. 2.17, 2.21 to 2.23): for each user-placed
+  waypoint, an arrival at _exactly_ the same position that keeps the separation without burns
+  for the same time. Shown as an advisory card next to the planned arrival.
 - **Transit monitoring** (D'Amico Eqs. 2.28–2.30) — per-leg e/i separation profiles along
   each coast arc with mission-wide minimum flagged. Eq. 2.28 is the J2 secular rate of δα,
   Eq. 2.29 the integrated form δα(t) that yields the per-leg profile, and Eq. 2.30 is the
@@ -30,6 +29,39 @@ The toolkit implements the quasi-nonsingular ROE formation-design vocabulary fro
   diagnostic showing what happens if the departure burn doesn't fire. Eq. 2.33 is the
   closed-orbit condition `γ·sin(2i)·Δi + (1/7)·Δa/a = 0`; abort analysis evaluates a given
   ROE state against it. Runs alongside the nominal plan, not after it.
+
+## How a design holds over time
+
+Two effects wear a formation down when nobody burns:
+
+- **Differential drag** lowers one spacecraft relative to the other at a nearly constant rate,
+  which shifts the relative ellipse (D'Amico Eq. 2.37). A 6U cubesat next to a 500 kg
+  servicer loses about 5 m per orbit at 400 km and 25 m at 300 km.
+- **J2** turns the e-vector and shears the i-vector (Eqs. 2.29, 2.30), about 3.5 degrees per
+  day in an ISS-like orbit, so they do not stay parallel.
+
+The design uses the dynamics of the plan, drag included when the propagator has it. It lays the
+nominal shape out halfway through the coast and carries it back to the start, which halves what
+the drift can take, and then enlarges the shape until the smallest separation over the whole
+coast is the requested one (D'Amico Sec. 2.2.2 recommends size to make up for the offset).
+
+Flown for a day in full physics, a perch designed for 200 m, 6U next to 500 kg
+(`rpo-nyx/tests/passive_separation.rs`):
+
+| Altitude | Designed with drag | Designed without drag |
+| -------- | ------------------ | --------------------- |
+| 400 km   | 204 m              | 127 m                 |
+| 300 km   | 201 m              | 6 m                   |
+
+Limits:
+
+- A waypoint closer to the flight path of the chief than the separation has no safe arrival,
+  whatever the velocity, because every orbit through it comes at least that near. That covers
+  any point straight ahead of or behind the chief. The engine says so instead of suggesting one.
+- Designed without drag in the propagator, the separation holds only for spacecraft with the
+  same ballistic coefficient.
+- The separation is counted from the flight path, as the two spacecraft pass each other.
+  Near-circular chief orbits only (e below about 0.1).
 
 ## Why advisory, not enforced
 
@@ -43,8 +75,8 @@ requires analyst judgment (passive safety, advisory cards with explicit opt-in).
 
 | Primitive                         | Function                                                       | Source                 |
 | --------------------------------- | -------------------------------------------------------------- | ---------------------- |
-| e/i vector passive safety         | `assess_safety()`                                              | D'Amico Eq. 2.22       |
-| Null-space waypoint enrichment    | `enrich_waypoint()` → `accept_waypoint_enrichment()`           | D'Amico Eq. 2.17, 2.23 |
+| Passive separation                | `compute_ei_separation()`                                      | D'Amico Eqs. 2.21–2.23 |
+| Safe arrival at a waypoint        | `enrich_waypoint()` → `accept_waypoint_enrichment()`           | D'Amico Eq. 2.17, 2.23 |
 | Perch enrichment                  | `suggest_enrichment_from_parts()` → `apply_perch_enrichment()` | D'Amico Eq. 2.32       |
 | Transit e/i profile               | `assess_transit_safety()`                                      | D'Amico Eqs. 2.28–2.30 |
 | Free-drift abort + bounded-motion | `compute_free_drift_analysis()`                                | D'Amico Eq. 2.33       |

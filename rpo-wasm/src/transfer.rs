@@ -6,7 +6,8 @@ use tsify_next::Tsify;
 use wasm_bindgen::prelude::*;
 
 use rpo_core::mission::formation::{EnrichmentSuggestion, SafetyRequirements};
-use rpo_core::pipeline::types::{TransferComputationInput, TransferResult};
+use rpo_core::pipeline::to_propagation_model;
+use rpo_core::pipeline::types::{PropagatorChoice, TransferComputationInput, TransferResult};
 
 use crate::error::WasmError;
 
@@ -32,6 +33,8 @@ pub struct ComputeTransferOutput {
 /// the orchestration lives in `rpo-core` so CLI and tests can exercise the
 /// same code path.
 ///
+/// The perch is designed for the dynamics in `propagator`.
+///
 /// # Errors
 ///
 /// Returns [`WasmError`] on classification, Lambert, propagation,
@@ -40,10 +43,12 @@ pub struct ComputeTransferOutput {
 pub fn compute_transfer_with_enrichment(
     input: TransferComputationInput,
     safety_requirements: Option<SafetyRequirements>,
+    propagator: PropagatorChoice,
 ) -> Result<ComputeTransferOutput, WasmError> {
     let (transfer, enrichment) = rpo_core::pipeline::compute_transfer_with_enrichment(
         &input,
         safety_requirements.as_ref(),
+        &to_propagation_model(&propagator),
     )
     .map_err(WasmError::from)?;
     Ok(ComputeTransferOutput {
