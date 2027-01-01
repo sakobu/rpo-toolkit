@@ -1,8 +1,9 @@
-import { type ChangeEvent, useEffect } from 'react';
+import { type ChangeEvent, useEffect, useState } from 'react';
 
 import { useForm } from '@railway-ts/use-form';
 
 import {
+  DEFAULT_SPACECRAFT,
   FIELD_BOUNDS,
   FIELD_LABELS,
   NUMERIC_FIELDS,
@@ -24,12 +25,13 @@ type SpacecraftPanelProps = {
   vehicle: Vehicle;
 };
 
-const DEFAULT_PRESET: PresetName = 'Servicer 500kg';
-
-const initialValues: SpacecraftConfig = {
-  preset: DEFAULT_PRESET,
-  ...PRESETS[DEFAULT_PRESET],
-};
+/// Returning from the planner mounts this panel again. Start from what the user
+/// already set, so that editing one spacecraft does not reset the other.
+function initialConfig(vehicle: Vehicle): SpacecraftConfig {
+  const { chiefConfig, deputyConfig } = useConfig.getState();
+  const stored = vehicle === 'chief' ? chiefConfig : deputyConfig;
+  return stored?.isValid ? stored.values : DEFAULT_SPACECRAFT[vehicle];
+}
 
 type NumericField = (typeof NUMERIC_FIELDS)[number];
 
@@ -42,6 +44,7 @@ function isPresetName(value: string): value is PresetName {
 }
 
 export function SpacecraftPanel({ vehicle }: SpacecraftPanelProps) {
+  const [initialValues] = useState(() => initialConfig(vehicle));
   const form = useForm<SpacecraftConfig>(spacecraftSchema, {
     initialValues,
     validationMode: 'live',
