@@ -14,7 +14,7 @@ export function proximityConfigSchema() {
         S.between(
           ROE_THRESHOLD_MIN,
           max,
-          `δr/r threshold must be between ${ROE_THRESHOLD_MIN} and ${max} — outside this range breaks ROE linearization (D'Amico §2.3.4)`,
+          `δr/r threshold must be between ${ROE_THRESHOLD_MIN} and ${max}`,
         ),
       ),
     ),

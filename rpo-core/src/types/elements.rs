@@ -152,6 +152,10 @@ impl KeplerianElements {
 /// rates of Koenig Eq. 13. The state transition matrices, the relative orbital
 /// elements and everything planned with them are defined on these elements.
 ///
+/// J2 acts about Earth's axis of date, so these elements are referred to the
+/// equator of date. It is 0.13 deg from the J2000 equator in 2024, which
+/// [`KeplerianElements`] of an ECI state are referred to.
+///
 /// A separate type from [`KeplerianElements`] because using one for the other is
 /// wrong by about 10 km of semi-major axis in LEO. Convert through the ECI state
 /// with [`state_to_mean`](crate::elements::state_to_mean) and
@@ -164,9 +168,9 @@ pub struct MeanElements {
     pub a_km: f64,
     /// Mean eccentricity
     pub e: f64,
-    /// Mean inclination (rad)
+    /// Mean inclination to the equator of date (rad)
     pub i_rad: f64,
-    /// Mean right ascension of ascending node (rad)
+    /// Mean right ascension of the ascending node on the equator of date (rad)
     pub raan_rad: f64,
     /// Mean argument of perigee (rad)
     pub aop_rad: f64,

@@ -375,8 +375,8 @@ mod tests {
     /// ~3x single-leg tolerance plus maneuver state mismatch across legs.
     const FULL_PHYSICS_MULTI_LEG_POS_TOL_KM: f64 = 3.0;
 
-    /// Position tolerance of a drag-aware plan over one leg (km). Third bodies
-    /// and the J2-squared terms leave about 0.1 m, drag itself much less.
+    /// Position tolerance of a drag-aware plan over one leg (km). Measured:
+    /// 0.44 m, for a drag effect of 35 m.
     const DRAG_PLAN_POS_TOL_KM: f64 = 5.0e-4;
 
     /// How many times worse the same leg must be when drag is left out.

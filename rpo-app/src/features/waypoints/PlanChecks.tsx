@@ -11,7 +11,6 @@ import { Callout } from '@/ui/Callout';
 import { KV } from '@/ui/KV';
 import { VerdictLine } from '@/ui/VerdictLine';
 import { formatDistanceKm, formatDvKmS } from '@/utils/format';
-import { vectorMag } from '@/utils/math';
 
 import { EndStateSection } from './EndStateSection';
 import { PassiveSeparationSection } from './PassiveSeparationSection';
@@ -72,21 +71,21 @@ function PlanProblem({ plan, verdict }: { plan: MissionPlan; verdict: SafetyVerd
   );
 }
 
-// The engine will still solve outside the linear regime, just less accurately,
-// so this warns instead of blocking.
+// Distance along-track is not limited, as in the engine's classification. The
+// engine still solves beyond the limit, so this warns instead of blocking.
 function RangeAdvisory() {
   const waypoints = usePlanner((s) => s.waypoints);
   const threshold = usePlanner((s) => selectProximityConfig(s.proximityConfig).roe_threshold);
   const chiefSmaKm = useMissionStart()?.departure.chief.a_km ?? null;
   if (chiefSmaKm === null) return null;
   const limitKm = chiefSmaKm * threshold;
-  const outside = waypoints.flatMap((w, index) =>
-    vectorMag(w.position_ric_km) > limitKm ? [`WP${index + 1}`] : [],
+  const outside = waypoints.flatMap(({ position_ric_km: [radialKm, , crossTrackKm] }, index) =>
+    Math.hypot(radialKm, crossTrackKm) > limitKm ? [`WP${index + 1}`] : [],
   );
   if (outside.length === 0) return null;
   return (
     <Callout tone="hold">
-      {`${outside.join(', ')} beyond ${limitKm.toFixed(0)} km, outside the proximity range. The plan loses accuracy there.`}
+      {`${outside.join(', ')} more than ${limitKm.toFixed(0)} km above, below or beside the chief's orbit, outside the proximity range. The plan loses accuracy there.`}
     </Callout>
   );
 }

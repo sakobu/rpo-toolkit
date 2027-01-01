@@ -42,7 +42,9 @@
 //! - Only short-period terms are removed: these are Brouwer's primed variables
 //!   (Sec. 3), not the double-primed ones. Mean elements keep the long-period
 //!   motion, so there is no singularity at the critical inclination.
-//! - J2 is the only perturbation, symmetric about the J2000 `+Z` axis.
+//! - J2 is the only perturbation, symmetric about Earth's axis of date
+//!   ([`crate::elements::equator_of_date`]). Mean inclination and node are
+//!   measured from the equator of date, not from the J2000 one.
 //! - Any bound orbit that stays clear of Earth's center.
 //!
 //! # References
@@ -56,6 +58,7 @@ use hifitime::Epoch;
 use nalgebra::{Matrix3, Vector3};
 
 use crate::constants::{J2, MU_EARTH, R_EARTH};
+use crate::elements::equator_of_date::dcm_eci_to_equator_of_date;
 use crate::elements::keplerian_conversions::{
     keplerian_to_state, state_to_keplerian, ConversionError,
 };
@@ -87,14 +90,15 @@ pub fn state_to_mean(state: &StateVector) -> Result<MeanElements, ConversionErro
     // Rejects states that have no elements before iterating on them.
     state_to_keplerian(state)?;
 
-    let mut mean = *state;
+    let state = rotated(state, &dcm_eci_to_equator_of_date(state.epoch));
+    let mut mean = state;
     let mut position_change_km = f64::INFINITY;
     for _ in 0..MEAN_STATE_MAX_ITER {
         let shift = short_period_shift(&mean);
         let next = StateVector {
             position_eci_km: state.position_eci_km - shift.position_eci_km,
             velocity_eci_km_s: state.velocity_eci_km_s - shift.velocity_eci_km_s,
-            ..*state
+            ..state
         };
         position_change_km = (next.position_eci_km - mean.position_eci_km).norm();
         let velocity_change_km_s = (next.velocity_eci_km_s - mean.velocity_eci_km_s).norm();
@@ -128,14 +132,24 @@ pub fn state_to_mean(state: &StateVector) -> Result<MeanElements, ConversionErro
 pub fn mean_to_state(mean: &MeanElements, epoch: Epoch) -> Result<StateVector, ConversionError> {
     let image = keplerian_to_state(&image_from_mean(mean), epoch)?;
     let shift = short_period_shift(&image);
-    Ok(StateVector {
+    let state = StateVector {
         position_eci_km: image.position_eci_km + shift.position_eci_km,
         velocity_eci_km_s: image.velocity_eci_km_s + shift.velocity_eci_km_s,
         ..image
-    })
+    };
+    Ok(rotated(&state, &dcm_eci_to_equator_of_date(epoch).transpose()))
 }
 
-/// Two-body orbit whose Cartesian state is the mean state.
+/// The same state on other inertial axes.
+fn rotated(state: &StateVector, dcm: &Matrix3<f64>) -> StateVector {
+    StateVector {
+        position_eci_km: dcm * state.position_eci_km,
+        velocity_eci_km_s: dcm * state.velocity_eci_km_s,
+        ..*state
+    }
+}
+
+/// Two-body orbit whose Cartesian state is the mean state, on the axes of date.
 fn image_from_mean(mean: &MeanElements) -> KeplerianElements {
     KeplerianElements {
         a_km: mean.a_km,
@@ -165,7 +179,8 @@ struct ShortPeriodShift {
     velocity_eci_km_s: Vector3<f64>,
 }
 
-/// Short-period J2 displacement `(dW/dv, -dW/dr)` at a mean state.
+/// Short-period J2 displacement `(dW/dv, -dW/dr)` at a mean state on the
+/// equatorial axes of date.
 ///
 /// The gradient is assembled on the radial, transverse and normal axes. With
 /// `W = A(G) U(C, S, sin_lat, cos_node)`, it follows from the chain rule and

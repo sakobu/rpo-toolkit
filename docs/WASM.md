@@ -117,7 +117,7 @@ classify_separation(chief: StateVector, deputy: StateVector, config: ProximityCo
 plan_waypoint_mission(departure: DepartureState, waypoints: WaypointInput[], config: MissionConfig, propagator: PropagatorChoice): WaypointMission
 ```
 
-`classify_separation` determines whether two spacecraft are in far-field or proximity regime based on their ECI (Earth-Centered Inertial) state vectors and a separation threshold.
+`classify_separation` determines whether two spacecraft are in far-field or proximity regime based on their ECI (Earth-Centered Inertial) state vectors and a threshold. The threshold applies to `delta_r_over_r`, the largest difference between the two orbits in semi-major axis, eccentricity or inclination, relative to the orbit size. Times the chief's semi-major axis it is a distance: the default of 0.005 is about 34 km in LEO. Distance ahead or behind on the same orbit does not count.
 
 `plan_waypoint_mission` plans a multi-waypoint mission from a departure state. The `waypoints` parameter accepts a plain `WaypointInput[]` array, deserialized internally via `serde_wasm_bindgen` -- see [JsValue Parameters](#jsvalue-parameters).
 

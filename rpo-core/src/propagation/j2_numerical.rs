@@ -8,7 +8,9 @@
 //! # Validity
 //!
 //! - J2 is the only perturbation: no drag, third bodies, solar radiation
-//!   pressure or higher harmonics. The symmetry axis is the J2000 `+Z` axis.
+//!   pressure or higher harmonics. The symmetry axis is Earth's axis at the
+//!   start of the arc ([`crate::elements::equator_of_date`]); it moves by less
+//!   than 0.1 arcsec per day.
 //! - Any conic is accepted, including hyperbolic arcs.
 //! - Trajectories must stay more than [`MIN_RADIUS_KM`] from Earth's center.
 //!
@@ -22,6 +24,7 @@ use hifitime::Duration;
 use nalgebra::{Matrix3, Vector3};
 
 use crate::constants::{J2, MU_EARTH, R_EARTH};
+use crate::elements::equator_of_date::earth_pole_eci;
 use crate::propagation::propagator::PropagationError;
 use crate::types::StateVector;
 
@@ -82,10 +85,10 @@ impl Motion {
     }
 
     /// Time derivative. Fields hold the rate of the quantity they are named for.
-    fn rate(&self) -> Self {
+    fn rate(&self, pole_eci: &Vector3<f64>) -> Self {
         Self {
             position_km: self.velocity_km_s,
-            velocity_km_s: gravity_j2_km_s2(&self.position_km),
+            velocity_km_s: gravity_j2_km_s2(&self.position_km, pole_eci),
             sensitivity: self.sensitivity.map(|s| VelocitySensitivity {
                 position_s: s.velocity,
                 velocity: two_body_gradient_per_s2(&self.position_km) * s.position_s,
@@ -94,11 +97,11 @@ impl Motion {
     }
 
     /// Classical fourth-order Runge-Kutta step.
-    fn step(&self, dt_s: f64) -> Self {
-        let k1 = self.rate();
-        let k2 = self.advance(&k1, 0.5 * dt_s).rate();
-        let k3 = self.advance(&k2, 0.5 * dt_s).rate();
-        let k4 = self.advance(&k3, dt_s).rate();
+    fn step(&self, pole_eci: &Vector3<f64>, dt_s: f64) -> Self {
+        let k1 = self.rate(pole_eci);
+        let k2 = self.advance(&k1, 0.5 * dt_s).rate(pole_eci);
+        let k3 = self.advance(&k2, 0.5 * dt_s).rate(pole_eci);
+        let k4 = self.advance(&k3, dt_s).rate(pole_eci);
         self.advance(&k1, dt_s / 6.0)
             .advance(&k2, dt_s / 3.0)
             .advance(&k3, dt_s / 3.0)
@@ -106,15 +109,16 @@ impl Motion {
     }
 }
 
-/// Two-body plus J2 acceleration (Vallado Eq. 8-30).
-fn gravity_j2_km_s2(position_km: &Vector3<f64>) -> Vector3<f64> {
+/// Two-body plus J2 acceleration (Vallado Eq. 8-30, with the `z` axis replaced by
+/// the unit vector `pole_eci`).
+fn gravity_j2_km_s2(position_km: &Vector3<f64>, pole_eci: &Vector3<f64>) -> Vector3<f64> {
     let r_sq = position_km.norm_squared();
     let two_body = -MU_EARTH / (r_sq * r_sq.sqrt());
     let oblateness = 1.5 * J2 * R_EARTH * R_EARTH / r_sq;
-    let polar = 5.0 * position_km.z * position_km.z / r_sq;
-    let in_plane = two_body * (1.0 + oblateness * (1.0 - polar));
-    let axial = two_body * (1.0 + oblateness * (3.0 - polar));
-    Vector3::new(in_plane * position_km.x, in_plane * position_km.y, axial * position_km.z)
+    let height_km = position_km.dot(pole_eci);
+    let polar = 5.0 * height_km * height_km / r_sq;
+    position_km * (two_body * (1.0 + oblateness * (1.0 - polar)))
+        + pole_eci * (two_body * oblateness * 2.0 * height_km)
 }
 
 /// Gradient of the two-body acceleration, `mu/r^3 * (3 r r^T / r^2 - I)`.
@@ -128,10 +132,11 @@ fn two_body_gradient_per_s2(position_km: &Vector3<f64>) -> Matrix3<f64> {
         * (MU_EARTH / (r_sq * r_sq.sqrt()))
 }
 
-/// Integrate for `duration_s`, calling `on_step` with the motion before and
-/// after every step.
+/// Integrate for `duration_s` with J2 symmetric about `pole_eci`, calling
+/// `on_step` with the motion before and after every step.
 fn integrate(
     initial: Motion,
+    pole_eci: &Vector3<f64>,
     duration_s: f64,
     mut on_step: impl FnMut(&Motion, &Motion),
 ) -> Result<Motion, PropagationError> {
@@ -146,7 +151,7 @@ fn integrate(
         let natural_step_s = STEP_FRACTION * (radius_km.powi(3) / MU_EARTH).sqrt();
         let remaining_s = duration_s - elapsed_s;
         let is_last = natural_step_s >= remaining_s;
-        let next = motion.step(if is_last { remaining_s } else { natural_step_s });
+        let next = motion.step(pole_eci, if is_last { remaining_s } else { natural_step_s });
         on_step(&motion, &next);
         motion = next;
         elapsed_s = if is_last { duration_s } else { elapsed_s + natural_step_s };
@@ -186,6 +191,7 @@ pub fn propagate_j2_numerical(
         return Err(PropagationError::ZeroSteps);
     }
     let spacing_s = duration_s / f64::from(n_steps);
+    let pole_eci = earth_pole_eci(initial.epoch);
     let mut motion = Motion {
         position_km: initial.position_eci_km,
         velocity_km_s: initial.velocity_eci_km_s,
@@ -194,7 +200,7 @@ pub fn propagate_j2_numerical(
     let mut states = Vec::with_capacity(n_steps as usize + 1); // u32 -> usize: always safe (usize >= 32 bits)
     states.push(*initial);
     for k in 1..=n_steps {
-        motion = integrate(motion, spacing_s, |_, _| {})?;
+        motion = integrate(motion, &pole_eci, spacing_s, |_, _| {})?;
         states.push(state_after(initial, &motion, f64::from(k) * spacing_s));
     }
     Ok(states)
@@ -220,7 +226,7 @@ pub(crate) fn propagate_j2_aimed(
         sensitivity: Some(identity),
     };
     let mut swept_angle_rad = 0.0;
-    let end = integrate(start, duration_s, |before, after| {
+    let end = integrate(start, &earth_pole_eci(initial.epoch), duration_s, |before, after| {
         swept_angle_rad += before.position_km.angle(&after.position_km);
     })?;
     Ok(AimedArc {
@@ -260,7 +266,7 @@ mod tests {
     /// does not depend on time.
     fn j2_energy_km2_s2(s: &StateVector) -> f64 {
         let r = s.position_eci_km.norm();
-        let sin_lat = s.position_eci_km.z / r;
+        let sin_lat = s.position_eci_km.dot(&earth_pole_eci(test_epoch())) / r;
         let j2_term = J2 * (R_EARTH / r).powi(2) * 0.5 * (3.0 * sin_lat * sin_lat - 1.0);
         0.5 * s.velocity_eci_km_s.norm_squared() - MU_EARTH / r * (1.0 - j2_term)
     }

@@ -30,6 +30,7 @@
 use hifitime::Epoch;
 use nalgebra::{SMatrix, SVector, Vector3};
 
+use crate::constants::JD_J2000;
 use crate::elements::eci_ric_dcm::{eci_to_ric_relative, ric_to_eci_state};
 use crate::elements::keplerian_conversions::ConversionError;
 use crate::elements::mean_osculating::{mean_to_state, state_to_mean};
@@ -69,7 +70,7 @@ pub enum RicError {
     Conversion(#[from] ConversionError),
 }
 
-/// Actual ECI states of two spacecraft at one instant.
+/// Actual states of two spacecraft at one instant, on J2000 inertial axes.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct SpacecraftPair {
     pub chief: StateVector,
@@ -81,9 +82,9 @@ pub(crate) fn states_from_roe(
     roe: &QuasiNonsingularROE,
     chief: &MeanElements,
 ) -> Result<SpacecraftPair, ConversionError> {
-    // The pair shares one instant and J2 does not depend on time, so the epoch
-    // only fills the field of `StateVector`.
-    let epoch = Epoch::from_tai_seconds(0.0);
+    // The epoch only sets how the equator of date is tilted, which turns both
+    // states alike and cancels in the relative state. At J2000 there is no tilt.
+    let epoch = Epoch::from_jde_utc(JD_J2000);
     chief.validate()?;
     Ok(SpacecraftPair {
         chief: mean_to_state(chief, epoch)?,

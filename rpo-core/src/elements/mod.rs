@@ -4,6 +4,7 @@ pub mod earth_rotation;
 pub mod eci_ecef;
 pub mod eci_ric_dcm;
 pub mod eclipse;
+pub mod equator_of_date;
 pub mod geodetic;
 pub mod keplerian_conversions;
 pub mod gve;
@@ -24,6 +25,7 @@ pub use eclipse::{
     compute_celestial_snapshots, compute_eclipse_from_states, compute_eclipse_state,
     find_eclipse_intervals, moon_position_eci_km, sun_position_eci_km, EclipseGeometryError,
 };
+pub use equator_of_date::{dcm_eci_to_equator_of_date, earth_pole_eci};
 pub use geodetic::{ecef_to_geodetic, geodetic_to_ecef_km, GeodeticError};
 pub use keplerian_conversions::{keplerian_to_state, state_to_keplerian, ConversionError};
 pub use gve::{apply_maneuver, maneuver_jacobian};

@@ -3,14 +3,22 @@ import { type ChangeEvent, useMemo, useState } from 'react';
 import { match } from '@railway-ts/pipelines/result';
 import { validate } from '@railway-ts/pipelines/schema';
 
+import { phaseDetails } from '@/domain/missionPhase';
 import { proximityConfigSchema, ROE_THRESHOLD_MIN } from '@/features/setup/proximityConfig';
 import { selectProximityConfig, usePlanner } from '@/stores/planner';
 import { FieldErrorContext } from '@/ui/FieldErrorContext';
 import { Input } from '@/ui/Input';
+import { formatDistanceKm } from '@/utils/format';
 import { getEngineConstants } from '@/wasm/constants';
 
 export function ThresholdInput() {
   const setConfig = usePlanner((s) => s.setProximityConfig);
+  const threshold = usePlanner((s) => selectProximityConfig(s.proximityConfig).roe_threshold);
+  const chiefSmaKm = usePlanner((s) =>
+    s.classification.status === 'ok'
+      ? phaseDetails(s.classification.phase).chief_elements.a_km
+      : null,
+  );
   const schema = useMemo(() => proximityConfigSchema(), []);
   const {
     roe_threshold_default: defaultThreshold,
@@ -62,7 +70,10 @@ export function ThresholdInput() {
         </FieldErrorContext>
         {!error ? (
           <span className="font-mono text-xs text-text-dim">
-            default {defaultThreshold} · D'Amico §2.3.4
+            {chiefSmaKm !== null
+              ? `= ${formatDistanceKm(threshold * chiefSmaKm)} for this chief · `
+              : ''}
+            default {defaultThreshold}
           </span>
         ) : null}
       </div>
@@ -70,7 +81,13 @@ export function ThresholdInput() {
         <span role="alert" className="font-mono text-xs text-signal-abort">
           {error}
         </span>
-      ) : null}
+      ) : (
+        <p className="max-w-prose text-xs text-text-dim">
+          Largest difference between the two orbits that still counts as proximity: height
+          (semi-major axis), eccentricity or inclination. Distance ahead or behind on the same orbit
+          does not count.
+        </p>
+      )}
     </div>
   );
 }
