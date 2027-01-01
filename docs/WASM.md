@@ -153,7 +153,7 @@ In-tree Izzo Lambert solver. Single solver code path. Multi-rev respects the req
 solve_lambert(departure: StateVector, arrival: StateVector): LambertTransfer
 solve_lambert_with_config(departure: StateVector, arrival: StateVector, config: LambertConfig): LambertTransfer
 solve_lambert_branches(departure: StateVector, arrival: StateVector, max_revs: number): LambertTransfer[]
-compute_transfer_with_enrichment(input: TransferComputationInput, safety_requirements?: SafetyRequirements | null): ComputeTransferOutput
+compute_transfer_with_enrichment(input: TransferComputationInput, safety_requirements: SafetyRequirements | null | undefined, propagator: PropagatorChoice): ComputeTransferOutput
 ```
 
 `solve_lambert` solves the single-revolution direct problem with `TransferDirection::Auto`.
@@ -164,7 +164,7 @@ These three functions solve the two-body problem. In LEO, J2 moves the real arri
 
 `solve_lambert_branches` returns every feasible Lambert branch (short-way + long-way, 0..=max_revs revolutions) sorted by Δv ascending. Designed for "browse transfer options" UX where the operator picks a branch.
 
-`compute_transfer_with_enrichment` is the higher-level pipeline: classify → Lambert → J2 correction → perch geometry → arc densification, with optional perch enrichment. The two-body Lambert solution is the first guess; the burns are then corrected so that the deputy reaches the perch with J2 acting on both spacecraft. `transfer.plan.transfer.dynamics` is `"j2"` for a corrected transfer. A transfer that passes below the surface and cannot be corrected is returned uncorrected, with `dynamics: "two_body"` and `feasibility.kind: "sub_surface"`. Output bundles a `TransferResult` and an `EnrichmentSuggestion` (`Baseline` when no requirements supplied, `Enriched` on success). Lambert-stage failures, including a J2 correction that does not converge, throw `WasmError` with code `lambert`; enrichment failures throw with code `formation`.
+`compute_transfer_with_enrichment` is the higher-level pipeline: classify → Lambert → J2 correction → perch geometry → arc densification, with optional perch enrichment. The two-body Lambert solution is the first guess; the burns are then corrected so that the deputy reaches the perch with J2 acting on both spacecraft. `transfer.plan.transfer.dynamics` is `"j2"` for a corrected transfer. A transfer that passes below the surface and cannot be corrected is returned uncorrected, with `dynamics: "two_body"` and `feasibility.kind: "sub_surface"`. Output bundles a `TransferResult` and an `EnrichmentSuggestion` (`Baseline` when no requirements supplied, `Enriched` on success). The perch is designed for the dynamics in `propagator`. Lambert-stage failures, including a J2 correction that does not converge, throw `WasmError` with code `lambert`; enrichment failures throw with code `formation`.
 
 ```typescript
 // Single-rev, auto direction
@@ -183,6 +183,7 @@ const branches = solve_lambert_branches(departure, arrival, 2);
 const { transfer: tx, enrichment } = compute_transfer_with_enrichment(
   transferInput,
   safetyRequirements,  // pass null for the baseline-only path
+  "j2",                // dynamics that an enriched perch is designed for
 );
 ```
 
@@ -400,7 +401,7 @@ try {
 
 ### Enrichment
 
-Formation design enrichment: suggest safe-perch alternatives, apply them, and re-execute the mission with enriched waypoints. Enrichment projects waypoint ROE onto the nearest passively safe formation using e/i vector separation analysis (D'Amico Eq. 2.22).
+Formation design enrichment: suggest safe-perch alternatives, apply them, and re-execute the mission with enriched waypoints. An enriched perch or waypoint keeps `min_separation_km` from the flight path of the chief for `coast_s` without burns (default one day), under the J2 and drag of the given propagator. See [formation-design.md](formation-design.md).
 
 | Function                     | Return                   | Fallible |
 | ---------------------------- | ------------------------ | -------- |
@@ -414,17 +415,17 @@ Formation design enrichment: suggest safe-perch alternatives, apply them, and re
 suggest_enrichment(transfer: TransferResult, input: MissionInput): EnrichmentSuggestion | undefined
 apply_perch_enrichment(transfer: TransferResult, suggestion: EnrichmentSuggestion): TransferResult
 accept_waypoint_enrichment(input: MissionInput, transfer: TransferResult, waypoint_index: number, enriched_roe: QuasiNonsingularROE, chief_at_waypoint: MeanElements): EnrichmentAcceptResult
-enrich_waypoint(position_ric_km: [number, number, number], velocity_ric_km_s: [number, number, number] | null, chief_mean: MeanElements, requirements: SafetyRequirements): EnrichedWaypoint
+enrich_waypoint(position_ric_km: [number, number, number], velocity_ric_km_s: [number, number, number] | null, chief_mean: MeanElements, requirements: SafetyRequirements, propagator: PropagatorChoice): EnrichedWaypoint
 roe_to_ric(roe: QuasiNonsingularROE, chief_mean: MeanElements): RICState
 ```
 
-`suggest_enrichment` checks whether perch enrichment is available for a given transfer and pipeline input. Returns `undefined` if safety requirements are not configured or enrichment is not applicable.
+`suggest_enrichment` checks whether perch enrichment is available for a given transfer and pipeline input, designed for the dynamics in `input.propagator`. Returns `undefined` if safety requirements are not configured or enrichment is not applicable.
 
 `apply_perch_enrichment` re-solves the Lambert transfer so it arrives at the enriched safe perch, keeping the time of flight, direction and revolutions. It returns the updated transfer, including its new delta-v and perch states. Throws if no transfer on that branch reaches the enriched perch.
 
 `accept_waypoint_enrichment` updates a waypoint's ROE target to enriched values, then re-runs the full mission pipeline. Returns both the new pipeline output and the mutated input/transfer.
 
-`enrich_waypoint` computes a safe enriched waypoint for a single RIC (Radial-In-track-Cross-track) position, showing baseline vs enriched e/i vectors for a "safe alternative" card. The `position_ric_km` and `velocity_ric_km_s` parameters accept plain arrays, deserialized internally via `serde_wasm_bindgen` -- see [JsValue Parameters](#jsvalue-parameters).
+`enrich_waypoint` computes a safe arrival at a single RIC (Radial-In-track-Cross-track) position for a "safe alternative" card. `baseline_coast_min_separation_km` and `enriched_coast_min_separation_km` are the smallest separations over the coast, before and after. A planned arrival that is already safe comes back unchanged. Throws if the position has no safe arrival, which is the case for every position closer to the flight path than the separation, such as one straight ahead or behind. The `position_ric_km` and `velocity_ric_km_s` parameters accept plain arrays, deserialized internally via `serde_wasm_bindgen` -- see [JsValue Parameters](#jsvalue-parameters).
 
 `roe_to_ric` converts an ROE state to RIC position and velocity. Use the velocity of `EnrichedWaypoint.roe` as a waypoint's `velocity_ric_km_s` to fly the safe alternative.
 
@@ -456,10 +457,11 @@ try {
 // Per-waypoint enrichment preview
 try {
   const enriched = enrich_waypoint(
-    [0.0, -2.0, 0.0], // position_ric_km
+    [0.3, -2.0, 0.2], // position_ric_km
     null, // velocity_ric_km_s (optional)
     chiefMean,
     safetyRequirements,
+    { j2_drag: { drag } }, // or "j2"
   );
 } catch (e) {
   console.error("Waypoint enrichment failed:", e.message);

@@ -6,6 +6,7 @@ use std::sync::Arc;
 use anise::prelude::Almanac;
 use indicatif::ProgressBar;
 
+use rpo_core::mission::formation::DEFAULT_COAST_S;
 use rpo_core::mission::{ColaConfig, EiAlignment, SafetyRequirements};
 use rpo_core::pipeline::{
     resolve_propagator, to_propagation_model, PipelineInput, TransferResult,
@@ -63,6 +64,7 @@ pub fn apply_overlays(input: &mut PipelineInput, flags: &OverlayFlags) {
     if let Some(min_separation_km) = separation_km {
         input.base.safety_requirements = Some(SafetyRequirements {
             min_separation_km,
+            coast_s: DEFAULT_COAST_S,
             alignment: EiAlignment::default(),
         });
     }

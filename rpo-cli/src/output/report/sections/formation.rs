@@ -4,6 +4,7 @@ use std::fmt::Write;
 
 use rpo_core::mission::{
     AppliedEiAlignment, EnrichmentMode, EnrichmentSuggestion, FormationDesignReport,
+    WaypointEnrichment,
 };
 
 use crate::output::fmt::{fmt_duration, fmt_m, fmt_roe_component};
@@ -92,7 +93,7 @@ pub fn write_formation_design_condensed_md(out: &mut String, report: &FormationD
 fn write_perch_enrichment_md(out: &mut String, report: &FormationDesignReport) {
     let _ = writeln!(out, "### Perch Enrichment\n");
     match &report.perch {
-        EnrichmentSuggestion::Enriched { safe_perch, .. } => {
+        EnrichmentSuggestion::Enriched { safe_perch, requirements } => {
             let _ = writeln!(out, "| Parameter | Value |");
             let _ = writeln!(out, "| --- | --- |");
             let _ = writeln!(out, "| Status | ENRICHED |");
@@ -113,17 +114,14 @@ fn write_perch_enrichment_md(out: &mut String, report: &FormationDesignReport) {
             );
             let _ = writeln!(
                 out,
-                "| Min R/C separation | {} |",
+                "| Smallest R/C separation | {} |",
                 fmt_m(safe_perch.min_rc_separation_km, 1),
             );
-            if let Some(ref pred) = report.drift_prediction {
-                let _ = writeln!(
-                    out,
-                    "| Predicted mid-transit e/i | {} ({:.1}\u{00b0}) |",
-                    fmt_m(pred.predicted_min_ei_km, 1),
-                    pred.predicted_phase_angle_rad.to_degrees(),
-                );
-            }
+            let _ = writeln!(
+                out,
+                "| Held without burns for | {} |",
+                fmt_duration(requirements.coast_s),
+            );
             let _ = writeln!(out);
 
             // Before/after ROE comparison
@@ -166,25 +164,29 @@ fn write_waypoint_enrichment_md(out: &mut String, report: &FormationDesignReport
     let _ = writeln!(out, "### Waypoint Enrichment (Advisory)\n");
     let _ = writeln!(
         out,
-        "> Not applied to targeting. See e/i context above.\n",
+        "> Not applied to targeting. Separations are the smallest over the coast without \
+         burns that the perch is designed for. See e/i context above.\n",
     );
-    let _ = writeln!(out, "| Leg | Baseline e/i | Enriched e/i | Phase | Mode |");
+    let _ = writeln!(
+        out,
+        "| Leg | Baseline separation | Safe arrival separation | Phase | Mode |",
+    );
     let _ = writeln!(out, "| --- | --- | --- | --- | --- |");
     for (i, wp) in report.waypoints.iter().enumerate() {
         match wp {
-            Some(enriched) => {
+            WaypointEnrichment::Available(enriched) => {
                 let _ = writeln!(
                     out,
                     "| {} | {} | {} | {:.1}\u{00b0} | {} |",
                     i + 1,
-                    fmt_m(enriched.baseline_ei.min_separation_km, 1),
-                    fmt_m(enriched.enriched_ei.min_separation_km, 1),
+                    fmt_m(enriched.baseline_coast_min_separation_km, 1),
+                    fmt_m(enriched.enriched_coast_min_separation_km, 1),
                     enriched.enriched_ei.phase_angle_rad.to_degrees(),
                     format_enrichment_mode(enriched.mode),
                 );
             }
-            None => {
-                let _ = writeln!(out, "| {} | N/A | N/A | - | failed |", i + 1);
+            WaypointEnrichment::Unavailable { reason } => {
+                let _ = writeln!(out, "| {} | N/A | none: {reason} | - | - |", i + 1);
             }
         }
     }

@@ -12,13 +12,11 @@ use crate::mission::closest_approach::{find_closest_approaches, ClosestApproach}
 use crate::mission::errors::MissionError;
 use crate::elements::roe_to_ric::roe_to_ric;
 use crate::mission::formation::{
-    DriftPrediction, EnrichedWaypoint, EnrichmentSuggestion, FormationDesignError,
+    EnrichmentSuggestion, FormationDesignError, WaypointEnrichment,
     FormationDesignReport, SafetyRequirements, TransitSafetyReport,
 };
-use crate::mission::formation::transit::{ei_separation_after, enrich_with_drift_compensation};
-use crate::mission::formation::types::DriftCompensationStatus;
 use crate::mission::formation::perch::enrich_perch;
-use crate::mission::formation::safety_envelope::enrich_waypoint;
+use crate::mission::formation::waypoint::enrich_waypoint;
 use crate::mission::formation::transit::assess_transit_safety;
 use crate::mission::free_drift::{compute_free_drift, FreeDriftAnalysis};
 use crate::mission::planning::compute_transfer_eclipse;
@@ -208,6 +206,7 @@ pub fn build_output(
             reqs,
             &wp_mission.legs,
             &waypoints,
+            ctx.propagator,
         ))
     });
 
@@ -385,25 +384,26 @@ pub fn plan_waypoints_from_transfer(
 ///
 /// `requirements.min_separation_km` must satisfy
 /// `min_separation_km ≤ a · LINEARIZATION_PERTURBATION_BOUND
-/// / VBAR_RBAR_PERTURBATION_RATIO` for V-bar/R-bar perches; Custom perches
-/// have a geometry-dependent threshold.
+/// / VBAR_RBAR_PERTURBATION_RATIO` for V-bar/R-bar perches, less what the drift
+/// over the coast adds; Custom perches have a geometry-dependent threshold.
 ///
 /// # Errors
 ///
 /// Returns [`FormationDesignError`] if [`enrich_perch`] fails: singular
-/// `T_pos` geometry, separation outside the linearization bound, propagation
+/// perch geometry, a separation that cannot be reached or held, propagation
 /// failure, or invalid chief elements.
 pub fn suggest_enrichment_from_parts(
     perch: &PerchGeometry,
     chief_at_arrival: &MeanElements,
     requirements: &SafetyRequirements,
+    propagator: &PropagationModel,
 ) -> Result<EnrichmentSuggestion, FormationDesignError> {
-    let safe_perch = enrich_perch(perch, chief_at_arrival, requirements)?;
+    let safe_perch = enrich_perch(perch, chief_at_arrival, requirements, propagator)?;
     Ok(EnrichmentSuggestion::Enriched {
         // SafePerch.alignment carries the resolved choice for `Auto`.
         requirements: SafetyRequirements {
-            min_separation_km: requirements.min_separation_km,
             alignment: safe_perch.alignment.into(),
+            ..*requirements
         },
         safe_perch,
     })
@@ -415,6 +415,9 @@ pub fn suggest_enrichment_from_parts(
 /// request enrichment), `Ok(Some(_))` on success, or propagates the
 /// underlying [`FormationDesignError`] on failure.
 ///
+/// `propagator` is the model that the mission is planned with. It can differ from
+/// `input.propagator` when the drag was measured for this plan.
+///
 /// # Errors
 ///
 /// Returns [`FormationDesignError`] when [`suggest_enrichment_from_parts`]
@@ -422,12 +425,18 @@ pub fn suggest_enrichment_from_parts(
 pub fn suggest_enrichment(
     transfer: &TransferResult,
     input: &MissionInput,
+    propagator: &PropagationModel,
 ) -> Result<Option<EnrichmentSuggestion>, FormationDesignError> {
     input
         .safety_requirements
         .as_ref()
         .map(|reqs| {
-            suggest_enrichment_from_parts(&input.perch, &transfer.plan.chief_at_arrival, reqs)
+            suggest_enrichment_from_parts(
+                &input.perch,
+                &transfer.plan.chief_at_arrival,
+                reqs,
+                propagator,
+            )
         })
         .transpose()
 }
@@ -500,7 +509,7 @@ pub fn accept_waypoint_enrichment(
         ));
     }
 
-    // Convert enriched ROE → RIC state (position preserved by null-space, velocity derived).
+    // Convert enriched ROE → RIC state (same position, velocity derived).
     let ric = roe_to_ric(enriched_roe, chief_at_waypoint)?;
 
     // Update the waypoint's velocity: None → Some(enriched_velocity).
@@ -519,14 +528,15 @@ pub fn accept_waypoint_enrichment(
 /// Applies R2 (resolve alignment once at perch, propagate to all waypoints),
 /// then enriches each waypoint and assesses transit safety per leg.
 /// Uses per-leg chief mean elements (which evolve under J2) rather than a
-/// single chief epoch, so that the T-matrix and e/i geometry are evaluated
-/// at the correct epoch for each leg.
+/// single chief epoch, so that position and e/i geometry are evaluated at the
+/// correct epoch for each leg.
 ///
 /// # Arguments
 /// * `perch_suggestion` — perch enrichment outcome (baseline or enriched).
 /// * `reqs` — safety requirements (min separation, alignment preference).
 /// * `legs` — completed maneuver legs from targeting (1:1 with `waypoints`).
 /// * `waypoints` — domain waypoints with optional velocity constraints.
+/// * `propagator` — model that the legs were planned with.
 ///
 /// # Invariants
 /// - `legs` must be non-empty (post-targeting output).
@@ -539,6 +549,7 @@ pub fn compute_formation_report(
     reqs: &SafetyRequirements,
     legs: &[crate::mission::types::ManeuverLeg],
     waypoints: &[crate::mission::types::Waypoint],
+    propagator: &PropagationModel,
 ) -> FormationDesignReport {
     debug_assert_eq!(
         legs.len(),
@@ -555,41 +566,22 @@ pub fn compute_formation_report(
         .copied()
         .unwrap_or(*reqs);
 
-    // Enrich each waypoint using the correct mode per waypoint:
-    // - `None` velocity → position-only (3-DOF null-space, actionable suggestion).
-    //   Pre-rotate e/i phases by half the J2 perigee drift over the coast arc
-    //   that FOLLOWS this waypoint (legs[i+1].tof_s), so the aligned geometry
-    //   lands at mid-transit of the next leg (D'Amico Eq. 2.30). The last
-    //   waypoint has no following arc → fall back to uncompensated enrichment.
-    // - `Some(v)` velocity → velocity-constrained (0-DOF, advisory comparison).
-    // Uses per-leg arrival chief mean so T-matrix matches J2-evolved epoch.
-    // Indexed by leg — None if enrichment failed for that waypoint.
-    let enriched_waypoints: Vec<Option<EnrichedWaypoint>> = legs.iter().enumerate()
-        .zip(waypoints.iter())
-        .map(|((i, leg), wp)| match wp.velocity_ric_km_s {
-            None => legs.get(i + 1).map_or_else(
-                || enrich_waypoint(
-                    &leg.to_position_ric_km,
-                    None,
-                    &leg.arrival_chief_mean,
-                    &resolved_reqs,
-                ).ok(),
-                |next| enrich_with_drift_compensation(
-                    &leg.to_position_ric_km,
-                    &leg.arrival_chief_mean,
-                    next.tof_s,
-                    &resolved_reqs,
-                )
-                .map(|(enriched, _status)| enriched)
-                .ok(),
-            ),
-            Some(ref vel) => enrich_waypoint(
+    // Safe arrival per waypoint: compared with the planned velocity if the
+    // waypoint has one, else with the smallest ROE at the position.
+    let enriched_waypoints = legs
+        .iter()
+        .zip(waypoints)
+        .map(|(leg, wp)| {
+            enrich_waypoint(
                 &leg.to_position_ric_km,
-                Some(vel),
+                wp.velocity_ric_km_s.as_ref(),
                 &leg.arrival_chief_mean,
                 &resolved_reqs,
-            ).ok(),
-        }).collect();
+                propagator,
+            )
+            .into()
+        })
+        .collect::<Vec<WaypointEnrichment>>();
 
     // Advisory: transit e/i separation per leg.
     // assess_transit_safety reads per-sample chief from trajectory internally.
@@ -603,35 +595,11 @@ pub fn compute_formation_report(
         .map(|t| t.min_ei_separation_km)
         .fold(None, |acc, v| Some(acc.map_or(v, |a: f64| a.min(v))));
 
-    // Drift prediction: propagate the compensated ROE to mid-transit before
-    // reading e/i — the departure-epoch values stored on EnrichedWaypoint
-    // reflect the pre-rotated (lagged) phase, not the aligned phase that
-    // compensation targets.
-    let drift_prediction = legs.first().and_then(|leg| {
-        match enrich_with_drift_compensation(
-            &leg.from_position_ric_km,
-            &leg.departure_chief_mean,
-            leg.tof_s,
-            &resolved_reqs,
-        ) {
-            Ok((enriched, DriftCompensationStatus::Applied)) => {
-                ei_separation_after(&enriched.roe, &leg.departure_chief_mean, leg.tof_s * 0.5)
-                    .ok()
-                    .map(|ei_mid| DriftPrediction {
-                        predicted_min_ei_km: ei_mid.min_separation_km,
-                        predicted_phase_angle_rad: ei_mid.phase_angle_rad,
-                    })
-            }
-            _ => None,
-        }
-    });
-
     FormationDesignReport {
         perch: perch_suggestion,
         waypoints: enriched_waypoints,
         transit_safety,
         mission_min_ei_separation_km,
-        drift_prediction,
     }
 }
 
@@ -711,7 +679,7 @@ pub fn execute_mission_from_transfer(
 ) -> Result<PipelineOutput, PipelineError> {
     let propagator = to_propagation_model(&input.propagator);
 
-    let suggestion = suggest_enrichment(transfer, input)?;
+    let suggestion = suggest_enrichment(transfer, input, &propagator)?;
     if let Some(ref s) = suggestion {
         apply_perch_enrichment(transfer, s)?;
     }
@@ -772,7 +740,7 @@ pub fn replan_from_transfer(
 ) -> Result<PipelineOutput, PipelineError> {
     let propagator = to_propagation_model(&input.propagator);
 
-    let suggestion = suggest_enrichment(transfer, input)?;
+    let suggestion = suggest_enrichment(transfer, input, &propagator)?;
     if let Some(ref s) = suggestion {
         apply_perch_enrichment(transfer, s)?;
     }

@@ -110,7 +110,7 @@ pub struct WaypointInput {
     pub position_ric_km: [f64; 3],
     /// RIC velocity target \[R, I, C\] in km/s. `None` = unspecified:
     /// targeting derives the minimum-norm arrival velocity; enrichment
-    /// interprets as 3-DOF null-space freedom. Use `[0, 0, 0]` for a hold.
+    /// interprets as 3-DOF freedom. Use `[0, 0, 0]` for a hold.
     #[serde(default)]
     pub velocity_ric_km_s: Option<[f64; 3]>,
     /// Time-of-flight hint (seconds). If None, solver optimizes TOF.

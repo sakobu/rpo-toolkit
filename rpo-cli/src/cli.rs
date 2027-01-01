@@ -39,8 +39,9 @@ pub struct PorcelainArgs {
     #[arg(long, value_name = "KM_S", requires = "cola_threshold")]
     pub cola_budget: Option<f64>,
     /// Enable formation design enrichment with default 0.1 km separation threshold.
-    /// Enriches perch ROE with safe e/i vectors (D'Amico Eq. 2.22) and computes
-    /// per-leg transit safety profiles.
+    /// Replaces the perch by one that keeps the separation for a day without burns,
+    /// under the J2 and drag of the plan (D'Amico Eq. 2.21), and computes per-leg
+    /// transit safety profiles.
     #[arg(long)]
     pub auto_enrich: bool,
     /// Custom min separation threshold (km) for formation design enrichment.

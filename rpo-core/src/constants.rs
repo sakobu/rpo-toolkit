@@ -15,6 +15,9 @@ pub const TWO_PI: f64 = 2.0 * std::f64::consts::PI;
 /// Seconds per solar day (exact).
 pub const SECONDS_PER_DAY: f64 = 86_400.0;
 
+/// Seconds in an hour.
+pub const SECONDS_PER_HOUR: f64 = 3_600.0;
+
 // --- Lambert feasibility ---
 //
 // Threshold for classifying a Lambert transfer's conic as physically

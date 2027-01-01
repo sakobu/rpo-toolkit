@@ -7,6 +7,7 @@ import type {
   EnrichmentSuggestion,
   ManeuverLeg,
   PerchGeometry,
+  PropagatorChoice,
   RICState,
   SafetyRequirements,
   TransferResult,
@@ -17,12 +18,14 @@ import { apply_perch_enrichment, enrich_waypoint, roe_to_ric, suggest_enrichment
 
 import { callWasm } from './error';
 
-/// Solve `transfer` again so it arrives at a perch with safe e/i geometry. The
-/// requirements come back with `auto` alignment resolved.
+/// Solve `transfer` again so it arrives at a perch that keeps the separation
+/// without burns, under the dynamics in `propagator`. The requirements come back
+/// with `auto` alignment resolved.
 export function enrichPerch(
   transfer: TransferResult,
   perch: PerchGeometry,
   requirements: SafetyRequirements,
+  propagator: PropagatorChoice,
 ): Result<{ transfer: TransferResult; requirements: SafetyRequirements }, WasmError> {
   const input = {
     chief: transfer.perch_chief,
@@ -30,6 +33,7 @@ export function enrichPerch(
     waypoints: [],
     perch,
     safety_requirements: requirements,
+    propagator,
   };
   return pipe(
     callWasm(() => suggest_enrichment(transfer, input)),
@@ -48,10 +52,11 @@ export function enrichPerch(
 }
 
 export type SafeAlternative = {
-  /// Passive separation if the deputy coasts on from the planned arrival.
-  plannedEiKm: number;
+  /// Smallest separation over the required coast without burns, if the deputy
+  /// coasts on from the planned arrival.
+  plannedSeparationKm: number;
   /// The same for the safe alternative.
-  safeEiKm: number;
+  safeSeparationKm: number;
   alignment: EiAlignment;
   /// Size of the change between the two, as a dimensionless ROE norm.
   perturbationNorm: number;
@@ -60,13 +65,14 @@ export type SafeAlternative = {
 };
 
 /**
- * Nearest passively safe arrival at the end of `leg`. Starts from the velocity
- * the plan really arrives with, so it also judges a hold or an already accepted
- * alternative. The position never changes.
+ * Passively safe arrival at the end of `leg`, under the dynamics in `propagator`.
+ * Starts from the velocity the plan really arrives with, so it also judges a hold
+ * or an already accepted alternative. The position never changes.
  */
 export function safeAlternative(
   leg: ManeuverLeg,
   requirements: SafetyRequirements,
+  propagator: PropagatorChoice,
 ): Result<SafeAlternative, WasmError> {
   return pipe(
     callWasm(() =>
@@ -75,14 +81,15 @@ export function safeAlternative(
         leg.target_velocity_ric_km_s,
         leg.arrival_chief_mean,
         requirements,
+        propagator,
       ),
     ),
     flatMapWith((enriched: EnrichedWaypoint) =>
       pipe(
         callWasm(() => roe_to_ric(enriched.roe, leg.arrival_chief_mean)),
         mapWith((ric: RICState) => ({
-          plannedEiKm: enriched.baseline_ei.min_separation_km,
-          safeEiKm: enriched.enriched_ei.min_separation_km,
+          plannedSeparationKm: enriched.baseline_coast_min_separation_km,
+          safeSeparationKm: enriched.enriched_coast_min_separation_km,
           alignment: enriched.resolved_alignment,
           perturbationNorm: enriched.perturbation_norm,
           velocityRicKmS: ric.velocity_ric_km_s,

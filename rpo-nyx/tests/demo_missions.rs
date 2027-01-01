@@ -9,6 +9,8 @@ use std::sync::atomic::AtomicBool;
 use rpo_core::constants::{J2, R_EARTH};
 use rpo_core::elements::{compute_roe, state_to_mean};
 use rpo_core::mission::config::SafetyConfig;
+use rpo_core::mission::formation::waypoint::enrich_waypoint;
+use rpo_core::mission::formation::{EiAlignment, SafetyRequirements, DEFAULT_COAST_S};
 use rpo_core::mission::monte_carlo::{MonteCarloConfig, MonteCarloMode};
 use rpo_core::mission::safety::compute_ei_separation;
 use rpo_core::mission::types::{ValidationReport, WaypointMission};
@@ -112,8 +114,8 @@ fn closest_km(mission: &WaypointMission) -> f64 {
 }
 
 /// Smallest distance perpendicular to the flight direction over one revolution
-/// (km): the minimum of D'Amico Eq. 2.21 over the argument of latitude. Unlike
-/// Eq. 2.22 it holds on a leg that drifts, where `da` is not zero.
+/// (km): the minimum of D'Amico Eq. 2.21 over the argument of latitude, sampled
+/// here to check the closed form of the engine.
 fn min_cross_flight_distance_km(roe: &QuasiNonsingularROE, a_km: f64) -> f64 {
     // A tenth of a degree, which is under 1 m on a 500 m relative orbit.
     const STEPS: u32 = 3600;
@@ -125,6 +127,27 @@ fn min_cross_flight_distance_km(roe: &QuasiNonsingularROE, a_km: f64) -> f64 {
             a_km * radial.hypot(cross_track)
         })
         .fold(f64::INFINITY, f64::min)
+}
+
+/// Every arrival keeps the passive separation for a day without burns, so that
+/// formation design has nothing to change.
+fn assert_arrivals_hold(Planned { input, propagator, mission, .. }: &Planned) {
+    let requirements = SafetyRequirements {
+        min_separation_km: limits(input).min_ei_separation_km,
+        coast_s: DEFAULT_COAST_S,
+        alignment: EiAlignment::Parallel,
+    };
+    for (i, leg) in mission.legs.iter().enumerate() {
+        let arrival = enrich_waypoint(
+            &leg.to_position_ric_km,
+            Some(&leg.target_velocity_ric_km_s),
+            &leg.arrival_chief_mean,
+            &requirements,
+            propagator,
+        )
+        .expect("safe arrival");
+        assert!(arrival.perturbation_norm < f64::EPSILON, "arrival {} is changed", i + 1);
+    }
 }
 
 /// Assert everything the app needs to show a plan without any warning.
@@ -141,13 +164,16 @@ fn assert_no_warnings(planned: &Planned) {
         passive.min_ei_separation_km
     );
 
-    // On every leg, also while it drifts. Measured 134 m (rendezvous, leg 2) and
-    // 196 m (reconfiguration, leg 2).
+    // The engine finds the same on every leg, also while it drifts. Measured
+    // 134 m (rendezvous, leg 2) and 196 m (reconfiguration, leg 2).
     for (i, leg) in mission.legs.iter().enumerate() {
-        let distance_km =
-            min_cross_flight_distance_km(&leg.post_departure_roe, leg.arrival_chief_mean.a_km);
-        assert!(distance_km > limits.min_ei_separation_km, "leg {}: {distance_km} km", i + 1);
+        let (roe, chief) = (&leg.post_departure_roe, &leg.arrival_chief_mean);
+        let sampled_km = min_cross_flight_distance_km(roe, chief.a_km);
+        let engine_km = compute_ei_separation(roe, chief).min_separation_km;
+        assert!((engine_km - sampled_km).abs() < 1e-3, "leg {}: {engine_km} {sampled_km}", i + 1);
+        assert!(engine_km > limits.min_ei_separation_km, "leg {}: {engine_km} km", i + 1);
     }
+    assert_arrivals_hold(planned);
 
     for (i, missed) in safety.free_drift.as_ref().expect("missed burns").iter().enumerate() {
         let closest_km = missed.safety.operational.min_distance_3d_km;
@@ -266,6 +292,16 @@ fn rendezvous_stays_clear_in_monte_carlo() {
     .expect("Monte Carlo");
     assert_eq!(report.num_failures, 0);
     assert!(report.statistics.keepout_violation_rate <= 0.0);
+}
+
+/// Drag of the real spacecraft takes less than 1 m from the separation of the
+/// relative orbits that the passively safe missions fly.
+#[test]
+#[ignore = "requires MetaAlmanac (network on first run)"]
+fn passively_safe_missions_hold_with_drag() {
+    for mission in [RENDEZVOUS, RECONFIGURATION] {
+        assert_arrivals_hold(&plan_with_drag(mission));
+    }
 }
 
 // ---- Keep-out violation ----

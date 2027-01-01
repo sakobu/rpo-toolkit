@@ -97,16 +97,27 @@ impl PropagationModel {
         epoch_0: Epoch,
         dt_s: f64,
     ) -> Result<PropagatedState, PropagationError> {
+        let (roe, chief_mean) = self.propagate_elements(roe_0, chief_mean_0, dt_s)?;
+        make_propagated_state(roe, chief_mean, epoch_0, dt_s)
+    }
+
+    /// Mean elements alone: the ROE and the chief after `dt_s`, without the
+    /// relative position. Cheaper than [`Self::propagate`].
+    ///
+    /// # Invariants
+    /// As for [`Self::propagate`]. `dt_s` may be negative.
+    ///
+    /// # Errors
+    /// As for [`Self::propagate`].
+    pub(crate) fn propagate_elements(
+        &self,
+        roe_0: &QuasiNonsingularROE,
+        chief_mean_0: &MeanElements,
+        dt_s: f64,
+    ) -> Result<(QuasiNonsingularROE, MeanElements), PropagationError> {
         match self {
-            Self::J2Stm => {
-                let (roe, chief_mean) = propagate_roe_j2(roe_0, chief_mean_0, dt_s)?;
-                Ok(make_propagated_state(roe, chief_mean, epoch_0, dt_s)?)
-            }
-            Self::J2DragStm { drag } => {
-                let (roe, chief_mean) =
-                    propagate_roe_j2_drag(roe_0, chief_mean_0, drag, dt_s)?;
-                Ok(make_propagated_state(roe, chief_mean, epoch_0, dt_s)?)
-            }
+            Self::J2Stm => propagate_roe_j2(roe_0, chief_mean_0, dt_s),
+            Self::J2DragStm { drag } => propagate_roe_j2_drag(roe_0, chief_mean_0, drag, dt_s),
         }
     }
 

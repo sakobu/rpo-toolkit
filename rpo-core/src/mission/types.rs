@@ -113,9 +113,9 @@ pub struct Waypoint {
     ///   station-keeping.
     /// - `Some(v)`: concrete velocity target; solver targets `v` exactly.
     ///
-    /// **Formation enrichment** (`safety_envelope::enrich_waypoint`):
-    /// `None` means 3-DOF null-space freedom — velocity is selected to
-    /// maximize e/i safety separation (D'Amico Eq. 2.17 pseudoinverse).
+    /// **Formation enrichment** ([`crate::mission::formation::waypoint::enrich_waypoint`]):
+    /// a safe arrival is suggested for the position. With `Some(v)` only if the
+    /// planned one does not already keep the separation.
     #[cfg_attr(feature = "wasm", tsify(type = "[number, number, number] | null"))]
     pub velocity_ric_km_s: Option<Vector3<f64>>,
     /// Time of flight to this waypoint (seconds). If `None`, TOF will be optimized.
@@ -246,7 +246,7 @@ pub struct OperationalSafety {
 }
 
 /// Passive / abort safety metrics — orbit-averaged formation geometry bounds
-/// derived from D'Amico Eq. 2.22.
+/// derived from D'Amico Eq. 2.21.
 ///
 /// Represents the minimum R/C distance a deputy would achieve in free drift
 /// (no maneuvers) based on the relative eccentricity and inclination vectors.
@@ -264,15 +264,15 @@ pub struct OperationalSafety {
 ///
 /// - Assumes linearized ROE dynamics with near-circular chief orbit.
 /// - Orbit-averaged, so it is defined on ROE of mean elements.
-/// - Singular when both δe and δi magnitudes are below `ROE_MAG_EPSILON`
-///   (returns 0.0).
+/// - Without relative e/i vectors it is the height difference `a|δa|`.
 ///
 /// See [`crate::mission::safety::analyze_safety`] for the full computation.
 #[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
 #[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct PassiveSafety {
-    /// Minimum e/i vector separation (km) from D'Amico Eq. 2.22 (analytic orbit-averaged bound).
+    /// Minimum e/i vector separation (km): smallest R/C separation over a
+    /// revolution, semi-major axis offset included (minimum of D'Amico Eq. 2.21).
     pub min_ei_separation_km: f64,
     /// Magnitude of relative eccentricity vector (dimensionless).
     pub de_magnitude: f64,
@@ -289,7 +289,7 @@ pub struct PassiveSafety {
 /// - **Operational** ([`OperationalSafety`]): instantaneous 3D distance and R/C
 ///   separation — meaningful for all mission types.
 /// - **Passive / abort** ([`PassiveSafety`]): orbit-averaged e/i vector separation
-///   (D'Amico Eq. 2.22) — meaningful for free-drift contingency analysis.
+///   (D'Amico Eq. 2.21) — meaningful for free-drift contingency analysis.
 ///   Not a planning constraint in the current targeting solver.
 #[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
 #[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]

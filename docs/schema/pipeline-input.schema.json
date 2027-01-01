@@ -124,7 +124,7 @@
         },
         "velocity_ric_km_s": {
           "type": ["array", "null"],
-          "description": "RIC velocity target [R, I, C] in km/s. If omitted, the waypoint is position-only: targeting arrives with the velocity of the smallest relative orbit through the position, and formation enrichment has 3-DOF null-space freedom to propose a safe e/i-aligned alternative. Use [0, 0, 0] for explicit station-keeping (zero-velocity hold). If set to any value, the waypoint is velocity-constrained: targeting hits the exact (position, velocity) pair, and enrichment is advisory-only.",
+          "description": "RIC velocity target [R, I, C] in km/s. If omitted, the waypoint is position-only: targeting arrives with the velocity of the smallest relative orbit through the position, and formation design suggests a safe arrival at the same position. Use [0, 0, 0] for explicit station-keeping (zero-velocity hold). If set to any value, the waypoint is velocity-constrained: targeting hits the exact (position, velocity) pair, and enrichment is advisory-only.",
           "items": { "type": "number" },
           "minItems": 3,
           "maxItems": 3
@@ -361,7 +361,7 @@
       "properties": {
         "min_ei_separation_km": {
           "type": "number",
-          "description": "Eccentricity/inclination vector separation threshold in km (passive/abort safety, D'Amico Eq. 2.22).",
+          "description": "Eccentricity/inclination vector separation threshold in km (passive/abort safety, minimum of D'Amico Eq. 2.21).",
           "exclusiveMinimum": 0
         },
         "min_distance_3d_km": {
@@ -486,13 +486,19 @@
     },
     "SafetyRequirements": {
       "type": "object",
-      "description": "Safety requirements for formation design enrichment (D'Amico Eq. 2.22). Controls perch e/i vector enrichment and transit safety analysis.",
+      "description": "Requirements for formation design: the separation from the flight path of the chief that a perch or arrival keeps without burns, and for how long. Also the threshold of the transit safety analysis.",
       "required": ["min_separation_km"],
       "properties": {
         "min_separation_km": {
           "type": "number",
-          "description": "Minimum R/C separation in km. Maps to d_min in D'Amico Eq. 2.22.",
+          "description": "Minimum radial/cross-track separation in km (minimum of D'Amico Eq. 2.21 over a revolution).",
           "exclusiveMinimum": 0
+        },
+        "coast_s": {
+          "type": "number",
+          "description": "Time without burns over which the separation has to hold, in seconds, under the J2 and drag of `propagator`. Defaults to one day if omitted.",
+          "minimum": 0,
+          "default": 86400
         },
         "alignment": {
           "$ref": "#/$defs/EiAlignment",

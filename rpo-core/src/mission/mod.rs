@@ -12,6 +12,7 @@ pub mod formation;
 pub mod free_drift;
 pub mod monte_carlo;
 pub mod planning;
+mod rc_ellipse;
 pub mod safety;
 pub mod targeting;
 pub mod types;
@@ -28,9 +29,9 @@ pub use config::{MissionConfig, ProximityConfig, SafetyConfig, TargetingConfig, 
 pub use covariance::propagate_mission_covariance;
 pub use errors::MissionError;
 pub use formation::{
-    AppliedEiAlignment, DriftPrediction, EiAlignment, EiSample, EnrichedWaypoint,
-    EnrichmentMode, EnrichmentSuggestion, FormationDesignError, FormationDesignReport,
-    SafePerch, SafetyRequirements, TransitSafetyReport,
+    AppliedEiAlignment, EiAlignment, EiSample, EnrichedWaypoint, EnrichmentMode,
+    EnrichmentSuggestion, FormationDesignError, FormationDesignReport, SafePerch,
+    SafetyRequirements, TransitSafetyReport, WaypointEnrichment, DEFAULT_COAST_S,
 };
 pub use free_drift::{bounded_motion_residual, compute_free_drift, FreeDriftAnalysis, FreeDriftError};
 pub use monte_carlo::{
