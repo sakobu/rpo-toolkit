@@ -61,7 +61,7 @@ Mission planning + nyx high-fidelity validation. Compares analytical trajectorie
 | `-i, --input`             | path | required | JSON input file (PipelineInput with spacecraft configs)                  |
 | `--json`                  | bool | false    | Output JSON instead of markdown summary                                  |
 | `-o, --output`            | path | none     | Write output to file instead of stdout                                   |
-| `--samples-per-leg`       | u32  | 50       | Comparison points per leg                                                |
+| `--samples-per-leg`       | u32  | 50       | Comparison points per leg; closest distances are refined between them    |
 | `--auto-drag`             | bool | false    | Auto-derive differential drag rates from spacecraft properties via nyx   |
 | `--cola-threshold`        | f64  | none     | Target miss distance for collision avoidance (km). Enables COLA          |
 | `--cola-budget`           | f64  | 0.01     | Maximum delta-v budget for COLA (km/s). Requires `--cola-threshold`      |
@@ -133,7 +133,7 @@ cargo run -p rpo-cli -- convert -i examples/convert.json --to mean
 
 #### propagate
 
-Propagate ROE state via J2 or J2+drag STM.
+Propagate a ROE state with secular J2 or J2+drag motion. Closed form, no numerical integration.
 
 Input: `{ roe: ROE, chief_mean: MeanElements, epoch: string, dt_s: number, propagator?: "j2" | { "j2_drag": { "drag": DragConfig } } }`
 

@@ -68,7 +68,7 @@ All codes are `snake_case` strings.
 | Code               | Description                                                   |
 | ------------------ | ------------------------------------------------------------- |
 | `mission`          | Mission planning error (classification, targeting, waypoints) |
-| `propagation`      | Propagation error (STM, Keplerian)                            |
+| `propagation`      | Propagation error (ROE, mean elements, ECI conversion)        |
 | `lambert`          | Lambert solver error (convergence, degenerate geometry, bad TOF) |
 | `covariance`       | Covariance propagation error                                  |
 | `avoidance`        | Collision avoidance maneuver error                            |
@@ -78,6 +78,8 @@ All codes are `snake_case` strings.
 | `formation`        | Formation design error                                        |
 | `deserialization`  | A JsValue parameter has the wrong shape or types              |
 | `frame`            | Element or frame conversion error, or an epoch that cannot be parsed |
+
+A chief with zero inclination is rejected (code `mission` from `classify_separation`), because relative orbital elements are undefined for an equatorial orbit.
 
 ### Error handling in TypeScript
 
