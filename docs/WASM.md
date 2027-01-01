@@ -117,7 +117,7 @@ try {
 }
 ```
 
-**Infallible functions.** Three functions never throw: `compute_safety_analysis`, `apply_perch_enrichment`, and `suggest_enrichment`. Two functions (`compute_free_drift_analysis`, `compute_poca_analysis`) return `undefined` on failure instead of throwing, providing graceful degradation.
+**Infallible functions.** `compute_safety_analysis` never throws. Two functions (`compute_free_drift_analysis`, `compute_poca_analysis`) return `undefined` on failure instead of throwing, providing graceful degradation.
 
 ## Module Reference
 
@@ -414,8 +414,8 @@ Formation design enrichment: suggest safe-perch alternatives, apply them, and re
 
 | Function                     | Return                   | Fallible |
 | ---------------------------- | ------------------------ | -------- |
-| `suggest_enrichment`         | `EnrichmentSuggestion?`  | no       |
-| `apply_perch_enrichment`     | `TransferResult`         | no       |
+| `suggest_enrichment`         | `EnrichmentSuggestion?`  | yes      |
+| `apply_perch_enrichment`     | `TransferResult`         | yes      |
 | `accept_waypoint_enrichment` | `EnrichmentAcceptResult` | yes      |
 | `enrich_waypoint`            | `EnrichedWaypoint`       | yes      |
 
@@ -428,7 +428,7 @@ enrich_waypoint(position_ric_km: [number, number, number], velocity_ric_km_s: [n
 
 `suggest_enrichment` checks whether perch enrichment is available for a given transfer and pipeline input. Returns `undefined` if safety requirements are not configured or enrichment is not applicable.
 
-`apply_perch_enrichment` mutates the transfer's perch ROE to the enriched safe-perch values and returns the updated transfer.
+`apply_perch_enrichment` re-solves the Lambert transfer so it arrives at the enriched safe perch, keeping the time of flight, direction and revolutions. It returns the updated transfer, including its new delta-v and perch states. Throws if no transfer on that branch reaches the enriched perch.
 
 `accept_waypoint_enrichment` updates a waypoint's ROE target to enriched values, then re-runs the full mission pipeline. Returns both the new pipeline output and the mutated input/transfer.
 

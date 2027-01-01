@@ -212,15 +212,7 @@ fn solve_with_geometry(
         }
     };
 
-    let (v1_eci_km_s, v2_eci_km_s) = velocities_from_root(geom, root.x, root.y);
-    build_transfer(
-        departure,
-        arrival,
-        v1_eci_km_s,
-        v2_eci_km_s,
-        tof_s,
-        direction,
-    )
+    build_transfer(geom, &root, departure, arrival, tof_s, direction)
 }
 
 /// Compute every reachable branch in one direction, returning a `Vec<LambertTransfer>`.
@@ -235,10 +227,7 @@ fn all_branches_with_geometry(
     let roots = find_xy_branches(geom, u32::from(max_revs))?;
     roots
         .into_iter()
-        .map(|r| {
-            let (v1, v2) = velocities_from_root(geom, r.x, r.y);
-            build_transfer(departure, arrival, v1, v2, tof_s, direction)
-        })
+        .map(|r| build_transfer(geom, &r, departure, arrival, tof_s, direction))
         .collect()
 }
 
@@ -338,13 +327,14 @@ pub(super) fn lambert_raw(
 /// solver path; the `?` propagation is for the (test-only) callers that
 /// might pass synthetic inputs.
 fn build_transfer(
+    geom: &Geometry,
+    root: &Root,
     departure: &StateVector,
     arrival: &StateVector,
-    v1_eci_km_s: Vector3<f64>,
-    v2_eci_km_s: Vector3<f64>,
     tof_s: f64,
     direction: TransferDirection,
 ) -> Result<LambertTransfer, LambertError> {
+    let (v1_eci_km_s, v2_eci_km_s) = velocities_from_root(geom, root.x, root.y);
     let departure_dv = v1_eci_km_s - departure.velocity_eci_km_s;
     let arrival_dv = arrival.velocity_eci_km_s - v2_eci_km_s;
     let total_dv = departure_dv.norm() + arrival_dv.norm();
@@ -376,6 +366,8 @@ fn build_transfer(
         tof_s,
         specific_energy_km2_s2,
         direction,
+        // Roots are only searched up to a `u8` revolution count.
+        revolutions: u8::try_from(root.n_revs).unwrap_or(u8::MAX),
         feasibility,
     })
 }

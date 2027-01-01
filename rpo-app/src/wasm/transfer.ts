@@ -1,5 +1,5 @@
 import { pipe } from '@railway-ts/pipelines/composition';
-import { mapWith, type Result } from '@railway-ts/pipelines/result';
+import { flatMapWith, mapWith, type Result } from '@railway-ts/pipelines/result';
 
 import type {
   ComputeTransferOutput,
@@ -14,7 +14,11 @@ import type {
   TransferResult,
   WasmError,
 } from 'rpo-wasm';
-import { compute_transfer_with_enrichment, solve_lambert_branches } from 'rpo-wasm';
+import {
+  apply_perch_enrichment,
+  compute_transfer_with_enrichment,
+  solve_lambert_branches,
+} from 'rpo-wasm';
 
 import { callWasm } from './error';
 
@@ -41,6 +45,9 @@ export type ComputeTransferResult = {
  * no `safety_requirements` is supplied, otherwise `{ status: 'enriched',
  * safe_perch, requirements }` on success or a `WasmError` with
  * `code: 'formation'` on failure.
+ *
+ * An enriched transfer is aimed at the enriched perch, so its Δv, arc and
+ * arrival state are the ones waypoint planning starts from.
  */
 export function computeTransfer(
   input: ComputeTransferInput,
@@ -58,10 +65,12 @@ export function computeTransfer(
     callWasm<ComputeTransferOutput>(() =>
       compute_transfer_with_enrichment(transferInput, input.safety_requirements),
     ),
-    mapWith((out) => ({
-      transfer: out.transfer,
-      enrichment: out.enrichment,
-    })),
+    flatMapWith(({ transfer, enrichment }: ComputeTransferOutput) =>
+      pipe(
+        callWasm(() => apply_perch_enrichment(transfer, enrichment)),
+        mapWith((aimed: TransferResult) => ({ transfer: aimed, enrichment })),
+      ),
+    ),
   );
 }
 

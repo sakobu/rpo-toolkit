@@ -239,39 +239,17 @@ const createPhaseSlice: StateCreator<
   },
   acceptTransfer: () =>
     set(
-      (s) => {
-        // Mirror `rpo_core::pipeline::apply_perch_enrichment`: when the
-        // suggestion is `Enriched`, commit its safe-perch ROE into the
-        // transfer's perch_roe so downstream consumers (proximity view,
-        // waypoint planning) see the enriched values. `Baseline` leaves
-        // perch_roe unchanged.
-        const slot = s.transferSlot;
-        const nextSlot: TransferSlot | null =
-          slot && slot.enrichment.status === 'enriched'
-            ? {
-                transfer: {
-                  ...slot.transfer,
-                  plan: {
-                    ...slot.transfer.plan,
-                    perch_roe: slot.enrichment.safe_perch.roe,
-                  },
-                },
-                enrichment: slot.enrichment,
-              }
-            : slot;
-        return {
-          transferSlot: nextSlot,
-          phases: {
-            ...s.phases,
-            xfr: {
-              state: 'done',
-              dimmedBy: [],
-              resets: 'all waypoints, propagation',
-            },
-            px: { state: 'active', dimmedBy: ['xfr'] },
+      (s) => ({
+        phases: {
+          ...s.phases,
+          xfr: {
+            state: 'done',
+            dimmedBy: [],
+            resets: 'all waypoints, propagation',
           },
-        };
-      },
+          px: { state: 'active', dimmedBy: ['xfr'] },
+        },
+      }),
       false,
       'acceptTransfer',
     ),

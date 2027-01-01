@@ -39,6 +39,7 @@ use crate::mission::config::SafetyConfig;
 use super::convert::{to_propagation_model, to_waypoints};
 use super::errors::PipelineError;
 use super::projections::{LeanPlanResult, TransferSummary};
+use super::transfer::retarget_transfer;
 use super::types::{MissionInput, PipelineOutput, SafetyAnalysis, TransferResult, WaypointInput};
 
 /// Number of eclipse evaluation points along the Lambert transfer arc.
@@ -429,16 +430,25 @@ pub fn suggest_enrichment(
 
 /// Apply accepted perch enrichment to the transfer result.
 ///
-/// If the suggestion is [`EnrichmentSuggestion::Enriched`], replaces
-/// `transfer.plan.perch_roe` with the enriched ROE.
-/// [`EnrichmentSuggestion::Baseline`] is a no-op.
+/// If the suggestion is [`EnrichmentSuggestion::Enriched`], re-solves the
+/// Lambert transfer so it arrives at the enriched perch, and updates the perch
+/// ROE, deputy state, Δv and arc to match. Plans without a Lambert leg only
+/// get the new perch ROE. [`EnrichmentSuggestion::Baseline`] is a no-op.
 /// Must be called before [`plan_waypoints_from_transfer()`].
+///
+/// # Errors
+///
+/// Returns [`PipelineError::Mission`] if no transfer on the same Lambert branch
+/// reaches the enriched perch. `transfer` is left untouched in that case.
 pub fn apply_perch_enrichment(
     transfer: &mut TransferResult,
     suggestion: &EnrichmentSuggestion,
-) {
-    if let EnrichmentSuggestion::Enriched { safe_perch, .. } = suggestion {
-        transfer.plan.perch_roe = safe_perch.roe;
+) -> Result<(), PipelineError> {
+    match suggestion {
+        EnrichmentSuggestion::Enriched { safe_perch, .. } => {
+            retarget_transfer(transfer, &safe_perch.roe)
+        }
+        EnrichmentSuggestion::Baseline { .. } => Ok(()),
     }
 }
 
@@ -702,7 +712,7 @@ pub fn execute_mission_from_transfer(
 
     let suggestion = suggest_enrichment(transfer, input)?;
     if let Some(ref s) = suggestion {
-        apply_perch_enrichment(transfer, s);
+        apply_perch_enrichment(transfer, s)?;
     }
 
     let wp_mission = plan_waypoints_from_transfer(transfer, input, &propagator)?;
@@ -763,7 +773,7 @@ pub fn replan_from_transfer(
 
     let suggestion = suggest_enrichment(transfer, input)?;
     if let Some(ref s) = suggestion {
-        apply_perch_enrichment(transfer, s);
+        apply_perch_enrichment(transfer, s)?;
     }
 
     let waypoints = to_waypoints(&input.waypoints);

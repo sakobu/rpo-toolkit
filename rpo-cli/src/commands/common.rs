@@ -63,7 +63,7 @@ pub fn plan_with_physics(
     let mut transfer = compute_transfer(&transfer_input)?;
     let suggestion = suggest_enrichment(&transfer, &input.base)?;
     if let Some(ref s) = suggestion {
-        apply_perch_enrichment(&mut transfer, s);
+        apply_perch_enrichment(&mut transfer, s)?;
     }
 
     status!(spinner, "Loading almanac (may download on first run)...");

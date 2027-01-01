@@ -86,14 +86,15 @@ pub fn plan_mission(
 
             let perch_roe = perch_to_roe(perch, &chief_ke_arrival)?;
 
-            // Convert perch ROE to a target Keplerian orbit for Lambert.
-            let target_ke = perch_roe_to_keplerian(&perch_roe, &chief_ke_arrival);
             let arrival_epoch =
                 deputy.epoch + hifitime::Duration::from_seconds(lambert_tof_s);
-            let target_state = keplerian_to_state(&target_ke, arrival_epoch)?;
-
-            // Solve Lambert: deputy → perch.
-            let transfer = solve_lambert_with_config(deputy, &target_state, lambert_config)?;
+            let transfer = solve_transfer_to_perch(
+                deputy,
+                &perch_roe,
+                &chief_ke_arrival,
+                arrival_epoch,
+                lambert_config,
+            )?;
 
             Ok(MissionPlan {
                 phase,
@@ -102,6 +103,83 @@ pub fn plan_mission(
                 chief_at_arrival: chief_ke_arrival,
             })
         }
+    }
+}
+
+/// Solve the Lambert transfer that delivers the deputy to a perch ROE state.
+fn solve_transfer_to_perch(
+    deputy: &StateVector,
+    perch_roe: &QuasiNonsingularROE,
+    chief_at_arrival: &KeplerianElements,
+    arrival_epoch: hifitime::Epoch,
+    lambert_config: &LambertConfig,
+) -> Result<LambertTransfer, MissionError> {
+    let target_ke = perch_roe_to_keplerian(perch_roe, chief_at_arrival);
+    let target_state = keplerian_to_state(&target_ke, arrival_epoch)?;
+    Ok(solve_lambert_with_config(deputy, &target_state, lambert_config)?)
+}
+
+/// Point a transfer at a new perch ROE, keeping its departure, time of flight
+/// and Lambert branch (direction and revolutions).
+///
+/// Updates the perch ROE, Lambert solution, delivered deputy state, Δv and
+/// visualization arc together, so the transfer always ends where waypoint
+/// planning starts. Proximity plans have no Lambert leg, so only the perch ROE
+/// changes. On error `transfer` is left untouched.
+///
+/// # Errors
+///
+/// Returns [`PipelineError::Mission`] if the new target cannot be converted to
+/// a Cartesian state or the Lambert branch has no solution for it.
+pub(super) fn retarget_transfer(
+    transfer: &mut TransferResult,
+    perch_roe: &QuasiNonsingularROE,
+) -> Result<(), PipelineError> {
+    if let Some(ref current) = transfer.plan.transfer {
+        // `departure_state` carries the post-burn velocity; undo the burn.
+        let deputy = StateVector {
+            velocity_eci_km_s: current.departure_state.velocity_eci_km_s
+                - current.departure_dv_eci_km_s,
+            ..current.departure_state
+        };
+        let solved = solve_transfer_to_perch(
+            &deputy,
+            perch_roe,
+            &transfer.plan.chief_at_arrival,
+            current.arrival_state.epoch,
+            &LambertConfig {
+                direction: current.direction,
+                revolutions: current.revolutions,
+            },
+        )?;
+        let (arc_samples_eci_km, arc_sampling_error) = sample_arc(&solved);
+
+        transfer.perch_deputy = state_after_arrival_burn(&solved);
+        transfer.lambert_dv_km_s = solved.total_dv_km_s;
+        transfer.arc_samples_eci_km = arc_samples_eci_km;
+        transfer.arc_sampling_error = arc_sampling_error;
+        transfer.plan.transfer = Some(solved);
+    }
+    transfer.plan.perch_roe = *perch_roe;
+    Ok(())
+}
+
+/// Deputy state once the arrival burn has matched the perch velocity.
+fn state_after_arrival_burn(transfer: &LambertTransfer) -> StateVector {
+    StateVector {
+        velocity_eci_km_s: transfer.arrival_state.velocity_eci_km_s
+            + transfer.arrival_dv_eci_km_s,
+        ..transfer.arrival_state
+    }
+}
+
+/// Densify the arc, keeping a failure as data because it only affects drawing.
+fn sample_arc(
+    transfer: &LambertTransfer,
+) -> (Vec<Vector3<f64>>, Option<ArcDensificationError>) {
+    match densify_visualization_arc(transfer) {
+        Ok(arc) => (arc, None),
+        Err(e) => (Vec::new(), Some(e)),
     }
 }
 
@@ -224,22 +302,11 @@ fn build_far_field_outputs(
     let chief_traj = propagate_keplerian(&input.chief, input.lambert_tof_s, 1)?;
     let chief_at_arrival = *chief_traj.last().ok_or(PipelineError::EmptyTrajectory)?;
 
-    let deputy_at_perch = StateVector {
-        epoch: arrival_epoch,
-        position_eci_km: transfer.arrival_state.position_eci_km,
-        velocity_eci_km_s: transfer.arrival_state.velocity_eci_km_s
-            + transfer.arrival_dv_eci_km_s,
-    };
-
-    let (arc_samples_eci_km, arc_sampling_error) =
-        match densify_visualization_arc(transfer, input.lambert_config.revolutions) {
-            Ok(arc) => (arc, None),
-            Err(e) => (Vec::new(), Some(e)),
-        };
+    let (arc_samples_eci_km, arc_sampling_error) = sample_arc(transfer);
 
     Ok(FarFieldOutputs {
         chief_at_arrival,
-        deputy_at_perch,
+        deputy_at_perch: state_after_arrival_burn(transfer),
         arrival_epoch,
         arc_samples_eci_km,
         arc_sampling_error,
@@ -300,13 +367,12 @@ pub fn compute_transfer_with_enrichment(
 /// steps), matching [`LAMBERT_ARC_SAMPLES`] exactly.
 fn densify_visualization_arc(
     transfer: &LambertTransfer,
-    revolutions: u8,
 ) -> Result<Vec<Vector3<f64>>, ArcDensificationError> {
     // Single Cartesian → Keplerian conversion for both regimes; both paths
     // then call the rotation-hoisted propagator. Eliminates the double
     // `state_to_keplerian` the multi-rev branch used to perform.
     let ke = state_to_keplerian(&transfer.departure_state)?;
-    let span_s = if revolutions == 0 {
+    let span_s = if transfer.revolutions == 0 {
         transfer.tof_s
     } else {
         ke.period()?
@@ -408,6 +474,10 @@ mod tests {
     const ENRICHMENT_DA_DRIFT_TOL: f64 = 1e-3;
     /// Default test waypoint TOF (seconds).
     const TEST_WAYPOINT_TOF_S: f64 = 4200.0;
+    /// Agreement between the delivered state and the planned start (km). Covers
+    /// the Lambert root tolerance plus the Keplerian/Cartesian round trips; one
+    /// meter is two orders below the smallest enrichment offset tested.
+    const PERCH_HANDOFF_TOL_KM: f64 = 1e-3;
     /// Arc endpoint agreement with Lambert departure/arrival positions (km).
     const ARC_ENDPOINT_AGREEMENT_TOL_KM: f64 = 1e-3;
 
@@ -1008,12 +1078,65 @@ mod tests {
         let original_perch_roe = transfer.plan.perch_roe;
         let suggestion = suggest_enrichment(&transfer, &input.base).unwrap().unwrap();
 
-        apply_perch_enrichment(&mut transfer, &suggestion);
+        apply_perch_enrichment(&mut transfer, &suggestion).unwrap();
 
         assert!(
             (transfer.plan.perch_roe.dey - original_perch_roe.dey).abs()
                 > ENRICHMENT_NONZERO_TOL,
         );
+    }
+
+    /// Distance (km) between the state the transfer delivers the deputy to and
+    /// the perch the waypoint plan starts from, as `a * |delta ROE|`. Computed in
+    /// orbital elements so linearization error does not enter.
+    fn perch_handoff_gap_km(transfer: &TransferResult) -> f64 {
+        let chief = state_to_keplerian(&transfer.perch_chief).unwrap();
+        let deputy = state_to_keplerian(&transfer.perch_deputy).unwrap();
+        let delivered = compute_roe(&chief, &deputy).unwrap();
+        chief.a_km * (delivered.to_vector() - transfer.plan.perch_roe.to_vector()).norm()
+    }
+
+    #[test]
+    fn apply_perch_enrichment_retargets_lambert_transfer() {
+        for (revolutions, tof_s) in [(0, TEST_LAMBERT_TOF_S), (1, MULTI_REV_LAMBERT_TOF_S)] {
+            let mut input = far_field_input();
+            input.lambert_tof_s = tof_s;
+            input.lambert_config.revolutions = revolutions;
+            input.base.safety_requirements = Some(SafetyRequirements {
+                min_separation_km: ENRICHMENT_SAFETY_MIN_SEP_KM,
+                alignment: EiAlignment::Parallel,
+            });
+            let baseline = compute_transfer_from_pipeline(&input).unwrap();
+            assert!(perch_handoff_gap_km(&baseline) < PERCH_HANDOFF_TOL_KM);
+
+            let suggestion = suggest_enrichment(&baseline, &input.base).unwrap().unwrap();
+            let mut enriched = baseline.clone();
+            apply_perch_enrichment(&mut enriched, &suggestion).unwrap();
+
+            let gap_km = perch_handoff_gap_km(&enriched);
+            assert!(
+                gap_km < PERCH_HANDOFF_TOL_KM,
+                "{revolutions} rev: transfer ends {gap_km} km from the planned start"
+            );
+
+            let before = baseline.plan.transfer.as_ref().unwrap();
+            let after = enriched.plan.transfer.as_ref().unwrap();
+            assert_eq!(after.revolutions, revolutions);
+            assert_eq!(after.direction, before.direction);
+            assert_eq!(after.arrival_state.epoch, before.arrival_state.epoch);
+            assert!(
+                (enriched.lambert_dv_km_s - after.total_dv_km_s).abs() < COPY_FIDELITY_TOL,
+                "reported delta-v must come from the re-solved transfer"
+            );
+
+            // Replanning applies enrichment again; the transfer must not drift.
+            let once = enriched.perch_deputy;
+            apply_perch_enrichment(&mut enriched, &suggestion).unwrap();
+            assert!(
+                (enriched.perch_deputy.position_eci_km - once.position_eci_km).norm()
+                    < PERCH_HANDOFF_TOL_KM
+            );
+        }
     }
 
     #[test]
@@ -1027,7 +1150,7 @@ mod tests {
             perch_roe: original_perch_roe,
         };
 
-        apply_perch_enrichment(&mut transfer, &suggestion);
+        apply_perch_enrichment(&mut transfer, &suggestion).unwrap();
 
         assert!(
             (transfer.plan.perch_roe.to_vector() - original_perch_roe.to_vector()).norm()
@@ -1051,7 +1174,7 @@ mod tests {
         let mut transfer2 = transfer;
         let suggestion = suggest_enrichment(&transfer2, &input.base).unwrap();
         if let Some(ref s) = suggestion {
-            apply_perch_enrichment(&mut transfer2, s);
+            apply_perch_enrichment(&mut transfer2, s).unwrap();
         }
         let wp_mission =
             plan_waypoints_from_transfer(&transfer2, &input.base, &propagator).unwrap();
