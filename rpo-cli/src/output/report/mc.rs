@@ -259,7 +259,7 @@ fn write_mc_baseline_section(
             fmt_m(safety.operational.min_distance_3d_km, 0),
         ));
 
-        let enrichment_active = output.formation_design.is_some();
+        let enrichment_active = output.starts_at_enriched_perch();
         let ei_status = if assessment.ei_separation_pass {
             "PASS"
         } else if enrichment_active {

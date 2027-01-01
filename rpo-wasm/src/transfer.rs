@@ -13,7 +13,8 @@ use crate::error::WasmError;
 
 /// Combined transfer + enrichment result.
 ///
-/// `enrichment` is always present: when `safety_requirements` is omitted it
+/// `enrichment` is always present. For a deputy already in proximity it is
+/// [`EnrichmentSuggestion::ProximityStart`]. Otherwise, when `safety_requirements` is omitted it
 /// is [`EnrichmentSuggestion::Baseline`] carrying the geometric perch ROE;
 /// when supplied, the engine returns [`EnrichmentSuggestion::Enriched`] on
 /// success or surfaces a [`crate::error::WasmErrorCode::Formation`] error
@@ -23,7 +24,7 @@ use crate::error::WasmError;
 pub struct ComputeTransferOutput {
     /// Transfer solution (classification + optional Lambert + perch states).
     pub transfer: TransferResult,
-    /// Enrichment outcome (Baseline if no requirements, Enriched on success).
+    /// Enrichment outcome.
     pub enrichment: EnrichmentSuggestion,
 }
 

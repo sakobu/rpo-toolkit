@@ -63,6 +63,13 @@ Limits:
 - The separation is counted from the flight path, as the two spacecraft pass each other.
   Near-circular chief orbits only (e below about 0.1).
 
+## Missions that start in proximity
+
+A perch is where a transfer ends. A deputy already in proximity has no transfer, so there is no
+perch to design: the plan starts from the deputy's own state, and safety requirements only add
+the advisory waypoint and transit results. Moving the start would plan from a state the deputy
+does not have.
+
 ## Why advisory, not enforced
 
 Short maneuver legs naturally produce poor intermediate e/i geometry even when operational

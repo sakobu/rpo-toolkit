@@ -12,7 +12,7 @@ use crate::elements::mean_osculating::{mean_to_state, state_to_mean};
 use crate::elements::roe::deputy_from_roe;
 use crate::mission::config::ProximityConfig;
 use crate::mission::errors::MissionError;
-use crate::mission::formation::{EnrichmentSuggestion, SafetyRequirements};
+use crate::mission::formation::{EnrichmentSuggestion, FormationDesignError, SafetyRequirements};
 use crate::mission::planning::{classify_separation, perch_to_roe};
 use crate::mission::types::{MissionPhase, MissionPlan, PerchGeometry};
 use crate::types::elements::KeplerError;
@@ -136,10 +136,13 @@ fn correct_if_flyable(guess: LambertTransfer) -> Result<LambertTransfer, Lambert
 ///
 /// Updates the perch ROE, Lambert solution, delivered deputy state, Δv and
 /// visualization arc together, so the transfer always ends where waypoint
-/// planning starts. Proximity plans have no Lambert leg, so only the perch ROE
-/// changes. On error `transfer` is left untouched.
+/// planning starts. On error `transfer` is left untouched.
 ///
 /// # Errors
+///
+/// Returns [`FormationDesignError::NoTransferToPerch`] if the mission starts in
+/// proximity: the deputy is where it is, and planning from a perch would start
+/// from a state it does not have.
 ///
 /// Returns [`PipelineError::Mission`] if the new target cannot be converted to
 /// a Cartesian state or the Lambert branch has no solution for it.
@@ -147,31 +150,31 @@ pub(super) fn retarget_transfer(
     transfer: &mut TransferResult,
     perch_roe: &QuasiNonsingularROE,
 ) -> Result<(), PipelineError> {
-    if let Some(ref current) = transfer.plan.transfer {
-        // `departure_state` carries the post-burn velocity; undo the burn.
-        let deputy = StateVector {
-            velocity_eci_km_s: current.departure_state.velocity_eci_km_s
-                - current.departure_dv_eci_km_s,
-            ..current.departure_state
-        };
-        let solved = solve_transfer_to_perch(
-            &deputy,
-            perch_roe,
-            &transfer.plan.chief_at_arrival,
-            current.arrival_state.epoch,
-            &LambertConfig {
-                direction: current.direction,
-                revolutions: current.revolutions,
-            },
-        )?;
-        let (arc_samples_eci_km, arc_sampling_error) = sample_arc(&solved);
+    let current =
+        transfer.plan.transfer.as_ref().ok_or(FormationDesignError::NoTransferToPerch)?;
+    // `departure_state` carries the post-burn velocity; undo the burn.
+    let deputy = StateVector {
+        velocity_eci_km_s: current.departure_state.velocity_eci_km_s
+            - current.departure_dv_eci_km_s,
+        ..current.departure_state
+    };
+    let solved = solve_transfer_to_perch(
+        &deputy,
+        perch_roe,
+        &transfer.plan.chief_at_arrival,
+        current.arrival_state.epoch,
+        &LambertConfig {
+            direction: current.direction,
+            revolutions: current.revolutions,
+        },
+    )?;
+    let (arc_samples_eci_km, arc_sampling_error) = sample_arc(&solved);
 
-        transfer.perch_deputy = state_after_arrival_burn(&solved);
-        transfer.lambert_dv_km_s = solved.total_dv_km_s;
-        transfer.arc_samples_eci_km = arc_samples_eci_km;
-        transfer.arc_sampling_error = arc_sampling_error;
-        transfer.plan.transfer = Some(solved);
-    }
+    transfer.perch_deputy = state_after_arrival_burn(&solved);
+    transfer.lambert_dv_km_s = solved.total_dv_km_s;
+    transfer.arc_samples_eci_km = arc_samples_eci_km;
+    transfer.arc_sampling_error = arc_sampling_error;
+    transfer.plan.transfer = Some(solved);
     transfer.plan.perch_roe = *perch_roe;
     Ok(())
 }
@@ -281,6 +284,8 @@ fn build_far_field_outputs(
 ///   suggestion is [`EnrichmentSuggestion::Enriched`]; on failure the
 ///   underlying [`crate::mission::formation::FormationDesignError`]
 ///   propagates via [`PipelineError`].
+/// - A deputy already in proximity → suggestion is
+///   [`EnrichmentSuggestion::ProximityStart`], whatever the requirements.
 /// - `None` → suggestion is [`EnrichmentSuggestion::Baseline`] carrying
 ///   the geometric perch ROE so callers (CLI report, WASM consumer) can
 ///   render the "no requirements requested" state without nullable
@@ -310,13 +315,9 @@ pub fn compute_transfer_with_enrichment(
     let transfer = compute_transfer(input)?;
     let enrichment = match safety_requirements {
         Some(reqs) => {
-            suggest_enrichment_from_parts(
-                &input.perch,
-                &transfer.plan.chief_at_arrival,
-                reqs,
-                propagator,
-            )?
+            suggest_enrichment_from_parts(&transfer.plan, &input.perch, reqs, propagator)?
         }
+        None if transfer.plan.transfer.is_none() => EnrichmentSuggestion::ProximityStart,
         None => EnrichmentSuggestion::Baseline {
             perch_roe: transfer.plan.perch_roe,
         },
@@ -401,7 +402,8 @@ mod tests {
     use crate::mission::safety::compute_ei_separation;
     use crate::pipeline::{
         accept_waypoint_enrichment, apply_perch_enrichment, compute_safety_analysis,
-        default_perch, plan_waypoints_from_transfer, suggest_enrichment, to_propagation_model,
+        default_perch, plan_waypoints_from_transfer, replan_from_transfer, suggest_enrichment,
+        to_propagation_model,
         MissionInput, PropagatorChoice, WaypointInput, DEFAULT_LAMBERT_TOF_S,
     };
     use crate::propagation::lambert::{
@@ -597,14 +599,17 @@ mod tests {
         })
     }
 
-    fn proximity_input_with_enrichment() -> PipelineInput {
-        let mut input = proximity_input();
+    fn with_enrichment(mut input: PipelineInput) -> PipelineInput {
         input.base.safety_requirements = Some(SafetyRequirements {
             min_separation_km: ENRICHMENT_SAFETY_MIN_SEP_KM,
             coast_s: DEFAULT_COAST_S,
             alignment: EiAlignment::Parallel,
         });
         input
+    }
+
+    fn proximity_input_with_enrichment() -> PipelineInput {
+        with_enrichment(proximity_input())
     }
 
     fn far_field_deputy_ke(chief_ke: MeanElements) -> MeanElements {
@@ -1077,7 +1082,7 @@ mod tests {
 
     #[test]
     fn test_suggest_enrichment_does_not_mutate() {
-        let input = proximity_input_with_enrichment();
+        let input = with_enrichment(far_field_input());
         let transfer = compute_transfer_from_pipeline(&input).unwrap();
 
         let original_perch_roe = transfer.plan.perch_roe;
@@ -1100,7 +1105,7 @@ mod tests {
 
     #[test]
     fn test_apply_perch_enrichment_mutates() {
-        let input = proximity_input_with_enrichment();
+        let input = with_enrichment(far_field_input());
         let mut transfer = compute_transfer_from_pipeline(&input).unwrap();
 
         let original_perch_roe = transfer.plan.perch_roe;
@@ -1168,9 +1173,84 @@ mod tests {
         }
     }
 
+    /// Asking for passive separation must not move the start of a mission that is
+    /// already in proximity: no transfer takes the deputy to a perch.
+    #[test]
+    fn proximity_mission_starts_where_the_deputy_is_with_safety_requirements() {
+        let input = proximity_input_with_enrichment();
+        let plain = execute_mission(&proximity_input()).unwrap();
+        let output = execute_mission(&input).unwrap();
+
+        let MissionPhase::Proximity { roe: deputy_roe, .. } = output.phase else {
+            panic!("expected a proximity start, got {:?}", output.phase);
+        };
+        let start = output.mission.legs[0].pre_departure_roe;
+        for planned in [output.perch_roe, start] {
+            assert!(
+                (planned.to_vector() - deputy_roe.to_vector()).norm() < ROE_IDENTITY_TOL,
+                "planned from {planned:?}, the deputy is at {deputy_roe:?}"
+            );
+        }
+        assert!((output.total_dv_km_s - plain.total_dv_km_s).abs() < COPY_FIDELITY_TOL);
+
+        // The advisory part of the design still covers every leg.
+        assert!(!output.starts_at_enriched_perch());
+        let report = output.formation_design.unwrap();
+        assert!(matches!(report.perch, EnrichmentSuggestion::ProximityStart));
+        assert_eq!(report.waypoints.len(), output.mission.legs.len());
+        assert!(report.transit_safety.iter().all(Option::is_some));
+    }
+
+    #[test]
+    fn replanned_proximity_mission_starts_where_the_deputy_is() {
+        let input = proximity_input_with_enrichment();
+        let mut transfer = compute_transfer_from_pipeline(&input).unwrap();
+        let deputy_roe = transfer.plan.perch_roe;
+        let output = replan_from_transfer(&mut transfer, &input.base, 0, None).unwrap();
+        let start = output.mission.legs[0].pre_departure_roe;
+        assert!((start.to_vector() - deputy_roe.to_vector()).norm() < ROE_IDENTITY_TOL);
+    }
+
+    #[test]
+    fn proximity_transfer_has_no_perch_to_design() {
+        let input = proximity_input_with_enrichment();
+        let transfer_input = TransferComputationInput::from(&input);
+        for requirements in [None, input.base.safety_requirements.as_ref()] {
+            let (_, suggestion) = compute_transfer_with_enrichment(
+                &transfer_input,
+                requirements,
+                &PropagationModel::J2Stm,
+            )
+            .unwrap();
+            assert!(matches!(suggestion, EnrichmentSuggestion::ProximityStart));
+        }
+    }
+
+    /// A perch designed for another transfer cannot be forced on a proximity start.
+    #[test]
+    fn apply_perch_enrichment_rejects_a_proximity_start() {
+        let far_field = with_enrichment(far_field_input());
+        let designed_for = compute_transfer_from_pipeline(&far_field).unwrap();
+        let suggestion =
+            suggest_enrichment(&designed_for, &far_field.base, &PropagationModel::J2Stm)
+                .unwrap()
+                .unwrap();
+
+        let mut transfer = compute_transfer_from_pipeline(&proximity_input()).unwrap();
+        let before = transfer.plan.perch_roe;
+        let result = apply_perch_enrichment(&mut transfer, &suggestion);
+        assert!(matches!(
+            result,
+            Err(PipelineError::FormationDesign(FormationDesignError::NoTransferToPerch))
+        ));
+        assert!(
+            (transfer.plan.perch_roe.to_vector() - before.to_vector()).norm() < COPY_FIDELITY_TOL
+        );
+    }
+
     #[test]
     fn test_apply_perch_enrichment_baseline_no_mutate() {
-        let input = proximity_input_with_enrichment();
+        let input = with_enrichment(far_field_input());
         let mut transfer = compute_transfer_from_pipeline(&input).unwrap();
 
         let original_perch_roe = transfer.plan.perch_roe;
@@ -1315,7 +1395,7 @@ mod tests {
     /// The perch is designed with the dynamics of the mission.
     #[test]
     fn perch_design_follows_the_propagator() {
-        let mut input = proximity_input_with_enrichment();
+        let mut input = with_enrichment(far_field_input());
         let without_drag = execute_mission(&input).unwrap().perch_roe;
         input.base.propagator = PropagatorChoice::J2Drag { drag: test_drag_config() };
         let with_drag = execute_mission(&input).unwrap().perch_roe;

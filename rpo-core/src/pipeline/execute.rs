@@ -20,7 +20,7 @@ use crate::mission::formation::waypoint::enrich_waypoint;
 use crate::mission::formation::transit::assess_transit_safety;
 use crate::mission::free_drift::{compute_free_drift, FreeDriftAnalysis};
 use crate::mission::planning::compute_transfer_eclipse;
-use crate::mission::types::PerchGeometry;
+use crate::mission::types::{MissionPlan, PerchGeometry};
 use crate::mission::waypoints::plan_waypoint_mission;
 use crate::mission::waypoints::replan_from_waypoint;
 use crate::propagation::covariance::{
@@ -368,9 +368,12 @@ pub fn plan_waypoints_from_transfer(
     )?)
 }
 
-/// Core enrichment computation shared by CLI pipeline and API handler.
+/// Core enrichment computation shared by all entry points.
 ///
-/// On success returns an [`EnrichmentSuggestion::Enriched`]; on failure
+/// Returns [`EnrichmentSuggestion::ProximityStart`] if `plan` has no transfer:
+/// the deputy then starts from its own state and `perch` is not used. Otherwise
+/// designs the perch for `plan.chief_at_arrival` and returns an
+/// [`EnrichmentSuggestion::Enriched`]; on failure
 /// propagates the underlying [`FormationDesignError`] without smuggling it
 /// into a third result variant — error handling is the caller's
 /// responsibility.
@@ -378,7 +381,7 @@ pub fn plan_waypoints_from_transfer(
 /// # Invariants
 ///
 /// - `requirements.min_separation_km > 0`
-/// - `chief_at_arrival.a_km > 0`, `chief_at_arrival.e < 1`
+/// - `plan.chief_at_arrival` has `a_km > 0`, `e < 1`
 ///
 /// # Validity regime
 ///
@@ -393,12 +396,15 @@ pub fn plan_waypoints_from_transfer(
 /// perch geometry, a separation that cannot be reached or held, propagation
 /// failure, or invalid chief elements.
 pub fn suggest_enrichment_from_parts(
+    plan: &MissionPlan,
     perch: &PerchGeometry,
-    chief_at_arrival: &MeanElements,
     requirements: &SafetyRequirements,
     propagator: &PropagationModel,
 ) -> Result<EnrichmentSuggestion, FormationDesignError> {
-    let safe_perch = enrich_perch(perch, chief_at_arrival, requirements, propagator)?;
+    if plan.transfer.is_none() {
+        return Ok(EnrichmentSuggestion::ProximityStart);
+    }
+    let safe_perch = enrich_perch(perch, &plan.chief_at_arrival, requirements, propagator)?;
     Ok(EnrichmentSuggestion::Enriched {
         // SafePerch.alignment carries the resolved choice for `Auto`.
         requirements: SafetyRequirements {
@@ -431,12 +437,7 @@ pub fn suggest_enrichment(
         .safety_requirements
         .as_ref()
         .map(|reqs| {
-            suggest_enrichment_from_parts(
-                &input.perch,
-                &transfer.plan.chief_at_arrival,
-                reqs,
-                propagator,
-            )
+            suggest_enrichment_from_parts(&transfer.plan, &input.perch, reqs, propagator)
         })
         .transpose()
 }
@@ -445,14 +446,15 @@ pub fn suggest_enrichment(
 ///
 /// If the suggestion is [`EnrichmentSuggestion::Enriched`], re-solves the
 /// Lambert transfer so it arrives at the enriched perch, and updates the perch
-/// ROE, deputy state, Δv and arc to match. Plans without a Lambert leg only
-/// get the new perch ROE. [`EnrichmentSuggestion::Baseline`] is a no-op.
+/// ROE, deputy state, Δv and arc to match. The other suggestions are no-ops.
 /// Must be called before [`plan_waypoints_from_transfer()`].
 ///
 /// # Errors
 ///
 /// Returns [`PipelineError::Mission`] if no transfer on the same Lambert branch
-/// reaches the enriched perch. `transfer` is left untouched in that case.
+/// reaches the enriched perch, and [`FormationDesignError::NoTransferToPerch`] if
+/// an enriched perch is applied to a mission that starts in proximity. `transfer`
+/// is left untouched in both cases.
 pub fn apply_perch_enrichment(
     transfer: &mut TransferResult,
     suggestion: &EnrichmentSuggestion,
@@ -461,7 +463,7 @@ pub fn apply_perch_enrichment(
         EnrichmentSuggestion::Enriched { safe_perch, .. } => {
             retarget_transfer(transfer, &safe_perch.roe)
         }
-        EnrichmentSuggestion::Baseline { .. } => Ok(()),
+        EnrichmentSuggestion::Baseline { .. } | EnrichmentSuggestion::ProximityStart => Ok(()),
     }
 }
 
@@ -559,8 +561,8 @@ pub fn compute_formation_report(
 
     // R2: resolve alignment once at perch, propagate to all waypoints.
     // When perch enrichment succeeded the resolved concrete alignment
-    // (Auto → Parallel or AntiParallel) is on the suggestion; otherwise
-    // fall back to the caller's original `reqs`.
+    // (Auto → Parallel or AntiParallel) is on the suggestion; without a
+    // designed perch, each waypoint resolves the caller's `reqs` itself.
     let resolved_reqs = perch_suggestion
         .resolved_requirements()
         .copied()

@@ -78,7 +78,7 @@
     },
     "safety_requirements": {
       "anyOf": [{ "$ref": "#/$defs/SafetyRequirements" }, { "type": "null" }],
-      "description": "Safety requirements for formation design enrichment. When set, an enriched plan with safe e/i vectors is computed alongside the baseline plan, and waypoint enrichment + transit safety are computed (advisory)."
+      "description": "Safety requirements for formation design enrichment. When set, the perch that the transfer ends at is replaced by one with safe e/i vectors before targeting, and waypoint enrichment + transit safety are computed (advisory). A mission that starts in proximity has no perch, so only the advisory part applies."
     }
   },
   "additionalProperties": false,

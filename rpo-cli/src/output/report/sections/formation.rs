@@ -9,6 +9,9 @@ use rpo_core::mission::{
 
 use crate::output::fmt::{fmt_duration, fmt_m, fmt_roe_component};
 
+/// Perch status of a mission that starts in proximity.
+const PROXIMITY_START_STATUS: &str = "NONE (deputy starts in proximity)";
+
 // ---------------------------------------------------------------------------
 // Public API
 // ---------------------------------------------------------------------------
@@ -22,17 +25,28 @@ pub fn write_formation_design_md(out: &mut String, report: &FormationDesignRepor
 
     write_perch_enrichment_md(out, report);
 
-    // Consolidated e/i context block — emitted once when enrichment is active
-    if matches!(report.perch, EnrichmentSuggestion::Enriched { .. }) {
-        let _ = writeln!(
-            out,
-            "> **e/i context:** V-bar perch geometry has zero e/i separation by construction. \
-             Perch enrichment establishes separation at the departure state, but waypoint \
-             targeting preserves RIC position, not e/i geometry \u{2014} transit degradation is \
-             expected. For guided operations, operational safety (3D distance) is the \
-             governing constraint. e/i metrics are reported for completeness and free-drift \
-             contingency assessment.\n",
-        );
+    // Consolidated e/i context block, which the sections below refer to.
+    match report.perch {
+        EnrichmentSuggestion::Enriched { .. } => {
+            let _ = writeln!(
+                out,
+                "> **e/i context:** V-bar perch geometry has zero e/i separation by construction. \
+                 Perch enrichment establishes separation at the departure state, but waypoint \
+                 targeting preserves RIC position, not e/i geometry \u{2014} transit degradation is \
+                 expected. For guided operations, operational safety (3D distance) is the \
+                 governing constraint. e/i metrics are reported for completeness and free-drift \
+                 contingency assessment.\n",
+            );
+        }
+        EnrichmentSuggestion::ProximityStart => {
+            let _ = writeln!(
+                out,
+                "> **e/i context:** The mission starts from the relative orbit the deputy is \
+                 already on, so its e/i separation at departure is given, not designed. Waypoint \
+                 targeting preserves RIC position, not e/i geometry.\n",
+            );
+        }
+        EnrichmentSuggestion::Baseline { .. } => {}
     }
 
     write_waypoint_enrichment_md(out, report);
@@ -59,6 +73,7 @@ pub fn write_formation_design_condensed_md(out: &mut String, report: &FormationD
             fmt_m(safe_perch.di_magnitude_km, 1),
         ),
         EnrichmentSuggestion::Baseline { .. } => "NOT APPLIED (baseline)".to_string(),
+        EnrichmentSuggestion::ProximityStart => PROXIMITY_START_STATUS.to_string(),
     };
     let _ = writeln!(out, "| Perch | {perch_line} |");
 
@@ -152,6 +167,11 @@ fn write_perch_enrichment_md(out: &mut String, report: &FormationDesignReport) {
             let _ = writeln!(out, "| --- | --- |");
             let _ = writeln!(out, "| Status | NOT APPLIED (baseline) |");
         }
+        EnrichmentSuggestion::ProximityStart => {
+            let _ = writeln!(out, "| Parameter | Value |");
+            let _ = writeln!(out, "| --- | --- |");
+            let _ = writeln!(out, "| Status | {PROXIMITY_START_STATUS} |");
+        }
     }
     let _ = writeln!(out);
 }
@@ -165,7 +185,7 @@ fn write_waypoint_enrichment_md(out: &mut String, report: &FormationDesignReport
     let _ = writeln!(
         out,
         "> Not applied to targeting. Separations are the smallest over the coast without \
-         burns that the perch is designed for. See e/i context above.\n",
+         burns in the safety requirements. See e/i context above.\n",
     );
     let _ = writeln!(
         out,
