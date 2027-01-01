@@ -1,7 +1,9 @@
-//! J2 and J2+drag propagation via closed-form STMs.
+//! J2 and J2+drag relative propagation via closed-form STMs, plus absolute
+//! two-body and J2 propagation of single spacecraft.
 
 pub mod covariance;
 pub mod drag_stm;
+pub mod j2_numerical;
 pub mod j2_params;
 pub mod keplerian;
 pub mod lambert;
@@ -14,6 +16,7 @@ pub use covariance::{
     NavigationAccuracy,
 };
 pub use drag_stm::{compute_j2_drag_stm, propagate_roe_j2_drag};
+pub use j2_numerical::propagate_j2_numerical;
 pub use j2_params::{compute_j2_params, J2Params};
 pub use keplerian::{propagate_keplerian, sample_orbit_eci};
 pub use lambert::{LambertConfig, LambertError, LambertTransfer, TransferDirection};

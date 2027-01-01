@@ -107,7 +107,7 @@ Upload a chief and a deputy state from `rpo-app/public/samples`:
 flowchart TD
     A["Configure spacecraft\n(chief + deputy)"] --> B["Upload ECI\nstate vectors"]
     B --> C{"Auto-classify\n(microseconds)"}
-    C -- "Far-field\n(delta-r/r >= 0.005)" --> D["Lambert transfer\n+ perch handoff\n(microseconds)"]
+    C -- "Far-field\n(delta-r/r >= 0.005)" --> D["Lambert transfer\n+ perch handoff\n(milliseconds)"]
     C -- "Proximity\n(delta-r/r < 0.005)" --> E2["Drag estimation\nfrom current states\n(~3 s, async)"]
     D -- "iterate" --> D
     D -- "lock in" --> E1["Drag estimation\nfrom perch states\n(~3 s, async)"]
@@ -123,7 +123,8 @@ flowchart TD
 | Step                         | Function                                                                               | Engine     | Speed        |
 | ---------------------------- | -------------------------------------------------------------------------------------- | ---------- | ------------ |
 | Classify separation          | `classify_separation()`                                                                | Analytical | microseconds |
-| Lambert transfer             | `solve_lambert()`                                                                      | Analytical | microseconds |
+| Lambert transfer (two-body)  | `solve_lambert()`                                                                      | Analytical | microseconds |
+| Transfer to perch (J2)       | `compute_transfer()`                                                                   | Numerical  | milliseconds |
 | Drag estimation              | `extract_dmf_rates()`                                                                  | nyx-space  | ~3 s         |
 | Waypoint targeting + eclipse | `plan_waypoint_mission()`                                                              | Analytical | microseconds |
 | Formation design             | `suggest_enrichment_from_parts()`, `enrich_waypoint()`, `accept_waypoint_enrichment()` | Analytical | microseconds |
@@ -182,12 +183,12 @@ cargo run -p rpo-cli -- validate --input examples/validate.json --auto-drag  # J
 
 | Scenario                                      | Max        | Mean   | RMS  |
 | --------------------------------------------- | ---------- | ------ | ---- |
-| J2 STM, 3 legs, ~4.5 orbits (no drag)         | **58 m**   | 32 m   | 36 m |
-| J2 + DMF-drag STM, 3 legs (auto-drag)         | 152 m      | 68 m   | 79 m |
+| J2 STM, 3 legs, ~4.5 orbits (no drag)         | **54 m**   | 27 m   | 30 m |
+| J2 + DMF-drag STM, 3 legs (auto-drag)         | 184 m      | 96 m   | 112 m |
 | Eclipse Sun direction (Meeus vs ANISE DE440s) | **0.005°** | 0.005° | —    |
 | Eclipse entry/exit timing                     | 83 s       | 32 s   | —    |
 
-Velocity error stays under 40 mm/s (no-drag) and 55 mm/s (auto-drag) across the same run. Per-leg growth under drag: position RMS grows roughly 3× from leg 1 to leg 3 (41 m → 92 m → 138 m) as DMF linearization accumulates — a known linear-regime characteristic, not a bug.
+Velocity error stays under 40 mm/s (no-drag) and 55 mm/s (auto-drag) across the same run. Per-leg growth under drag: position RMS grows roughly 4× from leg 1 to leg 3 (41 m → 93 m → 166 m) as DMF linearization accumulates — a known linear-regime characteristic, not a bug.
 
 Regression tests enforce conservative pass/fail gates with ~10× margin over observed errors, and the J2 STM is independently validated against the per-component ROE bounds in Koenig et al. (2017), Table 4 Case 1. See [docs/validation.md](docs/validation.md) for the exact constants and test names.
 
@@ -244,7 +245,7 @@ await init();
 // Classify — far-field or proximity?
 const phase = classify_separation(chief, deputy, { roe_threshold: 0.005 });
 if (!("proximity" in phase)) {
-  // Far-field: solve Lambert locally (microseconds, no server round-trip),
+  // Far-field: solve the transfer locally (milliseconds, no server round-trip),
   // then resume from the perch state.
   const { transfer } = compute_transfer_with_enrichment(transferInput, null);
   // ... use `transfer` as the departure for the proximity-ops loop below.

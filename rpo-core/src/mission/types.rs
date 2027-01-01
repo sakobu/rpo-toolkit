@@ -89,8 +89,10 @@ pub struct MissionPlan {
     pub perch_roe: QuasiNonsingularROE,
     /// Chief Keplerian elements at the waypoint mission start epoch.
     ///
-    /// For far-field missions, mean anomaly is advanced to the Lambert
-    /// arrival epoch (two-body). For proximity missions, same as departure elements.
+    /// For far-field missions, the elements of the chief state propagated with
+    /// J2 to the transfer arrival epoch. For proximity missions, same as
+    /// departure elements. Osculating in both cases; the planner uses them as
+    /// its mean elements.
     pub chief_at_arrival: KeplerianElements,
 }
 

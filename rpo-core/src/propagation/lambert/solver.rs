@@ -12,7 +12,8 @@ use crate::types::StateVector;
 use super::geometry::Geometry;
 use super::root_finding::{find_xy_branches, find_xy_single, Root};
 use super::{
-    LambertConfig, LambertError, LambertTransfer, TransferDirection, TransferFeasibility,
+    LambertConfig, LambertError, LambertTransfer, TransferDirection, TransferDynamics,
+    TransferFeasibility,
 };
 
 /// Solve Lambert's problem between two ECI states using the default
@@ -369,5 +370,6 @@ fn build_transfer(
         // Roots are only searched up to a `u8` revolution count.
         revolutions: u8::try_from(root.n_revs).unwrap_or(u8::MAX),
         feasibility,
+        dynamics: TransferDynamics::TwoBody,
     })
 }

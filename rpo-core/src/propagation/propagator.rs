@@ -75,6 +75,12 @@ pub enum PropagationError {
     /// Kepler equation or derived-quantity failure.
     #[error(transparent)]
     KeplerFailure(#[from] KeplerError),
+    /// Trajectory fell too close to Earth's center to integrate.
+    #[error("trajectory passes {radius_km:.1} km from Earth's center; too deep to propagate")]
+    BelowMinimumRadius {
+        /// Distance from Earth's center where integration stopped (km).
+        radius_km: f64,
+    },
 }
 
 /// Analytical relative-orbit propagator, selected at construction time.

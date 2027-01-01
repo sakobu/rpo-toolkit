@@ -48,13 +48,18 @@ use nalgebra::Vector3;
 use serde::{Deserialize, Serialize};
 
 use crate::constants::{MIN_PERIAPSIS_ALTITUDE_KM, MU_EARTH, R_EARTH};
+use crate::propagation::j2_numerical::propagate_j2_numerical;
+use crate::propagation::keplerian::propagate_keplerian;
+use crate::propagation::propagator::PropagationError;
 use crate::types::StateVector;
 
 mod geometry;
+mod j2_correction;
 mod root_finding;
 mod solver;
 mod tof;
 
+pub use j2_correction::correct_for_j2;
 pub use solver::{solve_lambert, solve_lambert_branches, solve_lambert_with_config};
 
 /// Kernel access for benchmarks (and any future tooling that needs to
@@ -370,6 +375,43 @@ impl TransferFeasibility {
     }
 }
 
+/// Gravity model a transfer was solved with.
+#[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
+#[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TransferDynamics {
+    /// Two-body gravity only, as solved by [`solve_lambert`].
+    #[default]
+    TwoBody,
+    /// Two-body gravity plus J2, as solved by [`correct_for_j2`].
+    J2,
+}
+
+impl TransferDynamics {
+    /// Propagate a spacecraft under this gravity model, producing
+    /// `n_steps + 1` evenly spaced states including both endpoints.
+    ///
+    /// # Errors
+    ///
+    /// - Two-body: [`PropagationError::RicConversion`] carrying
+    ///   [`crate::elements::keplerian_conversions::ConversionError::UnboundOrbit`]
+    ///   when the orbit is hyperbolic, which the closed-form propagator does
+    ///   not handle.
+    /// - J2: see [`propagate_j2_numerical`]. Hyperbolic arcs are supported.
+    pub fn propagate(
+        self,
+        initial: &StateVector,
+        duration_s: f64,
+        n_steps: u32,
+    ) -> Result<Vec<StateVector>, PropagationError> {
+        match self {
+            Self::TwoBody => Ok(propagate_keplerian(initial, duration_s, n_steps)?),
+            Self::J2 => propagate_j2_numerical(initial, duration_s, n_steps),
+        }
+    }
+}
+
 /// A solved Lambert transfer between two ECI states.
 #[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
 #[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
@@ -389,8 +431,8 @@ pub struct LambertTransfer {
     pub total_dv_km_s: f64,
     /// Time of flight (seconds).
     pub tof_s: f64,
-    /// Specific orbital energy `ε = v²/2 − μ/r` of the transfer conic
-    /// (km²/s²). Sign convention: `ε < 0` elliptic, `ε = 0` parabolic,
+    /// Specific orbital energy `ε = v²/2 − μ/r` of the transfer conic at
+    /// departure (km²/s²). Sign convention: `ε < 0` elliptic, `ε = 0` parabolic,
     /// `ε > 0` hyperbolic. For hyperbolic transfers, the characteristic
     /// energy is `C₃ = v∞² = 2·ε`; consumers should branch on `ε ≥ 0`
     /// before interpreting `2·ε` as `C₃` (sub-parabolic conics have no
@@ -401,41 +443,29 @@ pub struct LambertTransfer {
     /// Number of complete revolutions flown. With `direction`, this is what
     /// [`LambertConfig`] needs to re-solve the transfer for a new target.
     pub revolutions: u8,
-    /// Physical feasibility of the transfer conic.
+    /// Physical feasibility of the transfer conic at departure.
     pub feasibility: TransferFeasibility,
+    /// Gravity model the transfer was solved with. Propagate `departure_state`
+    /// with the same model to follow the arc.
+    #[serde(default)]
+    pub dynamics: TransferDynamics,
 }
 
 impl LambertTransfer {
     /// Generate a dense ECI trajectory along the Lambert transfer arc.
     ///
-    /// The arc is a two-body Keplerian orbit defined by `departure_state`.
-    /// Produces `n_steps + 1` states from departure to arrival (inclusive
-    /// endpoints). The canonical caller passes
-    /// `n_steps = LAMBERT_ARC_SAMPLES − 1` so the output length is exactly
-    /// [`crate::constants::LAMBERT_ARC_SAMPLES`].
+    /// The arc follows `departure_state` under the gravity model in
+    /// [`Self::dynamics`]. Produces `n_steps + 1` states from departure to
+    /// arrival (inclusive endpoints).
     ///
     /// # Errors
     ///
-    /// Returns
-    /// [`crate::elements::keplerian_conversions::ConversionError::UnboundOrbit`]
-    /// when the transfer conic is hyperbolic (`e ≥ 1`,
-    /// `specific_energy_km2_s2 ≥ 0`). The current `propagate_keplerian`
-    /// kernel handles bound conics only; hyperbolic Lambert solutions are
-    /// valid and reachable (short TOF + far targets), so callers that
-    /// densify arbitrary transfers must surface this error rather than
-    /// silently substituting an empty arc. Other variants are unreachable
-    /// for any state produced by the Lambert solver.
-    pub fn densify_arc(
-        &self,
-        n_steps: u32,
-    ) -> Result<Vec<StateVector>, crate::elements::keplerian_conversions::ConversionError> {
-        let ke = crate::elements::state_to_keplerian(&self.departure_state)?;
-        crate::propagation::keplerian::propagate_keplerian_from_elements(
-            &ke,
-            self.departure_state.epoch,
-            self.tof_s,
-            n_steps,
-        )
+    /// See [`TransferDynamics::propagate`]. Hyperbolic two-body transfers
+    /// (`specific_energy_km2_s2 ≥ 0`) are valid and reachable (short TOF + far
+    /// targets), so callers that densify arbitrary transfers must surface the
+    /// error rather than silently substituting an empty arc.
+    pub fn densify_arc(&self, n_steps: u32) -> Result<Vec<StateVector>, PropagationError> {
+        self.dynamics.propagate(&self.departure_state, self.tof_s, n_steps)
     }
 }
 
@@ -507,6 +537,19 @@ pub enum LambertError {
         requested: u8,
         /// Highest rev count that does have a solution (may be 0).
         max_feasible: u8,
+    },
+    /// The two-body solution could not be corrected to reach the target with
+    /// J2 included.
+    #[error(
+        "could not correct the transfer for J2 after {iterations} iterations \
+         (last miss {miss_km:.3} km); adjust time of flight, direction or revolutions"
+    )]
+    J2CorrectionFailed {
+        /// Iterations completed before giving up.
+        iterations: u32,
+        /// Last distance between the arrival point and the target (km).
+        /// Infinite when no trajectory could be propagated.
+        miss_km: f64,
     },
 }
 

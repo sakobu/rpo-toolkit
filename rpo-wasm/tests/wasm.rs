@@ -576,6 +576,7 @@ fn compute_transfer_eclipse_nominal() {
             chief_state.velocity_eci_km_s,
         )
         .expect("test fixture has valid position vector"),
+        dynamics: rpo_core::propagation::lambert::TransferDynamics::TwoBody,
     };
 
     let result = rpo_wasm::eclipse::compute_transfer_eclipse(transfer, chief_state, TEST_ARC_STEPS);

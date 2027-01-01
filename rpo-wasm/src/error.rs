@@ -131,6 +131,9 @@ fn lambert_detail(e: &LambertError) -> String {
         LambertError::NoSolutionForRevolutions { requested, max_feasible } => {
             format!("requested={requested} max_feasible={max_feasible}")
         }
+        LambertError::J2CorrectionFailed { iterations, miss_km } => {
+            format!("iterations={iterations} miss_km={miss_km}")
+        }
     }
 }
 

@@ -179,9 +179,11 @@ compute_transfer_with_enrichment(input: TransferComputationInput, safety_require
 
 `solve_lambert_with_config` accepts an explicit `LambertConfig { direction, revolutions }`. For `revolutions == 0`, returns the single-revolution transfer in the requested direction. For `revolutions >= 1`, returns the long-period (low-energy) branch of the M=N family in that direction.
 
+These three functions solve the two-body problem. In LEO, J2 moves the real arrival point by kilometers, so use them for comparing transfers, not for aiming one.
+
 `solve_lambert_branches` returns every feasible Lambert branch (short-way + long-way, 0..=max_revs revolutions) sorted by Δv ascending. Designed for "browse transfer options" UX where the operator picks a branch.
 
-`compute_transfer_with_enrichment` is the higher-level pipeline: classify → Lambert → perch geometry → arc densification, with optional perch enrichment. Output bundles a `TransferResult` and an `EnrichmentSuggestion` (`Baseline` when no requirements supplied, `Enriched` on success). Lambert-stage failures throw `WasmError` with code `lambert`; enrichment failures throw with code `formation`.
+`compute_transfer_with_enrichment` is the higher-level pipeline: classify → Lambert → J2 correction → perch geometry → arc densification, with optional perch enrichment. The two-body Lambert solution is the first guess; the burns are then corrected so that the deputy reaches the perch with J2 acting on both spacecraft. `transfer.plan.transfer.dynamics` is `"j2"` for a corrected transfer. A transfer that passes below the surface and cannot be corrected is returned uncorrected, with `dynamics: "two_body"` and `feasibility.kind: "sub_surface"`. Output bundles a `TransferResult` and an `EnrichmentSuggestion` (`Baseline` when no requirements supplied, `Enriched` on success). Lambert-stage failures, including a J2 correction that does not converge, throw `WasmError` with code `lambert`; enrichment failures throw with code `formation`.
 
 ```typescript
 // Single-rev, auto direction
@@ -366,7 +368,7 @@ compute_transfer_eclipse(transfer: LambertTransfer, chief: StateVector, arc_step
 compute_mission_eclipse(mission: WaypointMission): MissionEclipseData
 ```
 
-`compute_transfer_eclipse` samples eclipse state (sunlit, penumbra, umbra) along a Lambert transfer arc.
+`compute_transfer_eclipse` samples eclipse state (sunlit, penumbra, umbra) along a transfer arc, propagating both spacecraft with the gravity model the transfer was solved with.
 
 `compute_mission_eclipse` computes per-leg eclipse data for a planned mission.
 
@@ -523,7 +525,7 @@ const mission = plan_waypoint_mission(
 
 ### Far-Field Mission
 
-A far-field mission begins with a Lambert transfer computed locally in the browser (microseconds), then proceeds with all planning and analysis in WASM. The server is only consulted for drag extraction, validation, and Monte Carlo.
+A far-field mission begins with a Lambert transfer computed locally in the browser (milliseconds), then proceeds with all planning and analysis in WASM. The server is only consulted for drag extraction, validation, and Monte Carlo.
 
 ```
 Browser (WASM)                              Server
