@@ -1,11 +1,19 @@
 # syntax=docker/dockerfile:1.7
 
 # ============================================================
+# wasm-pack needs a newer rustc than the one the workspace pins, so it is
+# built on current stable and only the binary is copied into stage 1.
+# ============================================================
+FROM rust:1-bookworm AS wasm-pack
+
+RUN cargo install wasm-pack --version 0.15.2 --locked
+
+# ============================================================
 # Stage 1: Rust builder — WASM package + rpo-api binary
 # ============================================================
 FROM rust:1.88.0-bookworm AS rust-builder
 
-RUN cargo install wasm-pack
+COPY --from=wasm-pack /usr/local/cargo/bin/wasm-pack /usr/local/cargo/bin/wasm-pack
 
 WORKDIR /build
 
