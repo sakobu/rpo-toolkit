@@ -6,11 +6,40 @@ use rpo_core::mission::{
     assess_safety, RcContext, SafetyAssessment, SafetyConfig, SafetyMetrics, ValidationReport,
 };
 
+use rpo_core::pipeline::{SafetyCheck, SafetyCheckFailure};
+
 use crate::output::fmt::{fmt_m, fmt_ric_position, oxford_join, KM_TO_M};
 use crate::output::thresholds::{insight as insight_thresh, safety as safety_thresh};
 use crate::output::verdict::{
-    analytical_overestimate, margin_or_shortfall_row, margin_ratio, SafetyTier, VerdictResult,
+    analytical_overestimate, margin_or_shortfall_row, margin_ratio, safety_check_label,
+    SafetyTier, VerdictResult,
 };
+
+/// List the safety checks that have no result and why. Writes nothing if all ran.
+pub(crate) fn write_failed_checks_section(out: &mut String, failures: &[SafetyCheckFailure]) {
+    if failures.is_empty() {
+        return;
+    }
+    let _ = writeln!(out, "## Safety Checks Not Completed\n");
+    let _ = writeln!(out, "| Check | Leg | Reason |");
+    let _ = writeln!(out, "| --- | --- | --- |");
+    for failure in failures {
+        let _ = writeln!(
+            out,
+            "| {} | {} | {} |",
+            safety_check_label(failure.check),
+            failure.leg_index + 1,
+            failure.error_message,
+        );
+    }
+    if failures.iter().any(|f| f.check == SafetyCheck::ClosestApproach) {
+        let _ = writeln!(
+            out,
+            "\nAvoidance needs the closest approaches, so avoidance burns were not checked either.",
+        );
+    }
+    let _ = writeln!(out);
+}
 
 /// How to render the overall passive safety result.
 ///

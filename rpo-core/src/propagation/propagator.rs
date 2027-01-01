@@ -40,6 +40,12 @@ pub enum PropagationError {
         /// The requested number of steps.
         n_steps: usize,
     },
+    /// A distance search would need more scan steps than can be counted.
+    #[error("coast of {duration_s:e} s is too long to search for closest approaches")]
+    CoastTooLong {
+        /// Length of the coast (s).
+        duration_s: f64,
+    },
     /// Conversion between ROE, mean elements and ECI states failed.
     #[error(transparent)]
     RicConversion(#[from] ConversionError),

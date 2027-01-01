@@ -45,7 +45,7 @@ use crate::types::{MeanElements, QuasiNonsingularROE, RICState};
 
 use super::near_circular::minimum_norm_roe;
 use super::{
-    EiAlignment, EnrichedWaypoint, EnrichmentMode, FormationDesignError,
+    AppliedEiAlignment, EiAlignment, EnrichedWaypoint, EnrichmentMode, FormationDesignError,
     LINEARIZATION_PERTURBATION_BOUND, SafetyRequirements,
 };
 
@@ -74,16 +74,17 @@ const POSITION_MAX_ITER: usize = 50;
 fn resolve_alignment(
     baseline: &QuasiNonsingularROE,
     alignment: EiAlignment,
-) -> EiAlignment {
+) -> AppliedEiAlignment {
     match alignment {
-        EiAlignment::Parallel | EiAlignment::AntiParallel => alignment,
+        EiAlignment::Parallel => AppliedEiAlignment::Parallel,
+        EiAlignment::AntiParallel => AppliedEiAlignment::AntiParallel,
         EiAlignment::Auto => {
             let ecc_mag = baseline.de_magnitude();
             let inc_mag = baseline.di_magnitude();
 
             // Degenerate: no phase to compare — default to Parallel
             if ecc_mag < ROE_MAG_EPSILON || inc_mag < ROE_MAG_EPSILON {
-                return EiAlignment::Parallel;
+                return AppliedEiAlignment::Parallel;
             }
 
             let phase_e = baseline.dey.atan2(baseline.dex);
@@ -94,9 +95,9 @@ fn resolve_alignment(
             let anti_err = wrap_angle(phase_e - phase_i - std::f64::consts::PI).abs();
 
             if parallel_err <= anti_err {
-                EiAlignment::Parallel
+                AppliedEiAlignment::Parallel
             } else {
-                EiAlignment::AntiParallel
+                AppliedEiAlignment::AntiParallel
             }
         }
     }
@@ -150,7 +151,7 @@ pub(crate) fn compute_safety_projection(
     chief_mean: &MeanElements,
     requirements: &SafetyRequirements,
     ei_pre_rotation_rad: f64,
-) -> Result<(QuasiNonsingularROE, EiAlignment), FormationDesignError> {
+) -> Result<(QuasiNonsingularROE, AppliedEiAlignment), FormationDesignError> {
     let sma = chief_mean.a_km;
     let u = chief_mean.mean_arg_of_lat();
     let (sin_u, cos_u) = u.sin_cos();
@@ -207,9 +208,8 @@ pub(crate) fn compute_safety_projection(
     // consumed below, so periodicity handles it. If theta_e ever becomes
     // an output, wrap_angle() must be applied first.
     let theta_e = match resolved {
-        EiAlignment::Parallel => theta_i - ei_pre_rotation_rad,
-        EiAlignment::AntiParallel => theta_i + std::f64::consts::PI - ei_pre_rotation_rad,
-        EiAlignment::Auto => unreachable!("Auto resolved before this point"),
+        AppliedEiAlignment::Parallel => theta_i - ei_pre_rotation_rad,
+        AppliedEiAlignment::AntiParallel => theta_i + std::f64::consts::PI - ei_pre_rotation_rad,
     };
     let (tgt_ex, tgt_ey) = (d_target_e * theta_e.cos(), d_target_e * theta_e.sin());
 
@@ -268,10 +268,10 @@ pub(crate) fn enrich_at_position(
     chief_mean: &MeanElements,
     requirements: &SafetyRequirements,
     ei_pre_rotation_rad: f64,
-) -> Result<(QuasiNonsingularROE, EiAlignment), FormationDesignError> {
+) -> Result<(QuasiNonsingularROE, AppliedEiAlignment), FormationDesignError> {
     // Resolved once, so that a small shift cannot flip it between passes.
     let requirements = SafetyRequirements {
-        alignment: resolve_alignment(baseline, requirements.alignment),
+        alignment: resolve_alignment(baseline, requirements.alignment).into(),
         ..*requirements
     };
     let mut shift_km = Vector3::zeros();
@@ -361,7 +361,7 @@ fn enriched_waypoint(
     position_ric_km: &Vector3<f64>,
     chief_mean: &MeanElements,
     mode: EnrichmentMode,
-    resolved_alignment: EiAlignment,
+    resolved_alignment: AppliedEiAlignment,
 ) -> EnrichedWaypoint {
     EnrichedWaypoint {
         roe: *enriched,
@@ -672,7 +672,7 @@ mod tests {
         };
 
         let (enriched, resolved) = compute_safety_projection(&baseline, &chief, &reqs, 0.0).unwrap();
-        assert!(matches!(resolved, EiAlignment::Parallel));
+        assert!(matches!(resolved, AppliedEiAlignment::Parallel));
 
         let ei = compute_ei_separation(&enriched, &chief);
         assert!(
@@ -904,7 +904,7 @@ mod tests {
         };
 
         let (enriched, resolved) = compute_safety_projection(&baseline, &chief, &reqs, 0.0).unwrap();
-        assert!(matches!(resolved, EiAlignment::AntiParallel));
+        assert!(matches!(resolved, AppliedEiAlignment::AntiParallel));
 
         let ei = compute_ei_separation(&enriched, &chief);
         // Phase angle should be near ±π

@@ -3,7 +3,7 @@
 use std::fmt::Write;
 
 use rpo_core::mission::{
-    EiAlignment, EnrichmentMode, EnrichmentSuggestion, FormationDesignReport,
+    AppliedEiAlignment, EnrichmentMode, EnrichmentSuggestion, FormationDesignReport,
 };
 
 use crate::output::fmt::{fmt_duration, fmt_m, fmt_roe_component};
@@ -253,11 +253,10 @@ fn write_transit_safety_md(out: &mut String, report: &FormationDesignReport) {
 // ---------------------------------------------------------------------------
 
 /// Format e/i alignment strategy for display.
-fn format_alignment(alignment: EiAlignment) -> &'static str {
+fn format_alignment(alignment: AppliedEiAlignment) -> &'static str {
     match alignment {
-        EiAlignment::Parallel => "Parallel",
-        EiAlignment::AntiParallel => "Anti-Parallel",
-        EiAlignment::Auto => "Auto",
+        AppliedEiAlignment::Parallel => "Parallel",
+        AppliedEiAlignment::AntiParallel => "Anti-Parallel",
     }
 }
 

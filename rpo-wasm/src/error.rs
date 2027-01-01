@@ -8,7 +8,7 @@ use rpo_core::elements::eclipse::EclipseGeometryError;
 use rpo_core::elements::geodetic::GeodeticError;
 use rpo_core::elements::ConversionError;
 use rpo_core::mission::{AvoidanceError, FormationDesignError, MissionEclipseError, MissionError};
-use rpo_core::pipeline::PipelineError;
+use rpo_core::pipeline::{PipelineError, SafetyAnalysisError};
 use rpo_core::propagation::lambert::LambertError;
 use rpo_core::propagation::{CovarianceError, PropagationError};
 
@@ -149,6 +149,16 @@ impl From<MissionError> for WasmError {
 
 impl From<PropagationError> for WasmError {
     fn from(e: PropagationError) -> Self {
+        Self {
+            code: WasmErrorCode::Propagation,
+            message: e.to_string(),
+            details: std::error::Error::source(&e).map(ToString::to_string),
+        }
+    }
+}
+
+impl From<SafetyAnalysisError> for WasmError {
+    fn from(e: SafetyAnalysisError) -> Self {
         Self {
             code: WasmErrorCode::Propagation,
             message: e.to_string(),

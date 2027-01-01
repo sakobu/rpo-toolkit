@@ -26,6 +26,13 @@ export function judgePlan(
   uncertainty: UncertaintySummary | null,
 ): Verdict {
   if (verdict.keepOutViolated) return { level: 'fail', text: 'The plan enters the keep-out.' };
+  if (verdict.failedChecks > 0) {
+    const checks = verdict.failedChecks === 1 ? 'check' : 'checks';
+    return {
+      level: 'warn',
+      text: `Keep-out is clear, but ${verdict.failedChecks} safety ${checks} could not be completed.`,
+    };
+  }
   const warnings = [
     isMissedBurnInside(verdict, limits),
     verdict.passiveBelowThreshold,

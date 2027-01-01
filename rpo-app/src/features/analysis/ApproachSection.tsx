@@ -1,16 +1,22 @@
-import type { LegApproach } from '@/domain/missionAnalysis';
+import type { MissionAnalysis } from '@/stores/analysis';
 import { formatDistanceKm, formatDurationShort } from '@/utils/format';
 
-import { AnalysisSection, Note } from './AnalysisSection';
+import { AnalysisSection, Note, UnavailableSection } from './AnalysisSection';
 import { LegTable } from './LegTable';
 
-type Props = { approaches: readonly (LegApproach | null)[]; keepOutKm: number };
+type Props = Pick<MissionAnalysis, 'approaches' | 'keepOutKm'>;
+
+const TITLE = 'Closest approach';
 
 const toMeters = (km: number): string => (km * 1000).toFixed(0);
 
 export function ApproachSection({ approaches, keepOutKm }: Props) {
-  const minimum = approaches.find((a) => a?.isMissionMinimum) ?? null;
-  const rows = approaches.flatMap((a, i) =>
+  if (approaches.status === 'err') {
+    return <UnavailableSection title={TITLE} reason={approaches.message} />;
+  }
+  const legs = approaches.value;
+  const minimum = legs.find((a) => a?.isMissionMinimum) ?? null;
+  const rows = legs.flatMap((a, i) =>
     a
       ? [
           {
@@ -25,12 +31,12 @@ export function ApproachSection({ approaches, keepOutKm }: Props) {
         ]
       : [],
   );
-  const positions = approaches.flatMap((a, i) =>
+  const positions = legs.flatMap((a, i) =>
     a ? [{ key: `leg-${i}`, cells: [`${i + 1}`, ...a.positionRicKm.map(toMeters)] }] : [],
   );
   return (
     <AnalysisSection
-      title="Closest approach"
+      title={TITLE}
       headline={formatDistanceKm(minimum?.distanceKm)}
       limit={`Keep-out is ${formatDistanceKm(keepOutKm)}`}
       level={minimum && minimum.distanceKm < keepOutKm ? 'fail' : 'pass'}

@@ -47,6 +47,15 @@ export function AnalysisSection({ title, headline, limit, level, children }: Ana
   );
 }
 
+/** A section whose result could not be computed, with the reason inside. */
+export function UnavailableSection({ title, reason }: { title: string; reason: string }) {
+  return (
+    <AnalysisSection title={title} headline="Unavailable" level="warn">
+      <Note>{reason}</Note>
+    </AnalysisSection>
+  );
+}
+
 export function Note({ children }: { children: ReactNode }) {
   return <p className="text-xs leading-relaxed text-text-dim">{children}</p>;
 }

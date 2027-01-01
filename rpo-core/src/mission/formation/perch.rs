@@ -22,7 +22,7 @@ use crate::types::{MeanElements, QuasiNonsingularROE};
 
 use super::safety_envelope::enrich_at_position;
 use super::{
-    EiAlignment, FormationDesignError, LINEARIZATION_PERTURBATION_BOUND, SafePerch,
+    AppliedEiAlignment, EiAlignment, FormationDesignError, LINEARIZATION_PERTURBATION_BOUND, SafePerch,
     SafetyRequirements,
 };
 
@@ -140,12 +140,12 @@ fn enrich_simple_perch(
         EiAlignment::Auto | EiAlignment::Parallel => {
             roe.dey = de_nom;
             roe.diy = de_nom;
-            EiAlignment::Parallel
+            AppliedEiAlignment::Parallel
         }
         EiAlignment::AntiParallel => {
             roe.dey = de_nom;
             roe.diy = -de_nom;
-            EiAlignment::AntiParallel
+            AppliedEiAlignment::AntiParallel
         }
     };
 

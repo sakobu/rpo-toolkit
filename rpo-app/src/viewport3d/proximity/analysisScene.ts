@@ -82,6 +82,6 @@ export function avoidanceBurns({ avoidance, mission }: MissionAnalysis): BurnArr
 }
 
 export const legClosestPositions = ({ approaches }: MissionAnalysis): Vec3[] =>
-  approaches.flatMap((a) =>
+  (approaches.status === 'ok' ? approaches.value : []).flatMap((a) =>
     a && !a.isMissionMinimum ? [ricToPosition(ricKmToM(a.positionRicKm))] : [],
   );

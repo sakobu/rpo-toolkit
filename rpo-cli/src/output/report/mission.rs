@@ -38,6 +38,7 @@ pub fn mission_to_markdown(
         Vec::new()
     };
     let _ = emit_alert_box(&mut out, alert_insights);
+    safety::write_failed_checks_section(&mut out, &output.safety.failures);
 
     let prop_label = configuration::propagator_label(input, output, auto_drag);
     configuration::write_configuration_section(&mut out, input, output, prop_label);
@@ -175,6 +176,26 @@ mod tests {
             !md.contains("### Enriched Perch ROE"),
             "must not claim enrichment when None; got:\n{md}",
         );
+    }
+
+    #[test]
+    fn mission_markdown_says_why_a_safety_check_failed() {
+        let (mut input, _) = load_example_mission();
+        input.base.config.safety = Some(rpo_core::mission::SafetyConfig::default());
+        let mut output = execute_mission(&input).unwrap();
+        assert!(!mission_to_markdown(&output, &input, false).contains("Not Completed"));
+
+        output.safety.poca = None;
+        output.safety.failures = vec![rpo_core::pipeline::SafetyCheckFailure {
+            check: rpo_core::pipeline::SafetyCheck::ClosestApproach,
+            leg_index: 1,
+            error_message: "no closed orbit".into(),
+        }];
+        let md = mission_to_markdown(&output, &input, false);
+
+        assert!(md.contains("## Safety Checks Not Completed"), "{md}");
+        assert!(md.contains("| closest approach search | 2 | no closed orbit |"), "{md}");
+        assert!(md.contains("avoidance burns were not checked"), "{md}");
     }
 
     #[test]

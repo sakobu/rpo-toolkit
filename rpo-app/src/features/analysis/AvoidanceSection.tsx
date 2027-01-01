@@ -30,7 +30,7 @@ const legsClosestAtEnd = (
 type Headline = { text: string; level?: Level };
 
 function toHeadline(avoidance: Props['avoidance']): Headline {
-  if (avoidance.status === 'err') return { text: 'unavailable', level: 'warn' };
+  if (avoidance.status === 'err') return { text: 'Unavailable', level: 'warn' };
   const { assessment } = avoidance.value;
   if (assessment.status === 'nominal') return { text: 'Not needed' };
   const burns = avoidanceManeuvers(assessment);
@@ -43,7 +43,7 @@ function toHeadline(avoidance: Props['avoidance']): Headline {
 }
 
 export function AvoidanceSection({ avoidance, approaches, keepOutKm }: Props) {
-  const atEnd = legsClosestAtEnd(approaches, keepOutKm);
+  const atEnd = legsClosestAtEnd(approaches.status === 'ok' ? approaches.value : [], keepOutKm);
   const { text, level } = toHeadline(avoidance);
   return (
     <AnalysisSection title="Avoidance burn" headline={text} level={level}>
