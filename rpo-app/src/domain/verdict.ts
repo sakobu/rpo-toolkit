@@ -1,6 +1,6 @@
-import type { MonteCarloReport, SafetyConfig, ValidationReport } from 'rpo-wasm';
+import type { MonteCarloReport, SafetyConfig, TransferResult, ValidationReport } from 'rpo-wasm';
 
-import { formatDistanceKm, formatPercent } from '@/utils/format';
+import { formatDistanceKm, formatDurationShort, formatDvKmS, formatPercent } from '@/utils/format';
 
 import type { UncertaintySummary } from './missionAnalysis';
 import type { SafetyVerdict } from './missionPlan';
@@ -61,6 +61,27 @@ export function judgeValidation(report: ValidationReport, limits: SafetyConfig):
         text: `${clear}, but the plan is off by up to ${formatDistanceKm(errorKm)}. That is more than its ${formatDistanceKm(marginKm)} margin to the keep-out.`,
       }
     : { level: 'pass', text: `${clear}. The plan is off by up to ${formatDistanceKm(errorKm)}.` };
+}
+
+/// A transfer this many times the cheapest one deserves a second look.
+const COSTLY_RATIO = 2;
+
+export function judgeTransfer(
+  transfer: TransferResult,
+  cheapest: { tofS: number; dvKmS: number } | null,
+): Verdict | null {
+  const feasibility = transfer.plan.transfer?.feasibility;
+  if (feasibility?.kind === 'sub_surface') {
+    return { level: 'fail', text: 'The transfer dips below 200 km.' };
+  }
+  if (cheapest === null) return null;
+  const dvKmS = transfer.lambert_dv_km_s;
+  return dvKmS > cheapest.dvKmS * COSTLY_RATIO
+    ? {
+        level: 'warn',
+        text: `This takes ${formatDvKmS(dvKmS)}. ${formatDvKmS(cheapest.dvKmS)} is enough with a flight time of ${formatDurationShort(cheapest.tofS)}.`,
+      }
+    : { level: 'pass', text: `The cheapest transfer found takes ${formatDvKmS(cheapest.dvKmS)}.` };
 }
 
 export function judgeMonteCarlo(report: MonteCarloReport, limits: SafetyConfig): Verdict | null {

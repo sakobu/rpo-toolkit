@@ -72,7 +72,7 @@ export function StepBar() {
         {STEPS.map((step, index) => {
           const progress = withVerdict(
             stepProgress(planner, runs, step),
-            step === 'px' || step === 'val' || step === 'mc' ? verdicts[step] : null,
+            step === 'setup' ? null : verdicts[step],
           );
           const blocker = stepBlocker(planner, step);
           const content = (
