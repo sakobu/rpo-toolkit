@@ -21,7 +21,7 @@ pub enum ServerError {
     NyxBridge(#[source] Box<NyxBridgeError>),
     /// Full-physics validation error.
     #[error("Validation error: {0}")]
-    Validation(#[from] ValidationError),
+    Validation(#[source] ValidationError),
     /// Monte Carlo execution error (propagation, cancelled, zero samples).
     #[error("Monte Carlo error: {0}")]
     MonteCarlo(#[source] Box<MonteCarloError>),
@@ -34,6 +34,13 @@ pub enum ServerError {
     /// Operation cancelled by the client.
     #[error("Operation cancelled")]
     Cancelled,
+    /// The blocking task of a job panicked.
+    #[error("The computation crashed: {source}")]
+    JobCrashed {
+        /// The underlying task error.
+        #[source]
+        source: tokio::task::JoinError,
+    },
 }
 
 impl ServerError {
@@ -59,19 +66,40 @@ impl ServerError {
                 Some(serde_json::json!({ "reason": "malformed_json", "detail": serde_message })),
             ),
             Self::Cancelled => (ServerErrorCode::Cancelled, None),
+            Self::JobCrashed { .. } => (ServerErrorCode::InternalError, None),
         }
     }
 }
 
-// Boxed From impls — hand-rolled because thiserror's #[from] does not auto-box.
+// Hand-rolled: a cancellation inside any of the engines is `Cancelled`, and
+// thiserror's #[from] does not auto-box.
 impl From<NyxBridgeError> for ServerError {
     fn from(e: NyxBridgeError) -> Self {
-        Self::NyxBridge(Box::new(e))
+        match e {
+            NyxBridgeError::Cancelled => Self::Cancelled,
+            other => Self::NyxBridge(Box::new(other)),
+        }
+    }
+}
+
+impl From<ValidationError> for ServerError {
+    fn from(e: ValidationError) -> Self {
+        match e {
+            ValidationError::NyxBridge(source) if matches!(*source, NyxBridgeError::Cancelled) => {
+                Self::Cancelled
+            }
+            other => Self::Validation(other),
+        }
     }
 }
 
 impl From<MonteCarloError> for ServerError {
     fn from(e: MonteCarloError) -> Self {
-        Self::MonteCarlo(Box::new(e))
+        match e {
+            MonteCarloError::NyxBridge(source) if matches!(*source, NyxBridgeError::Cancelled) => {
+                Self::Cancelled
+            }
+            other => Self::MonteCarlo(Box::new(other)),
+        }
     }
 }

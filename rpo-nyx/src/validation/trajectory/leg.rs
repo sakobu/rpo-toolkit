@@ -18,9 +18,10 @@ use super::super::eclipse::EclipseSample;
 use super::super::errors::ValidationError;
 use super::cola::ColaValidationInput;
 use crate::nyx_bridge::{
-    apply_impulse, min_distance_3d_km, nyx_propagate_segment, pair_samples, query_anise_eclipse,
-    sample_plan, state_to_orbit, ChiefDeputySnapshot, SamplePlan, TimedState,
+    apply_impulse, min_distance_3d_km, pair_samples, propagate_segment_stepwise,
+    query_anise_eclipse, sample_plan, state_to_orbit, ChiefDeputySnapshot, SamplePlan, TimedState,
 };
+use crate::run_control::FlightMeter;
 
 /// Output from comparing nyx-propagated states against analytical trajectory for one leg.
 pub(super) struct LegComparisonOutput {
@@ -189,25 +190,28 @@ fn propagate_segment_parallel(
     ctx: &LegPropagationCtx<'_>,
 ) -> Result<SegmentOutput, ValidationError> {
     let SamplePlan { n_flown, reported } = sample_plan(chief_state, duration_s, n_samples);
+    let on_step = |step_s| ctx.meter.advance(step_s);
     let (chief_result, deputy_result) = rayon::join(
         || -> Result<Vec<TimedState>, ValidationError> {
-            Ok(nyx_propagate_segment(
+            Ok(propagate_segment_stepwise(
                 chief_state,
                 duration_s,
                 n_flown,
                 ctx.chief_config,
                 ctx.dynamics.clone(),
                 ctx.almanac,
+                &on_step,
             )?)
         },
         || -> Result<Vec<TimedState>, ValidationError> {
-            Ok(nyx_propagate_segment(
+            Ok(propagate_segment_stepwise(
                 deputy_state,
                 duration_s,
                 n_flown,
                 ctx.deputy_config,
                 ctx.dynamics.clone(),
                 ctx.almanac,
+                &on_step,
             )?)
         },
     );
@@ -358,6 +362,8 @@ pub(in crate::validation) struct LegPropagationCtx<'a> {
     pub(in crate::validation) almanac: &'a Arc<Almanac>,
     /// Pre-built full-physics dynamics (hoisted out of per-leg construction).
     pub(in crate::validation) dynamics: &'a SpacecraftDynamics,
+    /// Progress and cancellation of the run.
+    pub(in crate::validation) meter: &'a FlightMeter<'a>,
 }
 
 /// Record COLA effectiveness for a leg that had a COLA burn injected.

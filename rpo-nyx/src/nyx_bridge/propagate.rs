@@ -114,6 +114,28 @@ pub fn nyx_propagate_segment(
     dynamics: SpacecraftDynamics,
     almanac: &Arc<Almanac>,
 ) -> Result<Vec<TimedState>, NyxBridgeError> {
+    propagate_segment_stepwise(sv, duration_s, n_samples, config, dynamics, almanac, &|_| Ok(()))
+}
+
+/// Called after each propagated step with its duration in seconds. An error
+/// stops the propagation.
+pub(crate) type StepHook<'a> = &'a (dyn Fn(f64) -> Result<(), NyxBridgeError> + Sync);
+
+/// [`nyx_propagate_segment`] that calls `on_step` after each sample, or once at
+/// the end when `n_samples` is 0.
+///
+/// # Errors
+/// Returns [`NyxBridgeError::Propagation`] if nyx propagation fails, or the
+/// error of `on_step`.
+pub(crate) fn propagate_segment_stepwise(
+    sv: &StateVector,
+    duration_s: f64,
+    n_samples: u32,
+    config: &SpacecraftConfig,
+    dynamics: SpacecraftDynamics,
+    almanac: &Arc<Almanac>,
+    on_step: StepHook<'_>,
+) -> Result<Vec<TimedState>, NyxBridgeError> {
     let propagator = Propagator::default(dynamics);
 
     if n_samples == 0 {
@@ -121,6 +143,7 @@ pub fn nyx_propagate_segment(
         let final_sc = propagator
             .with(sc, almanac.clone())
             .for_duration(Duration::from_seconds(duration_s))?;
+        on_step(duration_s)?;
         Ok(vec![TimedState { elapsed_s: duration_s, state: spacecraft_to_state(&final_sc) }])
     } else {
         let dt = duration_s / f64::from(n_samples);
@@ -136,10 +159,56 @@ pub fn nyx_propagate_segment(
             current_sv = spacecraft_to_state(&final_sc);
             let elapsed = f64::from(i) * dt;
             results.push(TimedState { elapsed_s: elapsed, state: current_sv });
+            on_step(dt)?;
         }
 
         Ok(results)
     }
+}
+
+/// Longest arc flown by [`propagate_final_state`] between two calls of its
+/// step hook (s).
+const FINAL_STATE_STEP_S: f64 = 120.0;
+
+/// Propagate a spacecraft and return only its final state, calling `on_step`
+/// at least every [`FINAL_STATE_STEP_S`] of flight.
+///
+/// # Invariants
+/// - `initial` must represent a bound orbit (`e < 1`, `a > 0`)
+/// - `duration_s` must be finite and positive
+///
+/// # Errors
+/// Returns [`NyxBridgeError::Propagation`] if nyx propagation fails, or the
+/// error of `on_step`.
+pub(crate) fn propagate_final_state(
+    initial: &StateVector,
+    duration_s: f64,
+    config: &SpacecraftConfig,
+    dynamics: &SpacecraftDynamics,
+    almanac: &Arc<Almanac>,
+    on_step: StepHook<'_>,
+) -> Result<StateVector, NyxBridgeError> {
+    let mut current = *initial;
+    let mut elapsed_s = 0.0_f64;
+
+    while elapsed_s < duration_s {
+        let step_s = (duration_s - elapsed_s).min(FINAL_STATE_STEP_S);
+        current = propagate_segment_stepwise(
+            &current,
+            step_s,
+            0,
+            config,
+            dynamics.clone(),
+            almanac,
+            on_step,
+        )?
+        .last()
+        .ok_or(NyxBridgeError::EmptyResult)?
+        .state;
+        elapsed_s += step_s;
+    }
+
+    Ok(current)
 }
 
 /// Apply an impulsive Δv (in RIC frame) to the deputy spacecraft.

@@ -1,7 +1,6 @@
 //! Full-physics validation handler — blocking, seconds to minutes.
 
 use crate::error::ServerError;
-use crate::protocol::{ProgressPhase, PROGRESS_COMPLETE, PROGRESS_EXECUTING, PROGRESS_START};
 use anise::prelude::Almanac;
 use rpo_core::mission::types::{ValidationReport, WaypointMission};
 use rpo_core::pipeline::convert::to_propagation_model;
@@ -9,20 +8,17 @@ use rpo_core::pipeline::types::PropagatorChoice;
 use rpo_core::types::spacecraft::SpacecraftConfig;
 use rpo_core::types::state::StateVector;
 use rpo_nyx::nyx_bridge::build_full_physics_dynamics;
+use rpo_nyx::run_control::RunControl;
 use rpo_nyx::validation::{
     ColaBurn, ColaValidationInput, TransferLeg, ValidationConfig, ValidationPipelineCtx,
     validate_mission_nyx,
 };
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use tokio::sync::mpsc;
-
-use super::send_progress;
 
 /// Domain inputs for a validation job.
 ///
 /// Groups the domain parameters needed by [`handle_validate`], keeping the
-/// handler signature at 4 arguments (input + almanac + progress + cancel).
+/// handler signature at 3 arguments (input + almanac + control).
 pub(crate) struct ValidateJobInput {
     /// Analytical mission to validate against nyx full-physics propagation.
     pub mission: WaypointMission,
@@ -50,26 +46,19 @@ pub(crate) struct ValidateJobInput {
 
 /// Handle a `Validate` message on a blocking thread.
 ///
-/// Sends progress updates via `progress_tx` and checks `cancel` between phases.
+/// Reports progress to `control` and stops when it is cancelled.
 /// Returns the validation report on success.
 ///
 /// # Errors
 ///
-/// - [`ServerError::Cancelled`] if the cancel flag is set before validation starts.
+/// - [`ServerError::Cancelled`] if the run is cancelled.
 /// - [`ServerError::Validation`] if nyx full-physics validation fails (empty trajectory,
 ///   nyx bridge error, frame conversion failure, COLA epoch out of bounds).
 pub(crate) fn handle_validate(
     input: ValidateJobInput,
     almanac: &Arc<Almanac>,
-    progress_tx: &mpsc::Sender<crate::protocol::ProgressUpdate>,
-    cancel: &Arc<AtomicBool>,
+    control: &RunControl<'_>,
 ) -> Result<ValidationReport, ServerError> {
-    send_progress(progress_tx, ProgressPhase::Validate, "Starting validation...", PROGRESS_START);
-
-    if cancel.load(Ordering::Relaxed) {
-        return Err(ServerError::Cancelled);
-    }
-
     let cola_input = ColaValidationInput {
         burns: input.cola_burns,
         analytical_maneuvers: input.analytical_cola,
@@ -81,8 +70,6 @@ pub(crate) fn handle_validate(
         chief_config: input.chief_config,
         deputy_config: input.deputy_config,
     };
-
-    send_progress(progress_tx, ProgressPhase::Validate, "Running nyx validation...", PROGRESS_EXECUTING);
 
     let dynamics = build_full_physics_dynamics(almanac)?;
     let propagator = to_propagation_model(&input.propagator);
@@ -96,10 +83,7 @@ pub(crate) fn handle_validate(
         cola: &cola_input,
         almanac,
         dynamics: &dynamics,
+        control: Some(control),
     };
-    let report = validate_mission_nyx(&pipeline)?;
-
-    send_progress(progress_tx, ProgressPhase::Validate, "Validation complete", PROGRESS_COMPLETE);
-
-    Ok(report)
+    Ok(validate_mission_nyx(&pipeline)?)
 }

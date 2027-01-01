@@ -9,5 +9,6 @@
 
 pub(crate) mod error;
 pub(crate) mod handlers;
+pub(crate) mod job;
 pub mod protocol;
 pub mod ws;

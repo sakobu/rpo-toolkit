@@ -13,13 +13,14 @@ use rpo_core::propagation::covariance::types::MissionCovarianceReport;
 use rpo_core::propagation::propagator::DragConfig;
 use rpo_core::types::spacecraft::SpacecraftConfig;
 use rpo_core::types::state::StateVector;
+use rpo_nyx::run_control::{RunProgress, RunStage};
 use rpo_nyx::validation::{ColaBurn, TransferLeg};
 use serde::{Deserialize, Serialize};
 
 // ---- Progress ----
 
 /// Phase of a long-running background operation.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Copy, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProgressPhase {
     /// Full-physics nyx validation.
@@ -27,25 +28,6 @@ pub enum ProgressPhase {
     /// Monte Carlo ensemble.
     Mc,
 }
-
-/// Internal progress update sent from background tasks to the WS loop.
-pub(crate) struct ProgressUpdate {
-    /// Which background operation is reporting.
-    pub phase: ProgressPhase,
-    /// Human-readable status (e.g., "Validating leg 3/5").
-    pub detail: Option<String>,
-    /// Completion fraction (0.0 to 1.0).
-    pub fraction: Option<f64>,
-}
-
-/// Start of a long-running operation (0% complete).
-pub(crate) const PROGRESS_START: f64 = 0.0;
-
-/// Handoff to nyx engine (~10% — setup is done, heavy computation starting).
-pub(crate) const PROGRESS_EXECUTING: f64 = 0.1;
-
-/// Operation complete (100%).
-pub(crate) const PROGRESS_COMPLETE: f64 = 1.0;
 
 // ---- Client messages ----
 
@@ -147,9 +129,9 @@ pub enum ClientMessage {
         covariance_report: Option<MissionCovarianceReport>,
     },
 
-    /// Cancel the active background job.
+    /// Cancel a background job.
     Cancel {
-        /// Client-assigned correlation ID.
+        /// Correlation ID of the request that started the job.
         request_id: u64,
     },
 }
@@ -190,12 +172,10 @@ pub enum ServerMessage {
         request_id: u64,
         /// Which operation is reporting.
         phase: ProgressPhase,
-        /// Human-readable status detail.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        detail: Option<String>,
-        /// Completion fraction (0.0 to 1.0).
-        #[serde(skip_serializing_if = "Option::is_none")]
-        fraction: Option<f64>,
+        /// Human-readable status (e.g., "Flying leg 3 of 5").
+        detail: String,
+        /// Simulated flight time as a fraction of the total (0.0 to 1.0).
+        fraction: f64,
     },
 
     /// Error response.
@@ -212,7 +192,8 @@ pub enum ServerMessage {
         detail: Option<serde_json::Value>,
     },
 
-    /// Confirmation that a background job was cancelled.
+    /// A background job was cancelled or replaced, and its computation has
+    /// stopped.
     Cancelled {
         /// Correlation ID of the cancelled job.
         request_id: u64,
@@ -223,6 +204,30 @@ pub enum ServerMessage {
         /// Monotonically increasing sequence number.
         seq: u64,
     },
+}
+
+impl ServerMessage {
+    /// Progress of the job started by `request_id`.
+    pub(crate) fn progress(request_id: u64, phase: ProgressPhase, progress: RunProgress) -> Self {
+        Self::Progress {
+            request_id,
+            phase,
+            detail: describe(progress.stage),
+            fraction: progress.fraction,
+        }
+    }
+}
+
+/// Status text for the part of a run that is being flown.
+fn describe(stage: RunStage) -> String {
+    match stage {
+        RunStage::BaselineLeg { number, total } => {
+            format!("Flying leg {number} of {total} without avoidance burns")
+        }
+        RunStage::Leg { number, total } => format!("Flying leg {number} of {total}"),
+        RunStage::Transfer => "Flying the transfer".to_owned(),
+        RunStage::Samples { completed, total } => format!("{completed} of {total} samples done"),
+    }
 }
 
 // ---- Error codes ----
@@ -241,6 +246,8 @@ pub enum ServerErrorCode {
     InvalidInput,
     /// Operation was cancelled by the client.
     Cancelled,
+    /// The computation crashed. This is a bug in the server.
+    InternalError,
 }
 
 #[cfg(test)]

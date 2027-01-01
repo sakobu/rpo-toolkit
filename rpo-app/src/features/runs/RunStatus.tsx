@@ -48,7 +48,7 @@ function RunningStatus({ runKey, run }: { runKey: RunKey; run: Running }) {
       </div>
       <div className="flex items-center justify-between">
         <Label color={slow ? 'text-signal-hold' : 'text-text-dim'}>
-          {slow ? 'No word from server for 60s' : `Server stage ${percent}%`}
+          {slow ? 'No word from server for 60s' : `${percent}%`}
         </Label>
         <Button
           variant="ghost"

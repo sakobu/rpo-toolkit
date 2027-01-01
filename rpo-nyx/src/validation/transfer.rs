@@ -14,7 +14,8 @@ use rpo_core::propagation::lambert::LambertTransfer;
 use rpo_core::types::{SpacecraftConfig, StateVector};
 
 use super::errors::ValidationError;
-use crate::nyx_bridge::{nyx_propagate_segment, NyxBridgeError};
+use crate::nyx_bridge::propagate_final_state;
+use crate::run_control::FlightMeter;
 
 /// Lowest planned altitude that is flown (km).
 ///
@@ -44,6 +45,7 @@ pub(super) struct TransferFlightCtx<'a> {
     pub(super) deputy_config: &'a SpacecraftConfig,
     pub(super) almanac: &'a Arc<Almanac>,
     pub(super) dynamics: &'a SpacecraftDynamics,
+    pub(super) meter: &'a FlightMeter<'a>,
 }
 
 /// Fly the chief and deputy through the transfer under full physics and compare
@@ -72,10 +74,9 @@ pub(super) fn validate_transfer(
     }
 
     let fly = |state: &StateVector, config: &SpacecraftConfig| {
-        nyx_propagate_segment(state, transfer.tof_s, 0, config, ctx.dynamics.clone(), ctx.almanac)?
-            .pop()
-            .map(|end| end.state)
-            .ok_or(NyxBridgeError::EmptyResult)
+        propagate_final_state(state, transfer.tof_s, config, ctx.dynamics, ctx.almanac, &|step_s| {
+            ctx.meter.advance(step_s)
+        })
     };
     let (chief, deputy) = rayon::join(
         || fly(&leg.chief_departure, ctx.chief_config),
@@ -155,6 +156,7 @@ mod tests {
             deputy_config: &SpacecraftConfig::CUBESAT_6U,
             almanac: &almanac,
             dynamics: &dynamics,
+            meter: &crate::run_control::UNTRACKED,
         };
         validate_transfer(&leg, chief_arrival, &ctx).unwrap()
     }
@@ -197,5 +199,33 @@ mod tests {
             matches!(result, TransferValidation::NotFlown { min_altitude_km } if min_altitude_km < 0.0),
             "{result:?}"
         );
+    }
+
+    /// Flying the transfer in short steps, so that it can be cancelled, arrives
+    /// where one uninterrupted propagation does.
+    #[test]
+    #[ignore = "requires MetaAlmanac (network on first run)"]
+    fn stepwise_flight_matches_one_propagation() {
+        use crate::nyx_bridge::nyx_propagate_segment;
+        // 1 mm, a hundred thousandth of the arrival error this measures.
+        const POSITION_TOL_KM: f64 = 1e-6;
+
+        let almanac = shared_almanac_for_tests();
+        let dynamics = build_full_physics_dynamics(&almanac).unwrap();
+        let config = SpacecraftConfig::CUBESAT_6U;
+        let plan = sample_transfer(3600.0, TransferDirection::Auto, 0);
+        let transfer = plan.plan.transfer.unwrap();
+        let start = &transfer.departure_state;
+
+        let whole =
+            nyx_propagate_segment(start, transfer.tof_s, 0, &config, dynamics.clone(), &almanac)
+                .unwrap()[0]
+                .state;
+        let stepwise =
+            propagate_final_state(start, transfer.tof_s, &config, &dynamics, &almanac, &|_| Ok(()))
+                .unwrap();
+        let miss_km = (whole.position_eci_km - stepwise.position_eci_km).norm();
+        eprintln!("stepwise vs whole: {miss_km:.3e} km");
+        assert!(miss_km < POSITION_TOL_KM, "{miss_km:e} km");
     }
 }

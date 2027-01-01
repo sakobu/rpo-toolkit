@@ -35,4 +35,7 @@ pub use propagate::nyx_propagate_segment;
 pub(crate) use closest_distance::{min_distance_3d_km, sample_plan, SamplePlan};
 pub(crate) use conversions::state_to_orbit;
 pub(crate) use flown_safety::{FlownSafetySamples, pair_samples};
-pub(crate) use propagate::{ChiefDeputySnapshot, TimedState, apply_impulse, query_anise_eclipse};
+pub(crate) use propagate::{
+    ChiefDeputySnapshot, TimedState, apply_impulse, propagate_final_state,
+    propagate_segment_stepwise, query_anise_eclipse,
+};

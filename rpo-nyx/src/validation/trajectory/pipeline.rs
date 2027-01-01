@@ -23,6 +23,7 @@ use super::leg::{
     propagate_leg, LegPropagationCtx, MidLegBurn, PlannedLegCtx,
 };
 use crate::nyx_bridge::{FlownSafetySamples, NyxBridgeError};
+use crate::run_control::{FlightMeter, RunControl, RunStage};
 
 /// Configuration for nyx full-physics validation.
 ///
@@ -70,6 +71,8 @@ pub struct ValidationPipelineCtx<'a> {
     pub almanac: &'a Arc<Almanac>,
     /// Pre-built full-physics dynamics.
     pub dynamics: &'a SpacecraftDynamics,
+    /// Progress reports and cancellation, for callers that follow the run.
+    pub control: Option<&'a RunControl<'a>>,
 }
 
 /// Look up the ANISE Earth frame for eclipse queries, if eclipse data is present.
@@ -120,6 +123,10 @@ fn compute_pre_cola_safety(
     let mut safety_samples = FlownSafetySamples::default();
 
     for (leg_idx, leg) in mission.legs.iter().enumerate() {
+        ctx.meter.enter(RunStage::BaselineLeg {
+            number: leg_idx + 1,
+            total: mission.legs.len(),
+        });
         // Match the sampling split of the post-COLA path when a burn exists
         // on this leg. impulse_dv_ric_km_s = None means "split grid but stay
         // on the same physical trajectory" -- this is the whole point of the
@@ -145,19 +152,34 @@ fn compute_pre_cola_safety(
     Ok(safety_samples.metrics(&safety_samples.reported_states()?)?)
 }
 
+/// Flight time the validation simulates, summed over both spacecraft (s).
+///
+/// Legs are flown twice when there are avoidance burns, once without them.
+fn planned_flight_s(pipeline: &ValidationPipelineCtx<'_>) -> f64 {
+    let legs_s: f64 = pipeline.mission.legs.iter().map(|leg| leg.tof_s).sum();
+    let passes = if pipeline.cola.burns.is_empty() { 1.0 } else { 2.0 };
+    let transfer_s = pipeline.transfer.map_or(0.0, |leg| leg.transfer.tof_s);
+    2.0 * (passes * legs_s + transfer_s)
+}
+
 /// Fly the far-field transfer, if the mission has one.
 fn check_transfer(
     pipeline: &ValidationPipelineCtx<'_>,
+    meter: &FlightMeter<'_>,
 ) -> Result<Option<TransferValidation>, ValidationError> {
     let ctx = TransferFlightCtx {
         chief_config: &pipeline.config.chief_config,
         deputy_config: &pipeline.config.deputy_config,
         almanac: pipeline.almanac,
         dynamics: pipeline.dynamics,
+        meter,
     };
     pipeline
         .transfer
-        .map(|leg| validate_transfer(leg, pipeline.chief_initial, &ctx))
+        .map(|leg| {
+            meter.enter(RunStage::Transfer);
+            validate_transfer(leg, pipeline.chief_initial, &ctx)
+        })
         .transpose()
 }
 
@@ -195,6 +217,8 @@ fn check_transfer(
 /// # Errors
 /// Returns [`ValidationError`] if the mission has no legs, almanac frame lookup
 /// fails, dynamics setup fails, propagation fails, or safety analysis fails.
+/// A run stopped through `control` returns [`NyxBridgeError::Cancelled`] inside
+/// [`ValidationError::NyxBridge`].
 pub fn validate_mission_nyx(
     pipeline: &ValidationPipelineCtx<'_>,
 ) -> Result<ValidationReport, ValidationError> {
@@ -208,6 +232,7 @@ pub fn validate_mission_nyx(
         cola,
         almanac,
         dynamics,
+        control,
     } = pipeline;
 
     if mission.legs.is_empty() {
@@ -225,12 +250,19 @@ pub fn validate_mission_nyx(
 
     let earth_frame = lookup_earth_frame(almanac, mission.eclipse.is_some())?;
 
+    let num_legs = mission.legs.len();
+    let meter = FlightMeter::new(
+        *control,
+        planned_flight_s(pipeline),
+        RunStage::Leg { number: 1, total: num_legs },
+    );
     let ctx = LegPropagationCtx {
         samples_per_leg: config.samples_per_leg,
         chief_config: &config.chief_config,
         deputy_config: &config.deputy_config,
         almanac,
         dynamics,
+        meter: &meter,
     };
 
     // Pre-COLA pass: when COLA burns exist, propagate without COLA to
@@ -247,6 +279,7 @@ pub fn validate_mission_nyx(
     };
 
     for (leg_idx, leg) in mission.legs.iter().enumerate() {
+        meter.enter(RunStage::Leg { number: leg_idx + 1, total: num_legs });
         let burn = cola.burns.iter().find(|c| c.leg_index == leg_idx).map(|c| MidLegBurn {
             elapsed_s: c.elapsed_s,
             impulse_dv_ric_km_s: Some(c.dv_ric_km_s),
@@ -285,7 +318,7 @@ pub fn validate_mission_nyx(
     let stats = compute_report_statistics(&leg_summaries);
 
     Ok(ValidationReport {
-        transfer: check_transfer(pipeline)?,
+        transfer: check_transfer(pipeline, &meter)?,
         leg_points,
         max_position_error_km: stats.max_position_error_km,
         mean_position_error_km: stats.mean_position_error_km,
@@ -304,9 +337,17 @@ pub fn validate_mission_nyx(
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Mutex;
+
     use nalgebra::Vector3;
 
+    use super::{
+        validate_mission_nyx, NyxBridgeError, RunControl, RunStage, ValidationConfig,
+        ValidationError, ValidationPipelineCtx, ValidationReport,
+    };
     use crate::nyx_bridge;
+    use crate::run_control::RunProgress;
     use rpo_core::mission::config::MissionConfig;
     use rpo_core::mission::types::Waypoint;
     use rpo_core::propagation::propagator::PropagationModel;
@@ -973,6 +1014,7 @@ mod tests {
             cola: &cola,
             almanac: &ctx.almanac,
             dynamics: &dynamics,
+            control: None,
         };
         let report = crate::validation::validate_mission_nyx(&pipeline)
             .expect("validation should succeed");
@@ -1001,5 +1043,99 @@ mod tests {
             "pre-COLA min must equal post-COLA min or be strictly less (COLA only acts post-split); \
              pre = {pre_cola_min_3d_km:.12} km, post = {post_cola_min_3d_km:.12} km"
         );
+    }
+
+    /// Validate a one-leg mission with an avoidance burn, which is flown twice,
+    /// and pass every progress report and the cancel flag to `follow`.
+    fn validate_followed(
+        follow: &(dyn Fn(RunProgress, &AtomicBool) + Sync),
+    ) -> Result<ValidationReport, ValidationError> {
+        use test_scenario::{iss_formation_roe, plan_mission, PlanAndValidateInput, ValidationContext};
+
+        let ctx = ValidationContext::iss_with_formation(&iss_formation_roe(0.3, -0.2, 0.2, 0.0));
+        let config = ValidationConfig {
+            samples_per_leg: 10,
+            chief_config: SpacecraftConfig::SERVICER_500KG,
+            deputy_config: SpacecraftConfig::SERVICER_500KG,
+        };
+        let mission = plan_mission(&ctx, &PlanAndValidateInput {
+            waypoints: &[rpo_core::mission::types::Waypoint {
+                position_ric_km: Vector3::new(0.5, 3.0, 1.0),
+                velocity_ric_km_s: Some(Vector3::zeros()),
+                tof_s: Some(4200.0),
+            }],
+            config: &rpo_core::mission::config::MissionConfig::default(),
+            propagator: &PropagationModel::J2Stm,
+            chief_config: config.chief_config,
+            deputy_config: config.deputy_config,
+            samples_per_leg: config.samples_per_leg,
+            cola_input: &ColaValidationInput::default(),
+        });
+        let cola = ColaValidationInput {
+            burns: vec![ColaBurn {
+                leg_index: 0,
+                elapsed_s: 709.0,
+                dv_ric_km_s: Vector3::new(0.0, 0.001, 0.0),
+            }],
+            analytical_maneuvers: vec![],
+            target_distance_km: None,
+        };
+        let cancel = AtomicBool::new(false);
+        let on_progress = |progress| follow(progress, &cancel);
+        validate_mission_nyx(&ValidationPipelineCtx {
+            mission: &mission,
+            propagator: &PropagationModel::J2Stm,
+            transfer: None,
+            chief_initial: &ctx.chief_state,
+            deputy_initial: &ctx.deputy_state,
+            config: &config,
+            cola: &cola,
+            almanac: &ctx.almanac,
+            dynamics: &nyx_bridge::build_full_physics_dynamics(&ctx.almanac).unwrap(),
+            control: Some(&RunControl { cancel: &cancel, on_progress: &on_progress }),
+        })
+    }
+
+    /// Progress covers both passes, never goes back and ends at the planned
+    /// total.
+    #[test]
+    #[ignore = "requires MetaAlmanac (network on first run)"]
+    fn validation_reports_its_flight_time() {
+        // Rounding of a sum of a few hundred steps of up to 90 s.
+        const FRACTION_TOL: f64 = 1e-9;
+        let seen = Mutex::new(Vec::new());
+        validate_followed(&|progress, _| seen.lock().unwrap().push(progress)).unwrap();
+
+        let seen = seen.into_inner().unwrap();
+        assert!(seen.windows(2).all(|w| w[1].fraction >= w[0].fraction));
+        let baseline_end = seen
+            .iter()
+            .rfind(|p| matches!(p.stage, RunStage::BaselineLeg { number: 1, total: 1 }))
+            .unwrap();
+        assert!((baseline_end.fraction - 0.5).abs() < FRACTION_TOL, "{baseline_end:?}");
+        let end = seen.last().unwrap();
+        assert_eq!(end.stage, RunStage::Leg { number: 1, total: 1 });
+        assert!((end.fraction - 1.0).abs() < FRACTION_TOL, "{end:?}");
+    }
+
+    /// A validation cancelled partway stops there instead of flying on.
+    #[test]
+    #[ignore = "requires MetaAlmanac (network on first run)"]
+    fn cancelled_validation_stops_partway() {
+        let last = Mutex::new(0.0);
+        let result = validate_followed(&|progress, cancel| {
+            *last.lock().unwrap() = progress.fraction;
+            if progress.fraction > 0.2 {
+                cancel.store(true, Ordering::Relaxed);
+            }
+        });
+        assert!(
+            matches!(&result, Err(ValidationError::NyxBridge(e)) if matches!(**e, NyxBridgeError::Cancelled)),
+            "{:?}",
+            result.err()
+        );
+        // Chief and deputy can each finish the step they were on.
+        let last = last.into_inner().unwrap();
+        assert!(last < 0.3, "flew on to {last}");
     }
 }

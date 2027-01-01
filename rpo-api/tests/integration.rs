@@ -601,6 +601,148 @@ async fn cancel_active_drag_no_late_result() {
 }
 
 // ===========================================================================
+// Progress and replaced jobs
+// ===========================================================================
+
+type WsClient = tokio_tungstenite::WebSocketStream<
+    tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+>;
+
+/// A validation of the example mission that takes a few seconds, or a Monte
+/// Carlo run of it with `num_samples`.
+fn example_requests(validate_id: u64, mc_id: u64, num_samples: u32) -> (Value, Value) {
+    let input: PipelineInput = serde_json::from_reader(
+        std::fs::File::open("../examples/mc.json").expect("open examples/mc.json"),
+    )
+    .expect("parse mc.json as PipelineInput");
+    let output = rpo_nyx::pipeline::execute_mission(&input).expect("execute_mission");
+    let shared = json!({
+        "mission": serde_json::to_value(&output.mission).unwrap(),
+        "chief_eci": serde_json::to_value(input.base.chief).unwrap(),
+        "deputy_eci": serde_json::to_value(input.base.deputy).unwrap(),
+        "chief_config": serde_json::to_value(input.chief_config.unwrap_or_default().resolve()).unwrap(),
+        "deputy_config": serde_json::to_value(input.deputy_config.unwrap_or_default().resolve()).unwrap(),
+        "propagator": "j2",
+    });
+    let with = |extra: Value| {
+        let mut msg = shared.clone();
+        msg.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        msg
+    };
+    let validate = with(json!({
+        "type": "validate",
+        "request_id": validate_id,
+        "samples_per_leg": 500,
+    }));
+    let mc = with(json!({
+        "type": "run_mc",
+        "request_id": mc_id,
+        "mission_config": serde_json::to_value(&input.base.config).unwrap(),
+        "monte_carlo": {
+            "num_samples": num_samples,
+            "dispersions": {},
+            "mode": "open_loop",
+            "seed": 42,
+            "trajectory_steps": 50
+        }
+    }));
+    (validate, mc)
+}
+
+async fn send(ws: &mut WsClient, msg: &Value) {
+    ws.send(Message::Text(msg.to_string().into())).await.expect("send");
+}
+
+/// Collect progress messages until any other message except a heartbeat.
+async fn recv_progress_and_response(ws: &mut WsClient) -> (Vec<Value>, Value) {
+    let mut progress = Vec::new();
+    loop {
+        let received = tokio::time::timeout(Duration::from_secs(MC_TIMEOUT_SECS), ws.next()).await;
+        let Ok(Some(Ok(Message::Text(text)))) = received else {
+            panic!("expected a text message, got: {received:?}");
+        };
+        let msg: Value = serde_json::from_str(&text).unwrap();
+        match msg["type"].as_str().unwrap() {
+            "heartbeat" => {}
+            "progress" => progress.push(msg),
+            _ => return (progress, msg),
+        }
+    }
+}
+
+fn assert_progress_belongs_to(progress: &[Value], request_id: u64, phase: &str) {
+    for msg in progress {
+        assert_eq!(msg["request_id"], request_id, "got: {msg}");
+        assert_eq!(msg["phase"], phase, "got: {msg}");
+    }
+}
+
+/// Progress moves while the engine computes, for both kinds of run.
+#[tokio::test]
+#[ignore = "nyx full-physics propagation (~10s)"]
+async fn progress_follows_the_computation() {
+    let url = start_test_server_full().await;
+    let (mut ws, _) = connect_async(&url).await.unwrap();
+    let (validate, mc) = example_requests(1, 2, 20);
+
+    for (msg, phase, result_type) in
+        [(validate, "validate", "validation_result"), (mc, "mc", "monte_carlo_result")]
+    {
+        send(&mut ws, &msg).await;
+        let (progress, response) = recv_progress_and_response(&mut ws).await;
+        assert_eq!(response["type"], result_type, "got: {response}");
+        assert_progress_belongs_to(&progress, msg["request_id"].as_u64().unwrap(), phase);
+
+        let fractions: Vec<f64> =
+            progress.iter().map(|p| p["fraction"].as_f64().unwrap()).collect();
+        assert!(fractions.windows(2).all(|w| w[1] >= w[0]), "went back: {fractions:?}");
+        let between = fractions.iter().filter(|f| (0.1..0.9).contains(*f)).count();
+        assert!(between >= 3, "{phase} did not stream: {fractions:?}");
+    }
+}
+
+/// A new request stops the running job. The old request is answered with
+/// `cancelled`, and all progress after that belongs to the new one.
+#[tokio::test]
+#[ignore = "nyx full-physics propagation (~5s)"]
+async fn replaced_job_is_answered_and_stays_silent() {
+    let url = start_test_server_full().await;
+    let (mut ws, _) = connect_async(&url).await.unwrap();
+    let (validate, mc) = example_requests(1, 2, 4);
+
+    send(&mut ws, &validate).await;
+    send(&mut ws, &mc).await;
+
+    let (progress, response) = recv_progress_and_response(&mut ws).await;
+    assert_eq!(response["type"], "cancelled", "got: {response}");
+    assert_eq!(response["request_id"], 1, "got: {response}");
+    assert_progress_belongs_to(&progress, 1, "validate");
+
+    let (progress, response) = recv_progress_and_response(&mut ws).await;
+    assert_eq!(response["type"], "monte_carlo_result", "got: {response}");
+    assert_eq!(response["request_id"], 2, "got: {response}");
+    assert_progress_belongs_to(&progress, 2, "mc");
+}
+
+/// A cancel for a job that is gone must not stop the one that runs now.
+#[tokio::test]
+#[ignore = "nyx full-physics propagation (~5s)"]
+async fn late_cancel_does_not_stop_the_next_job() {
+    let url = start_test_server_full().await;
+    let (mut ws, _) = connect_async(&url).await.unwrap();
+    let (_, mc) = example_requests(1, 2, 4);
+
+    send(&mut ws, &mc).await;
+    send(&mut ws, &json!({ "type": "cancel", "request_id": 1 })).await;
+
+    let (_, response) = recv_progress_and_response(&mut ws).await;
+    assert_eq!(response["type"], "cancelled", "got: {response}");
+    assert_eq!(response["request_id"], 1, "got: {response}");
+    let (_, response) = recv_progress_and_response(&mut ws).await;
+    assert_eq!(response["type"], "monte_carlo_result", "got: {response}");
+}
+
+// ===========================================================================
 // Error handling
 // ===========================================================================
 
@@ -689,6 +831,7 @@ fn error_codes_serialize_to_snake_case() {
         (ServerErrorCode::MonteCarloError, "monte_carlo_error"),
         (ServerErrorCode::InvalidInput, "invalid_input"),
         (ServerErrorCode::Cancelled, "cancelled"),
+        (ServerErrorCode::InternalError, "internal_error"),
     ];
 
     for (code, expected) in &cases {

@@ -48,8 +48,8 @@ function setRun<K extends RunKey>(key: K, run: Runs[K], action: string): void {
   useRuns.setState({ [key]: run } as Pick<Runs, K>, false, `${action}/${key}`);
 }
 
-/// The server runs one job per connection and silently drops the previous job
-/// when a new one arrives, so callers must not start a second run.
+/// The server runs one job per connection and cancels the previous job when a
+/// new one arrives, so callers must not start a second run.
 export const selectIsAnyRunning = (s: Runs): boolean =>
   s.val.status === 'running' || s.mc.status === 'running';
 
@@ -68,24 +68,10 @@ function isCurrent(key: RunKey, requestId: number): boolean {
   return run.status === 'running' && run.requestId === requestId;
 }
 
-const WIRE_PHASE: Record<RunKey, ProgressMsg['phase']> = { val: 'validate', mc: 'mc' };
-
-function applyProgress(key: RunKey, { request_id, phase, detail, fraction }: ProgressMsg): void {
+function applyProgress(key: RunKey, { request_id, detail, fraction }: ProgressMsg): void {
   const run = useRuns.getState()[key];
   if (run.status !== 'running' || run.requestId !== request_id) return;
-  // The server stamps progress with whichever job is active, so a cancelled job
-  // that is still winding down can report against the next one. Drop the other
-  // phase, and drop "complete": only the result message ends a run.
-  if (phase !== WIRE_PHASE[key]) return;
-  if (fraction !== undefined && fraction >= 1) return;
-  setRun(
-    key,
-    {
-      ...run,
-      progress: { detail: detail ?? null, fraction: fraction ?? run.progress.fraction },
-    },
-    'progress',
-  );
+  setRun(key, { ...run, progress: { detail, fraction } }, 'progress');
 }
 
 export async function trackRun<K extends RunKey>(

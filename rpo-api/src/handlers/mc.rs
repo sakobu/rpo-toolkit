@@ -1,7 +1,6 @@
 //! Monte Carlo ensemble handler — blocking, minutes to hours.
 
 use crate::error::ServerError;
-use crate::protocol::{ProgressPhase, PROGRESS_COMPLETE, PROGRESS_EXECUTING, PROGRESS_START};
 use anise::prelude::Almanac;
 use rpo_core::mission::config::MissionConfig;
 use rpo_core::mission::monte_carlo::types::{MonteCarloConfig, MonteCarloReport};
@@ -12,17 +11,14 @@ use rpo_core::propagation::covariance::types::MissionCovarianceReport;
 use rpo_core::propagation::propagator::{DragConfig, PropagationModel};
 use rpo_core::types::spacecraft::SpacecraftConfig;
 use rpo_core::types::state::StateVector;
-use rpo_nyx::monte_carlo::{run_monte_carlo, MonteCarloControl, MonteCarloInput};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use rpo_nyx::monte_carlo::{run_monte_carlo, MonteCarloInput};
+use rpo_nyx::run_control::RunControl;
 use std::sync::Arc;
-use tokio::sync::mpsc;
-
-use super::send_progress;
 
 /// Domain inputs for a Monte Carlo ensemble job.
 ///
 /// Groups the 10 domain parameters needed by [`handle_mc`], keeping the
-/// handler signature at 4 arguments (input + almanac + progress + cancel).
+/// handler signature at 3 arguments (input + almanac + control).
 pub(crate) struct McJobInput<'a> {
     /// Nominal mission plan (reference for dispersions).
     pub mission: &'a WaypointMission,
@@ -53,42 +49,20 @@ pub(crate) struct McJobInput<'a> {
 /// Resolves `PropagatorChoice` → `PropagationModel`, constructs `MonteCarloInput`,
 /// and delegates to `rpo_nyx::monte_carlo::run_monte_carlo()`.
 ///
-/// Progress is tracked via `MonteCarloControl::progress` (atomic counter) and
-/// cooperative cancellation via `cancel`.
+/// Reports progress to `control` and stops when it is cancelled.
 ///
 /// # Errors
 ///
-/// - [`ServerError::Cancelled`] if the cancel flag is set before the MC run.
+/// - [`ServerError::Cancelled`] if the run is cancelled.
 /// - [`ServerError::MonteCarlo`] if the ensemble fails (zero samples, all samples
 ///   failed, nyx bridge error).
 pub(crate) fn handle_mc(
     input: &McJobInput<'_>,
     almanac: &Arc<Almanac>,
-    progress_tx: &mpsc::Sender<crate::protocol::ProgressUpdate>,
-    cancel: &Arc<AtomicBool>,
+    control: &RunControl<'_>,
 ) -> Result<MonteCarloReport, ServerError> {
-    send_progress(progress_tx, ProgressPhase::Mc, "Starting Monte Carlo...", PROGRESS_START);
-
-    if cancel.load(Ordering::Relaxed) {
-        return Err(ServerError::Cancelled);
-    }
-
     // Resolve PropagatorChoice → PropagationModel, applying drag override if present.
     let propagator = resolve_propagation_model(input.propagator_choice, input.drag_config);
-
-    // Create progress/cancel control for the MC engine
-    let control = MonteCarloControl {
-        progress: Arc::new(AtomicU32::new(0)),
-        cancel: Arc::clone(cancel),
-    };
-
-    let num_samples = input.mc_config.num_samples;
-    send_progress(
-        progress_tx,
-        ProgressPhase::Mc,
-        &format!("Running {num_samples} MC samples..."),
-        PROGRESS_EXECUTING,
-    );
 
     let mc_input = MonteCarloInput {
         nominal_mission: input.mission,
@@ -101,14 +75,10 @@ pub(crate) fn handle_mc(
         propagator: &propagator,
         almanac,
         covariance_report: input.covariance_report,
-        control: Some(&control),
+        control: Some(control),
     };
 
-    let report = run_monte_carlo(&mc_input)?;
-
-    send_progress(progress_tx, ProgressPhase::Mc, "Monte Carlo complete", PROGRESS_COMPLETE);
-
-    Ok(report)
+    Ok(run_monte_carlo(&mc_input)?)
 }
 
 /// Resolve `PropagatorChoice` to `PropagationModel`, applying an optional drag override.

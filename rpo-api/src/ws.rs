@@ -4,80 +4,31 @@ use crate::error::ServerError;
 use crate::handlers;
 use crate::handlers::mc::McJobInput;
 use crate::handlers::validate::ValidateJobInput;
-use crate::protocol::{ClientMessage, ProgressUpdate, ServerMessage};
+use crate::job::{ActiveJob, JobEvent};
+use crate::protocol::{ClientMessage, ProgressPhase, ServerMessage};
 use anise::prelude::Almanac;
 use axum::extract::ws::{Message, WebSocket};
-use rpo_core::mission::monte_carlo::types::MonteCarloReport;
-use rpo_core::mission::types::ValidationReport;
-use rpo_core::propagation::propagator::DragConfig;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::future::pending;
 use std::sync::Arc;
-use tokio::sync::mpsc;
-use tokio::task::JoinHandle;
 use tokio::time::{interval, Duration};
-use tracing::{debug, error, info, warn};
-
-/// Progress updates are fire-and-forget (`try_send`); buffer handles short bursts
-/// without blocking the sender. Handlers send ~3 messages per job; 32 provides
-/// ample margin without wasting memory.
-const PROGRESS_CHANNEL_CAPACITY: usize = 32;
-
-/// Only one background job is active at a time; capacity > 1 handles the edge
-/// case where a result arrives between cancel and result-channel read.
-const RESULT_CHANNEL_CAPACITY: usize = 4;
+use tracing::{debug, error, info};
 
 /// WebSocket proxies typically time out at 60s; 30s keeps the connection alive
 /// with margin. Heartbeats are only sent while a background job is active.
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(30);
 
-/// Tracks a spawned background job for cancellation and result collection.
-struct ActiveJob {
-    /// Correlation ID from the client request.
-    request_id: u64,
-    /// Cooperative cancellation flag — set to `true` to request stop.
-    cancel: Arc<AtomicBool>,
-    /// Handle to the spawned blocking task (kept alive).
-    _handle: JoinHandle<()>,
-}
-
-/// Result from a completed background job, sent back via channel.
-enum JobResult {
-    /// Drag extraction completed.
-    Drag {
-        request_id: u64,
-        result: Result<DragConfig, ServerError>,
-    },
-    /// Validation completed.
-    Validation {
-        request_id: u64,
-        result: Result<Box<ValidationReport>, ServerError>,
-    },
-    /// Monte Carlo completed.
-    MonteCarlo {
-        request_id: u64,
-        result: Result<Box<MonteCarloReport>, ServerError>,
-    },
-}
-
-impl JobResult {
-    fn request_id(&self) -> u64 {
-        match self {
-            Self::Drag { request_id, .. }
-            | Self::Validation { request_id, .. }
-            | Self::MonteCarlo { request_id, .. } => *request_id,
-        }
-    }
-}
-
 /// Main per-connection WebSocket handler.
 ///
 /// Runs the message loop until the client disconnects. Holds no persistent
 /// state — each incoming message is self-contained.
+///
+/// At most one job computes at a time: a job is replaced only after it has
+/// stopped. Every request gets exactly one final response, which is
+/// `cancelled` for a job that was cancelled or replaced. Dropping the active
+/// job when the loop ends stops it.
 pub async fn handle_ws(mut ws: WebSocket, almanac: Arc<Almanac>) {
     info!("WebSocket connected");
 
-    let (progress_tx, mut progress_rx) = mpsc::channel::<ProgressUpdate>(PROGRESS_CHANNEL_CAPACITY);
-    let (result_tx, mut result_rx) = mpsc::channel::<JobResult>(RESULT_CHANNEL_CAPACITY);
     let mut active_job: Option<ActiveJob> = None;
     let mut heartbeat = interval(HEARTBEAT_INTERVAL);
     // tokio::time::interval fires the first tick immediately; this is harmless
@@ -102,14 +53,7 @@ pub async fn handle_ws(mut ws: WebSocket, almanac: Arc<Almanac>) {
                 };
                 match msg {
                     Message::Text(text) => {
-                        handle_text_message(
-                            &text,
-                            &mut ws,
-                            &almanac,
-                            &progress_tx,
-                            &result_tx,
-                            &mut active_job,
-                        ).await;
+                        handle_text_message(&text, &mut ws, &almanac, &mut active_job).await;
                     }
                     Message::Binary(_) => {
                         let err = ServerError::MalformedJson {
@@ -122,53 +66,16 @@ pub async fn handle_ws(mut ws: WebSocket, almanac: Arc<Almanac>) {
                 }
             }
 
-            // ---- Progress from background job ----
-            Some(progress) = progress_rx.recv() => {
-                if let Some(job) = &active_job {
-                    let msg = ServerMessage::Progress {
-                        request_id: job.request_id,
-                        phase: progress.phase,
-                        detail: progress.detail,
-                        fraction: progress.fraction,
-                    };
+            // ---- Progress or result of the background job ----
+            event = next_job_event(&mut active_job) => match event {
+                JobEvent::Progress(msg) => send_message(&mut ws, msg).await,
+                JobEvent::Finished(msg) => {
+                    active_job = None;
+                    heartbeat_seq = 0;
+                    heartbeat.reset();
                     send_message(&mut ws, msg).await;
                 }
-            }
-
-            // ---- Result from background job ----
-            Some(result) = result_rx.recv() => {
-                let active_request_id = active_job.as_ref().map(|job| job.request_id);
-                if active_request_id != Some(result.request_id()) {
-                    debug!(
-                        result_request_id = result.request_id(),
-                        active_request_id,
-                        "Ignoring stale background result",
-                    );
-                    continue;
-                }
-
-                let response = match result {
-                    JobResult::Drag { request_id, result } => match result {
-                        Ok(drag) => ServerMessage::DragResult { request_id, drag },
-                        Err(ServerError::Cancelled) => ServerMessage::Cancelled { request_id },
-                        Err(e) => e.to_server_message(Some(request_id)),
-                    },
-                    JobResult::Validation { request_id, result } => match result {
-                        Ok(report) => ServerMessage::ValidationResult { request_id, report },
-                        Err(ServerError::Cancelled) => ServerMessage::Cancelled { request_id },
-                        Err(e) => e.to_server_message(Some(request_id)),
-                    },
-                    JobResult::MonteCarlo { request_id, result } => match result {
-                        Ok(report) => ServerMessage::MonteCarloResult { request_id, report },
-                        Err(ServerError::Cancelled) => ServerMessage::Cancelled { request_id },
-                        Err(e) => e.to_server_message(Some(request_id)),
-                    },
-                };
-                send_message(&mut ws, response).await;
-                active_job = None;
-                heartbeat_seq = 0;
-                heartbeat.reset();
-            }
+            },
 
             // ---- Heartbeat during long operations ----
             _ = heartbeat.tick() => {
@@ -179,22 +86,21 @@ pub async fn handle_ws(mut ws: WebSocket, almanac: Arc<Almanac>) {
             }
         }
     }
+}
 
-    // Cancel any active job on disconnect
-    if let Some(job) = active_job.take() {
-        job.cancel.store(true, Ordering::Relaxed);
-        info!("Cancelled active job on disconnect");
+/// Next event of the active job. Waits forever when there is none.
+async fn next_job_event(active_job: &mut Option<ActiveJob>) -> JobEvent {
+    match active_job {
+        Some(job) => job.next_event().await,
+        None => pending().await,
     }
 }
 
-/// Dispatch a JSON text message to the appropriate handler.
-#[allow(clippy::too_many_lines)]
+/// Dispatch a JSON text message: start a job, or cancel the running one.
 async fn handle_text_message(
     text: &str,
     ws: &mut WebSocket,
     almanac: &Arc<Almanac>,
-    progress_tx: &mpsc::Sender<ProgressUpdate>,
-    result_tx: &mpsc::Sender<JobResult>,
     active_job: &mut Option<ActiveJob>,
 ) {
     let msg: ClientMessage = match serde_json::from_str(text) {
@@ -208,57 +114,62 @@ async fn handle_text_message(
         }
     };
 
+    if let ClientMessage::Cancel { request_id } = msg {
+        // A cancel that arrives after its job has ended must not hit the next one.
+        let reply = match active_job.take_if(|job| job.request_id() == request_id) {
+            Some(job) => job.stop().await,
+            None => ServerMessage::Cancelled { request_id },
+        };
+        send_message(ws, reply).await;
+        return;
+    }
+
+    if let Some(replaced) = active_job.take() {
+        info!(request_id = replaced.request_id(), "Cancelling active job for new request");
+        let reply = replaced.stop().await;
+        send_message(ws, reply).await;
+    }
+    *active_job = start_job(msg, Arc::clone(almanac));
+}
+
+/// Start the background job for a request. `Cancel` starts none.
+fn start_job(msg: ClientMessage, almanac: Arc<Almanac>) -> Option<ActiveJob> {
     match msg {
-        // ---- Background: ExtractDrag (~3s) ----
-        // Drag extraction checks the cancellation flag cooperatively between
-        // propagation chunks and before result emission.
+        // ---- ExtractDrag (~3s), without progress ----
         ClientMessage::ExtractDrag {
             request_id,
             chief_eci,
             deputy_eci,
             chief_config,
             deputy_config,
-        } => {
-            cancel_active_job(active_job);
-            let almanac = Arc::clone(almanac);
-            let tx = result_tx.clone();
-            let cancel = Arc::new(AtomicBool::new(false));
-            let cancel_clone = Arc::clone(&cancel);
-            let handle = tokio::task::spawn_blocking(move || {
-                let result =
-                    handlers::handle_extract_drag(&chief_eci, &deputy_eci, &chief_config, &deputy_config, &almanac, &cancel);
-                let _ = tx.blocking_send(JobResult::Drag { request_id, result });
-            });
-            *active_job = Some(ActiveJob {
-                request_id,
-                cancel: cancel_clone,
-                _handle: handle,
-            });
-        }
+        } => Some(ActiveJob::spawn(request_id, move |handle| {
+            let drag = handlers::handle_extract_drag(
+                &chief_eci,
+                &deputy_eci,
+                &chief_config,
+                &deputy_config,
+                &almanac,
+                handle.cancel_flag(),
+            )?;
+            Ok(ServerMessage::DragResult { request_id, drag })
+        })),
 
-        // ---- Background: Validate (seconds) ----
+        // ---- Validate (seconds) ----
         ClientMessage::Validate {
             request_id,
             mission,
-            propagator,
             transfer,
             chief_eci,
             deputy_eci,
             chief_config,
             deputy_config,
+            propagator,
             samples_per_leg,
             cola_burns,
             analytical_cola,
             cola_target_distance_km,
         } => {
-            cancel_active_job(active_job);
-            let almanac = Arc::clone(almanac);
-            let ptx = progress_tx.clone();
-            let tx = result_tx.clone();
-            let cancel = Arc::new(AtomicBool::new(false));
-            let cancel_clone = Arc::clone(&cancel);
-
-            let job_input = ValidateJobInput {
+            let input = ValidateJobInput {
                 mission,
                 propagator,
                 transfer,
@@ -271,20 +182,15 @@ async fn handle_text_message(
                 analytical_cola,
                 cola_target_distance_km,
             };
-
-            let handle = tokio::task::spawn_blocking(move || {
-                let result = handlers::handle_validate(job_input, &almanac, &ptx, &cancel);
-                let result = result.map(Box::new);
-                let _ = tx.blocking_send(JobResult::Validation { request_id, result });
-            });
-            *active_job = Some(ActiveJob {
-                request_id,
-                cancel: cancel_clone,
-                _handle: handle,
-            });
+            Some(ActiveJob::spawn(request_id, move |handle| {
+                let report = handle.controlled(ProgressPhase::Validate, |control| {
+                    handlers::handle_validate(input, &almanac, control)
+                })?;
+                Ok(ServerMessage::ValidationResult { request_id, report: Box::new(report) })
+            }))
         }
 
-        // ---- Background: Monte Carlo (minutes) ----
+        // ---- Monte Carlo (minutes) ----
         ClientMessage::RunMc {
             request_id,
             mission,
@@ -297,52 +203,26 @@ async fn handle_text_message(
             drag_config,
             monte_carlo,
             covariance_report,
-        } => {
-            cancel_active_job(active_job);
-            let almanac = Arc::clone(almanac);
-            let ptx = progress_tx.clone();
-            let tx = result_tx.clone();
-            let cancel = Arc::new(AtomicBool::new(false));
-            let cancel_clone = Arc::clone(&cancel);
-            let handle = tokio::task::spawn_blocking(move || {
-                let input = McJobInput {
-                    mission: &mission,
-                    chief_eci: &chief_eci,
-                    deputy_eci: &deputy_eci,
-                    chief_config: &chief_config,
-                    deputy_config: &deputy_config,
-                    mission_config: &mission_config,
-                    propagator_choice: propagator,
-                    drag_config,
-                    mc_config: &monte_carlo,
-                    covariance_report: covariance_report.as_ref(),
-                };
-                let result = handlers::handle_mc(&input, &almanac, &ptx, &cancel);
-                let result = result.map(Box::new);
-                let _ = tx.blocking_send(JobResult::MonteCarlo { request_id, result });
-            });
-            *active_job = Some(ActiveJob {
-                request_id,
-                cancel: cancel_clone,
-                _handle: handle,
-            });
-        }
+        } => Some(ActiveJob::spawn(request_id, move |handle| {
+            let input = McJobInput {
+                mission: &mission,
+                chief_eci: &chief_eci,
+                deputy_eci: &deputy_eci,
+                chief_config: &chief_config,
+                deputy_config: &deputy_config,
+                mission_config: &mission_config,
+                propagator_choice: propagator,
+                drag_config,
+                mc_config: &monte_carlo,
+                covariance_report: covariance_report.as_ref(),
+            };
+            let report = handle.controlled(ProgressPhase::Mc, |control| {
+                handlers::handle_mc(&input, &almanac, control)
+            })?;
+            Ok(ServerMessage::MonteCarloResult { request_id, report: Box::new(report) })
+        })),
 
-        // ---- Cancel ----
-        ClientMessage::Cancel { request_id } => {
-            if let Some(job) = active_job.take() {
-                job.cancel.store(true, Ordering::Relaxed);
-            }
-            send_message(ws, ServerMessage::Cancelled { request_id }).await;
-        }
-    }
-}
-
-/// Cancel any active background job by setting its cancel flag.
-fn cancel_active_job(active_job: &mut Option<ActiveJob>) {
-    if let Some(job) = active_job.take() {
-        job.cancel.store(true, Ordering::Relaxed);
-        warn!(request_id = job.request_id, "Cancelled active job for new request");
+        ClientMessage::Cancel { .. } => None,
     }
 }
 

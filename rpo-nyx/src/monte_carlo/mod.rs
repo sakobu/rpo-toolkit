@@ -18,11 +18,12 @@ use rpo_core::mission::monte_carlo::MonteCarloError as CoreMonteCarloError;
 use rpo_core::mission::monte_carlo::MonteCarloMode;
 
 use crate::nyx_bridge::build_full_physics_dynamics;
+use crate::run_control::{FlightMeter, RunStage};
 use execution::{collect_ensemble_statistics, run_single_sample};
 use statistics::compute_covariance_cross_check;
 use types::SampleTrajectorySummary;
 pub use errors::MonteCarloError;
-pub use types::{MonteCarloControl, MonteCarloInput};
+pub use types::MonteCarloInput;
 
 /// Default master seed when `MonteCarloConfig.seed` is `None`.
 const DEFAULT_MC_SEED: u64 = 42;
@@ -54,6 +55,9 @@ const DEFAULT_MC_SEED: u64 = 42;
 ///   [`CoreMonteCarloError::NegativeHalfWidth`] if any dispersion parameter is negative.
 /// - [`MonteCarloError::Core`] wrapping [`CoreMonteCarloError::AllSamplesFailed`] if every sample
 ///   fails (with breakdown of convergence vs propagation failures).
+/// - [`MonteCarloError::NyxBridge`] wrapping
+///   [`NyxBridgeError::Cancelled`](crate::nyx_bridge::NyxBridgeError::Cancelled) if the run is
+///   stopped through `input.control`.
 pub fn run_monte_carlo(
     input: &MonteCarloInput<'_>,
 ) -> Result<rpo_core::mission::monte_carlo::MonteCarloReport, MonteCarloError> {
@@ -69,32 +73,27 @@ pub fn run_monte_carlo(
     // (Arc-backed), so &dynamics is safely shared across rayon workers.
     let dynamics = build_full_physics_dynamics(input.almanac)?;
 
-    // Run samples in parallel with optional cancel/progress
+    // Chief and deputy fly the whole mission in every sample. Re-targeted
+    // samples keep the leg durations of the nominal plan.
+    let mission_s: f64 = nominal_mission.legs.iter().map(|leg| leg.tof_s).sum();
+    let meter = FlightMeter::new(
+        input.control,
+        2.0 * mission_s * f64::from(config.num_samples),
+        RunStage::Samples { completed: 0, total: config.num_samples },
+    );
+
     let results: Vec<Result<execution::SampleOutput, MonteCarloError>> = (0..config.num_samples)
         .into_par_iter()
         .map(|i| {
-            // Check cancel before expensive nyx work
-            if let Some(ctrl) = input.control
-                && ctrl.cancel.load(std::sync::atomic::Ordering::Relaxed)
-            {
-                return Err(CoreMonteCarloError::Cancelled.into());
-            }
-            let result = run_single_sample(input, i, master_seed, &dynamics);
-            // Report progress after completion
-            if let Some(ctrl) = input.control {
-                ctrl.progress
-                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            }
+            meter.check()?;
+            let result = run_single_sample(input, i, master_seed, &dynamics, &meter);
+            meter.complete_sample();
             result
         })
         .collect();
 
-    // Post-collection cancel check: if cancel was set mid-run, return Cancelled
-    if let Some(ctrl) = input.control
-        && ctrl.cancel.load(std::sync::atomic::Ordering::Relaxed)
-    {
-        return Err(CoreMonteCarloError::Cancelled.into());
-    }
+    // Samples stopped by a cancellation are not failures of the ensemble.
+    meter.check()?;
 
     // Separate successes from failures
     let mut samples = Vec::new();
@@ -166,6 +165,11 @@ pub fn run_monte_carlo(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Mutex;
+
+    use crate::nyx_bridge::NyxBridgeError;
+    use crate::run_control::{RunControl, RunProgress};
     use rpo_core::mission::config::MissionConfig;
     use rpo_core::mission::monte_carlo::{
         DispersionConfig, MonteCarloConfig, MonteCarloMode, StateDispersion,
@@ -794,5 +798,67 @@ mod tests {
             "closed-loop MC must not compute the open-loop covariance cross-check; got: {:?}",
             report.covariance_cross_check,
         );
+    }
+
+    /// Run a 12-sample ensemble and pass every progress report and the cancel
+    /// flag to `follow`.
+    fn run_followed(
+        follow: &(dyn Fn(RunProgress, &AtomicBool) + Sync),
+    ) -> Result<rpo_core::mission::monte_carlo::MonteCarloReport, MonteCarloError> {
+        let (chief, deputy, mission, mc_config, mission_config, propagator, almanac) =
+            build_mc_test_fixtures(12, MonteCarloMode::ClosedLoop, default_state_dispersions());
+        let cancel = AtomicBool::new(false);
+        let on_progress = |progress| follow(progress, &cancel);
+        run_monte_carlo(&MonteCarloInput {
+            nominal_mission: &mission,
+            initial_chief: &chief,
+            initial_deputy: &deputy,
+            config: &mc_config,
+            mission_config: &mission_config,
+            chief_config: &SpacecraftConfig::SERVICER_500KG,
+            deputy_config: &SpacecraftConfig::SERVICER_500KG,
+            propagator: &propagator,
+            almanac: &almanac,
+            covariance_report: None,
+            control: Some(&RunControl { cancel: &cancel, on_progress: &on_progress }),
+        })
+    }
+
+    /// Progress moves within samples as well, and ends at the planned total
+    /// with every sample counted.
+    #[test]
+    #[ignore = "requires MetaAlmanac (network on first run)"]
+    fn ensemble_reports_its_flight_time() {
+        // Rounding of a sum of a few thousand steps of up to 90 s.
+        const FRACTION_TOL: f64 = 1e-9;
+        let seen = Mutex::new(Vec::new());
+        run_followed(&|progress, _| seen.lock().unwrap().push(progress)).unwrap();
+
+        let seen = seen.into_inner().unwrap();
+        assert!(seen.len() > 12 * 10, "only {} reports", seen.len());
+        assert!(seen.windows(2).all(|w| w[1].fraction >= w[0].fraction));
+        let end = seen.last().unwrap();
+        assert_eq!(end.stage, RunStage::Samples { completed: 12, total: 12 });
+        assert!((end.fraction - 1.0).abs() < FRACTION_TOL, "{end:?}");
+    }
+
+    /// A cancelled ensemble stops its running samples too, and reports the
+    /// cancellation instead of failed samples.
+    #[test]
+    #[ignore = "requires MetaAlmanac (network on first run)"]
+    fn cancelled_ensemble_stops_within_its_samples() {
+        let last = Mutex::new(0.0);
+        let result = run_followed(&|progress, cancel| {
+            *last.lock().unwrap() = progress.fraction;
+            cancel.store(true, Ordering::Relaxed);
+        });
+        assert!(
+            matches!(&result, Err(MonteCarloError::NyxBridge(e)) if matches!(**e, NyxBridgeError::Cancelled)),
+            "{:?}",
+            result.err()
+        );
+        // Less than one of the 12 samples was flown.
+        let last = last.into_inner().unwrap();
+        assert!(last < 1.0 / 12.0, "flew on to {last}");
     }
 }

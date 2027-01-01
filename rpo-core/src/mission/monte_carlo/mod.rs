@@ -90,7 +90,4 @@ pub enum MonteCarloError {
     /// ECI↔RIC frame conversion failed.
     #[error(transparent)]
     DcmFailure(#[from] DcmError),
-    /// Operation was cancelled by the caller.
-    #[error("Monte Carlo cancelled by caller")]
-    Cancelled,
 }
