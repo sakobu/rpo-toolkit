@@ -189,8 +189,9 @@ mod tests {
     #[test]
     #[ignore = "requires MetaAlmanac (network on first run)"]
     fn transfer_through_the_atmosphere_is_not_flown() {
-        // This branch dives through Earth on its way around.
-        let plan = sample_transfer(7000.0, TransferDirection::ShortWay, 1);
+        // Both one-revolution solutions the long way around pass through Earth, so
+        // the plan does so whichever of the two the solver returns.
+        let plan = sample_transfer(7000.0, TransferDirection::LongWay, 1);
         let result = validate(plan.plan.transfer.clone().unwrap(), &plan.perch_chief);
         assert!(
             matches!(result, TransferValidation::NotFlown { min_altitude_km } if min_altitude_km < 0.0),
