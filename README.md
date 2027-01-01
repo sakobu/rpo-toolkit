@@ -34,7 +34,7 @@ rpo-nyx (AGPL-3.0)  <--  rpo-cli (AGPL-3.0)
 
 ## Quick Start
 
-**Prerequisites:** Rust `1.88.0` (pinned via `rust-toolchain.toml`, edition 2024). For the WASM crate, install `wasm-pack` with `cargo install wasm-pack`.
+**Prerequisites:** Rust `1.88.0` (pinned via `rust-toolchain.toml`, edition 2024). For the WASM crate, install `wasm-pack` with `cargo +stable install wasm-pack --locked`; it needs a newer compiler than the pinned one.
 
 ```bash
 cargo build                     # build workspace
