@@ -534,7 +534,7 @@ mod tests {
         let poca = build_poca(&mission, &model);
 
         let config = ColaConfig {
-            target_distance_km: 0.1, // 100 m — above the ~40 m POCA
+            target_distance_km: 0.07, // above the ~40 m POCA, within reach of one burn
             max_dv_km_s: 0.01,       // 10 m/s budget
         };
 
@@ -545,7 +545,7 @@ mod tests {
                 assert!(skipped.is_empty(), "expected no skipped legs");
                 for m in maneuvers {
                     assert!(
-                        m.post_avoidance_poca_km >= config.target_distance_km * 0.5,
+                        m.post_avoidance_poca_km >= config.target_distance_km - 0.001,
                         "post-avoidance POCA {:.4} km too small (threshold {:.4} km)",
                         m.post_avoidance_poca_km,
                         config.target_distance_km,
@@ -671,7 +671,7 @@ mod tests {
         let poca = build_poca(&mission, &model);
 
         let config = ColaConfig {
-            target_distance_km: 0.1, // Triggers on leg 0
+            target_distance_km: 0.07, // above the ~40 m POCA, within reach of one burn
             max_dv_km_s: 0.01,
         };
 

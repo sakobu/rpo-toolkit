@@ -16,11 +16,15 @@ use crate::propagation::propagator::PropagationError;
 // Named tolerances
 // ---------------------------------------------------------------------------
 
-/// Distance-ratio convergence tolerance on POCA distance (km).
-/// 0.05 km = 50 m, well below any operational safety margin. Accounts
-/// for linearization error in the distance-ratio scaling approach where
-/// the POCA distance responds nonlinearly to Δv scaling.
-pub(super) const COLA_NEWTON_TOL_KM: f64 = 0.05;
+/// How far short of the target distance an avoidance burn may end (km).
+/// Scaling closes in on the target from below, so it needs some slack. 1 m is
+/// small next to any keep-out distance.
+pub(super) const COLA_NEWTON_TOL_KM: f64 = 0.001;
+
+/// Refinement scales toward this multiple of the target distance. Near the
+/// target the distance ratio is almost 1, and scaling by it alone runs out of
+/// iterations while a slightly larger burn would do.
+pub(super) const COLA_AIM_FACTOR: f64 = 1.05;
 
 /// Maximum Newton iterations for distance-ratio refinement.
 /// 20 iterations handles nonlinear distance response with margin.
@@ -121,9 +125,11 @@ pub enum AvoidanceError {
         /// Available budget (km/s).
         budget_km_s: f64,
     },
-    /// Newton iteration did not converge within the iteration limit.
+    /// Scaling the burn did not reach the target distance. Either it needs more
+    /// iterations or no burn at this location can reach it.
     #[error(
-        "Newton iteration did not converge after {iterations} iterations (residual: {residual_km:.6e} km)"
+        "burn still {:.1} m short of the target distance after {iterations} tries",
+        residual_km * 1000.0
     )]
     NoConvergence {
         /// Number of iterations attempted.
