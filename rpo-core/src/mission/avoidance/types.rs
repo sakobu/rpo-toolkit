@@ -9,7 +9,6 @@ use nalgebra::Vector3;
 use serde::{Deserialize, Serialize};
 
 use crate::elements::keplerian_conversions::ConversionError;
-use crate::mission::closest_approach::PocaError;
 use crate::propagation::propagator::PropagationError;
 
 // ---------------------------------------------------------------------------
@@ -48,9 +47,6 @@ pub(super) const COLA_DOMINANCE_RATIO: f64 = 2.0;
 /// Angle below which a burn location counts as already reached (rad).
 /// Wrapping accumulates O(1e-15) rad; 1e-9 rad is about a microsecond in LEO.
 pub(super) const COLA_LOCATION_TOL_RAD: f64 = 1e-9;
-
-/// Number of trajectory samples for post-avoidance POCA verification.
-pub(super) const COLA_VERIFICATION_STEPS: usize = 200;
 
 // ---------------------------------------------------------------------------
 // Public types
@@ -137,11 +133,18 @@ pub enum AvoidanceError {
         /// Final residual distance (km).
         residual_km: f64,
     },
-    /// The leg passes too close before any effective burn location comes up.
-    #[error("no burn location comes up before the pass at {first_pass_s:.0} s into the leg")]
+    /// The deputy is inside the target distance, or past the pass, before any
+    /// effective burn location comes up.
+    #[error("no burn location comes up in time for the pass at {first_pass_s:.0} s into the leg")]
     NoBurnOpportunity {
         /// Time of the first violating pass, from leg departure (s).
         first_pass_s: f64,
+    },
+    /// The leg starts inside the target distance, which no burn on it can change.
+    #[error("the leg starts {:.1} m from the chief, inside the target distance", distance_km * 1000.0)]
+    StartsTooClose {
+        /// Distance at the start of the leg (km).
+        distance_km: f64,
     },
     /// ROE geometry is too small for meaningful correction direction.
     #[error("degenerate ROE geometry: |de| = {de_mag:.6e}, |di| = {di_mag:.6e}")]
@@ -151,9 +154,6 @@ pub enum AvoidanceError {
         /// Inclination vector magnitude (dimensionless).
         di_mag: f64,
     },
-    /// Underlying POCA computation failed.
-    #[error(transparent)]
-    PocaFailure(#[from] PocaError),
     /// Underlying propagation failed.
     #[error(transparent)]
     PropagationFailure(#[from] PropagationError),

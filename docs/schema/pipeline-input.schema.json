@@ -421,7 +421,7 @@
     },
     "ColaConfig": {
       "type": "object",
-      "description": "Collision avoidance (COLA) maneuver design configuration. When a Brent-refined POCA distance falls below target_distance_km, the solver computes the minimum-fuel impulsive correction to push closest approach beyond the target.",
+      "description": "Collision avoidance (COLA) maneuver design configuration. When the closest distance on a leg, its start and end included, falls below target_distance_km, the solver computes the minimum-fuel impulsive correction to push closest approach beyond the target.",
       "required": ["target_distance_km", "max_dv_km_s"],
       "properties": {
         "target_distance_km": {

@@ -2,6 +2,7 @@
 
 pub mod avoidance;
 pub mod closest_approach;
+mod coast;
 pub mod cola_assessment;
 pub mod config;
 pub mod covariance;
@@ -19,7 +20,7 @@ pub mod waypoints;
 pub use avoidance::{
     compute_avoidance, AvoidanceError, AvoidanceManeuver, ColaConfig, CorrectionType,
 };
-pub use closest_approach::{find_closest_approaches, ClosestApproach, PocaError};
+pub use closest_approach::{find_closest_approaches, ClosestApproach};
 pub use cola_assessment::{
     assess_cola, ColaAssessment, SecondaryViolation, SkippedLeg,
 };

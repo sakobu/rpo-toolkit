@@ -44,18 +44,13 @@
 use serde::{Deserialize, Serialize};
 
 use crate::elements::gve::apply_maneuver;
-use crate::mission::avoidance::{compute_avoidance, AvoidanceManeuver, ColaConfig};
+use crate::mission::avoidance::{
+    compute_avoidance, AvoidanceError, AvoidanceManeuver, ColaConfig,
+};
 use crate::mission::closest_approach::{find_closest_approaches, ClosestApproach};
 use crate::mission::types::{ManeuverLeg, WaypointMission};
 use crate::propagation::propagator::PropagationModel;
-
-// ---------------------------------------------------------------------------
-// Named tolerances
-// ---------------------------------------------------------------------------
-
-/// Trajectory samples for downstream POCA verification.
-/// Matches `COLA_VERIFICATION_STEPS` in `avoidance.rs`.
-const COLA_ASSESSMENT_VERIFICATION_STEPS: usize = 200;
+use crate::types::DepartureState;
 
 // ---------------------------------------------------------------------------
 // Public types
@@ -81,13 +76,14 @@ pub struct SecondaryViolation {
 /// A leg where COLA was attempted but failed.
 ///
 /// Uses a string error message rather than the full `AvoidanceError` enum,
-/// since the error chain (`PocaError`, `PropagationError`, `ConversionError`)
+/// since the error chain (`PropagationError`, `ConversionError`)
 /// does not derive `Serialize`/`Deserialize`.
 #[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
 #[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SkippedLeg {
-    /// Index of the leg with the unaddressed POCA violation.
+    /// Index of the leg with the unaddressed POCA violation. The first leg can
+    /// appear twice, once for its start and once for a later pass.
     pub leg_index: usize,
     /// Human-readable description of why COLA failed for this leg.
     pub error_message: String,
@@ -136,6 +132,10 @@ pub enum ColaAssessment {
 /// violate the threshold, then cascades each maneuver's perturbation through
 /// all remaining legs to detect secondary conjunctions.
 ///
+/// A leg that ends too close is treated like any other pass. A point between two
+/// legs belongs to the earlier one, because only a burn before it can change it.
+/// A mission that starts too close is reported as skipped.
+///
 /// # Arguments
 /// * `mission` — Planned waypoint mission with legs and trajectories
 /// * `poca` — Per-leg closest-approach data (outer = legs, inner = POCAs)
@@ -152,26 +152,31 @@ pub fn assess_cola(
     propagator: &PropagationModel,
     config: &ColaConfig,
 ) -> ColaAssessment {
-    // 1. Find legs with POCA violations
-    let violations: Vec<(usize, &ClosestApproach)> = poca
-        .iter()
-        .enumerate()
-        .filter_map(|(i, leg_pocas)| {
-            ClosestApproach::nearest(leg_pocas)
-                .filter(|p| p.distance_km < config.target_distance_km)
-                .map(|p| (i, p))
-        })
-        .collect();
-
-    if violations.is_empty() {
-        return ColaAssessment::Nominal;
-    }
-
-    // 2. Compute avoidance for each violation
+    let too_close = |p: &&ClosestApproach| p.distance_km < config.target_distance_km;
     let mut maneuvers = Vec::new();
     let mut skipped = Vec::new();
 
-    for &(i, closest) in &violations {
+    for (i, leg_pocas) in poca.iter().enumerate() {
+        // A leg starts where the one before it ended, so that point belongs to
+        // the earlier leg, which can still change it. Nothing comes before the
+        // start of the mission.
+        let at_start = leg_pocas.iter().filter(too_close).find(|p| p.is_at_leg_start());
+        if let (0, Some(start)) = (i, at_start) {
+            skipped.push(SkippedLeg {
+                leg_index: i,
+                error_message: AvoidanceError::StartsTooClose { distance_km: start.distance_km }
+                    .to_string(),
+            });
+        }
+
+        let Some(closest) = leg_pocas
+            .iter()
+            .filter(too_close)
+            .filter(|p| !p.is_at_leg_start())
+            .min_by(|a, b| a.distance_km.total_cmp(&b.distance_km))
+        else {
+            continue;
+        };
         let leg = &mission.legs[i];
         match compute_avoidance(
             closest,
@@ -195,6 +200,10 @@ pub fn assess_cola(
         }
     }
 
+    if maneuvers.is_empty() && skipped.is_empty() {
+        return ColaAssessment::Nominal;
+    }
+
     if maneuvers.is_empty() {
         return ColaAssessment::Avoidance {
             maneuvers: Vec::new(),
@@ -202,7 +211,7 @@ pub fn assess_cola(
         };
     }
 
-    // 3. Multi-leg post-avoidance verification
+    // Multi-leg post-avoidance verification
     let mut secondary_violations = Vec::new();
     for m in &maneuvers {
         let secondaries =
@@ -231,7 +240,7 @@ pub fn assess_cola(
 /// For each downstream leg M after the COLA leg N:
 /// 1. Apply leg M's departure Δv to the perturbed ROE at M's boundary
 /// 2. Propagate through M's coast arc
-/// 3. Run POCA refinement on the perturbed trajectory
+/// 3. Find the closest approaches of the perturbed coast, its end included
 /// 4. Apply leg M's arrival Δv to cascade the perturbation to M+1
 ///
 /// The chief orbit is unaffected (COLA only changes the deputy), so all
@@ -270,38 +279,35 @@ fn verify_downstream(
             break;
         };
 
-        // Propagate through downstream leg's coast
-        let Ok(traj) = propagator.propagate_with_steps(
-            &post_departure,
-            &downstream_leg.departure_chief_mean,
-            downstream_leg.departure_maneuver.epoch,
-            downstream_leg.tof_s,
-            COLA_ASSESSMENT_VERIFICATION_STEPS,
-        ) else {
+        let departure = DepartureState {
+            roe: post_departure,
+            ..downstream_leg.coast_departure()
+        };
+        let Ok(pocas) =
+            find_closest_approaches(&departure, downstream_leg.tof_s, propagator, downstream_index)
+        else {
             break;
         };
-
-        // Check POCA on the perturbed trajectory
-        if let Ok(pocas) = find_closest_approaches(
-            &traj,
-            &downstream_leg.departure_chief_mean,
-            downstream_leg.departure_maneuver.epoch,
-            propagator,
-            &post_departure,
-            downstream_index,
-        ) {
-            if let Some(closest) = ClosestApproach::nearest(&pocas) {
-                if closest.distance_km < config.target_distance_km {
-                    violations.push(SecondaryViolation {
-                        original_leg_index: leg_index,
-                        violated_leg_index: downstream_index,
-                        poca: closest.clone(),
-                    });
-                }
-            }
+        // The start is the end of the leg before, which was checked there.
+        let closest = pocas
+            .iter()
+            .filter(|p| !p.is_at_leg_start())
+            .min_by(|a, b| a.distance_km.total_cmp(&b.distance_km))
+            .filter(|p| p.distance_km < config.target_distance_km);
+        if let Some(closest) = closest {
+            violations.push(SecondaryViolation {
+                original_leg_index: leg_index,
+                violated_leg_index: downstream_index,
+                poca: closest.clone(),
+            });
         }
 
-        let Some(state_at_end) = traj.last() else {
+        let Ok(state_at_end) = propagator.propagate(
+            &departure.roe,
+            &departure.chief,
+            departure.epoch,
+            downstream_leg.tof_s,
+        ) else {
             break;
         };
 
@@ -379,6 +385,10 @@ mod tests {
     use crate::types::{MeanElements, QuasiNonsingularROE};
     use hifitime::Epoch;
     use nalgebra::Vector3;
+
+    /// Slack of a cleared distance: burns may end 1 m short of the target, and a
+    /// scan of 5000 points per leg is off by far less.
+    const BURN_TOL_KM: f64 = 0.0015;
 
     /// Number of trajectory steps for test legs.
     const TEST_STEPS: usize = 200;
@@ -465,15 +475,7 @@ mod tests {
             .iter()
             .enumerate()
             .map(|(i, leg)| {
-                find_closest_approaches(
-                    &leg.trajectory,
-                    &leg.departure_chief_mean,
-                    leg.departure_maneuver.epoch,
-                    propagator,
-                    &leg.post_departure_roe,
-                    i,
-                )
-                .unwrap_or_default()
+                find_closest_approaches(&leg.coast_departure(), leg.tof_s, propagator, i).unwrap()
             })
             .collect()
     }
@@ -696,6 +698,164 @@ mod tests {
                 }
             }
         }
+    }
+
+    // -----------------------------------------------------------------------
+    // Closest points at the ends of a leg
+    // -----------------------------------------------------------------------
+
+    /// Chain coasts over the given times (periods) along one free path.
+    fn chained_coasts(roe: &QuasiNonsingularROE, tofs_periods: &[f64]) -> WaypointMission {
+        let model = PropagationModel::J2Stm;
+        let mut roe = *roe;
+        let mut chief = damico_table21_chief();
+        let mut epoch = Epoch::from_gregorian_utc(2024, 1, 1, 0, 0, 0, 0);
+        let mut legs = Vec::new();
+        for &tof_periods in tofs_periods {
+            let mut leg = build_free_coast_leg(&roe, &chief, epoch, tof_periods, &model);
+            let end = model.propagate(&roe, &chief, epoch, leg.tof_s).unwrap();
+            leg.arrival_chief_mean = end.chief_mean;
+            roe = end.roe;
+            chief = end.chief_mean;
+            epoch = end.epoch;
+            legs.push(leg);
+        }
+        WaypointMission {
+            total_dv_km_s: 0.0,
+            total_duration_s: legs.iter().map(|l| l.tof_s).sum(),
+            legs,
+            safety: None,
+            covariance: None,
+            eclipse: None,
+        }
+    }
+
+    /// Smallest distance after a burn, from a dense sampling of the rest of the
+    /// leg with its end included.
+    fn sampled_after_burn_km(m: &AvoidanceManeuver, leg: &ManeuverLeg) -> f64 {
+        let model = PropagationModel::J2Stm;
+        let burn_s = (m.epoch - leg.departure_maneuver.epoch).to_seconds();
+        let start = leg.coast_departure();
+        let at_burn = model.propagate(&start.roe, &start.chief, start.epoch, burn_s).unwrap();
+        let roe = apply_maneuver(&at_burn.roe, &m.dv_ric_km_s, &at_burn.chief_mean).unwrap();
+        model
+            .propagate_with_steps(&roe, &at_burn.chief_mean, m.epoch, leg.tof_s - burn_s, 5000)
+            .unwrap()
+            .iter()
+            .map(|s| s.ric.position_ric_km.norm())
+            .fold(f64::INFINITY, f64::min)
+    }
+
+    /// Drift toward the chief with a small e/i oscillation, which gives the burn
+    /// something to work on.
+    fn approaching_roe(distance_km: f64) -> QuasiNonsingularROE {
+        let a_km = damico_table21_chief().a_km;
+        QuasiNonsingularROE {
+            da: 0.02 / a_km,
+            dlambda: distance_km / a_km,
+            dex: 0.02 / a_km,
+            dey: 0.03 / a_km,
+            dix: 0.01 / a_km,
+            diy: 0.03 / a_km,
+        }
+    }
+
+    /// Legs of many lengths, so that some are closest at their end. Each burn
+    /// has to clear the whole rest of its leg.
+    #[test]
+    fn clears_legs_that_end_too_close() {
+        let model = PropagationModel::J2Stm;
+        let config = ColaConfig { target_distance_km: 0.15, max_dv_km_s: 0.01 };
+        let (mut at_end, mut cleared) = (0, 0);
+        for step in 0..30 {
+            let tof_periods = 0.6 + f64::from(step) * 0.05;
+            let mission = chained_coasts(&approaching_roe(0.4), &[tof_periods]);
+            let poca = build_poca(&mission, &model);
+            let leg = &mission.legs[0];
+            let nearest = ClosestApproach::nearest(&poca[0]).unwrap();
+            if nearest.distance_km >= config.target_distance_km
+                || nearest.elapsed_s < leg.tof_s - 1.0
+            {
+                continue;
+            }
+            at_end += 1;
+            let decision = assess_cola(&mission, &poca, &model, &config);
+            let ColaAssessment::Avoidance { maneuvers, skipped } = decision else {
+                panic!("{tof_periods} periods: expected avoidance, got {decision:?}");
+            };
+            assert_eq!(maneuvers.len() + skipped.len(), 1, "{tof_periods} periods");
+            for m in &maneuvers {
+                cleared += 1;
+                let sampled_km = sampled_after_burn_km(m, leg);
+                assert!(
+                    sampled_km >= config.target_distance_km - BURN_TOL_KM,
+                    "{tof_periods} periods: comes to {sampled_km} km after the burn"
+                );
+                assert!(
+                    (sampled_km - m.post_avoidance_poca_km).abs() < BURN_TOL_KM,
+                    "{tof_periods} periods: reports {} km, sampled {sampled_km} km",
+                    m.post_avoidance_poca_km,
+                );
+            }
+        }
+        assert!(at_end > 3 && cleared > 0, "{at_end} end too close, {cleared} cleared");
+    }
+
+    /// A point between two legs is handled once, by the leg before it.
+    #[test]
+    fn point_between_legs_belongs_to_the_earlier_leg() {
+        let model = PropagationModel::J2Stm;
+        let config = ColaConfig { target_distance_km: 0.3, max_dv_km_s: 0.01 };
+        let mut mission = chained_coasts(&approaching_roe(0.4), &[0.8, 0.1]);
+        // The burn between the legs turns the approach around.
+        let end = model
+            .propagate(
+                &mission.legs[0].post_departure_roe,
+                &mission.legs[0].departure_chief_mean,
+                mission.legs[0].departure_maneuver.epoch,
+                mission.legs[0].tof_s,
+            )
+            .unwrap();
+        let turn_km_s = -2.0 * end.ric.velocity_ric_km_s;
+        mission.legs[1].departure_maneuver.dv_ric_km_s = turn_km_s;
+        mission.legs[1].post_departure_roe =
+            apply_maneuver(&end.roe, &turn_km_s, &end.chief_mean).unwrap();
+        let poca = build_poca(&mission, &model);
+        assert!(poca[1][0].is_at_leg_start() && poca[1][0].distance_km < 0.3, "{:?}", poca[1]);
+
+        let (maneuvers, skipped) = match assess_cola(&mission, &poca, &model, &config) {
+            ColaAssessment::Avoidance { maneuvers, skipped }
+            | ColaAssessment::SecondaryConjunction { maneuvers, skipped, .. } => {
+                (maneuvers, skipped)
+            }
+            ColaAssessment::Nominal => panic!("leg 1 ends too close"),
+        };
+        assert!(maneuvers.iter().all(|m| m.leg_index == 0));
+        assert!(skipped.iter().all(|s| s.leg_index == 0));
+        assert_eq!(maneuvers.len() + skipped.len(), 1);
+    }
+
+    /// Nothing can change where the mission starts, and it must not read as safe.
+    #[test]
+    fn mission_that_starts_too_close_is_skipped() {
+        let model = PropagationModel::J2Stm;
+        let a_km = damico_table21_chief().a_km;
+        let receding = QuasiNonsingularROE {
+            da: -0.05 / a_km,
+            dlambda: 0.2 / a_km,
+            ..QuasiNonsingularROE::default()
+        };
+        let mission = chained_coasts(&receding, &[0.3]);
+        let poca = build_poca(&mission, &model);
+        let config = ColaConfig { target_distance_km: 0.3, max_dv_km_s: 0.01 };
+        let ColaAssessment::Avoidance { maneuvers, skipped } =
+            assess_cola(&mission, &poca, &model, &config)
+        else {
+            panic!("expected a skipped leg");
+        };
+        assert!(maneuvers.is_empty());
+        assert_eq!(skipped.len(), 1);
+        assert!(skipped[0].error_message.contains("starts"), "{}", skipped[0].error_message);
     }
 
     // -----------------------------------------------------------------------

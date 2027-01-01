@@ -28,7 +28,7 @@ use rpo_core::test_helpers::{
     propagate_test_trajectory_at, rk4_j2_propagate, test_drag_config, test_epoch,
     DMF_RATE_NONZERO_LOWER_BOUND, DMF_RATE_UPPER_BOUND,
 };
-use rpo_core::types::{MeanElements, QuasiNonsingularROE, SpacecraftConfig, StateVector};
+use rpo_core::types::{DepartureState, MeanElements, QuasiNonsingularROE, SpacecraftConfig, StateVector};
 
 use rpo_core::propagation::lambert::solve_lambert;
 use rpo_nyx::nyx_bridge;
@@ -982,7 +982,8 @@ fn poca_refined_leq_grid_sampled_sweep() {
             .map(|s| s.ric.position_ric_km.norm())
             .fold(f64::INFINITY, f64::min);
 
-        let pocas = find_closest_approaches(&traj, chief, epoch, &PropagationModel::J2Stm, roe, 0)
+        let departure = DepartureState { roe: *roe, chief: *chief, epoch };
+        let pocas = find_closest_approaches(&departure, period_s, &PropagationModel::J2Stm, 0)
             .unwrap_or_else(|e| panic!("{label}: POCA failed: {e}"));
 
         if pocas.is_empty() {

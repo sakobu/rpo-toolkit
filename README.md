@@ -1,6 +1,6 @@
 # RPO Toolkit
 
-RPO Toolkit is a paper-traceable implementation of spacecraft rendezvous and proximity-operations mission design in Rust. Every algorithm — quasi-nonsingular ROE, J2 and DMF-drag analytical STMs, e/i-separation passive safety, null-space-projected formation design, Brent-refined closest-approach — cites its source equation (Koenig 2017, D'Amico 2010, Meeus) and is validated against nyx-space full-physics propagation to the meter.
+RPO Toolkit is a paper-traceable implementation of spacecraft rendezvous and proximity-operations mission design in Rust. Every algorithm — quasi-nonsingular ROE, J2 and DMF-drag analytical STMs, e/i-separation passive safety, null-space-projected formation design, closest approach — cites its source equation (Koenig 2017, D'Amico 2010, Meeus) and is validated against nyx-space full-physics propagation to the meter.
 
 The workspace is split into two engines: a microsecond, browser-deployable analytical core (MIT/Apache) and a full-physics numerical engine (AGPL, via nyx-space) for drag extraction, validation, and Monte Carlo. The same mission designer that plans a formation in a browser tab runs Monte Carlo on a server.
 
@@ -163,10 +163,10 @@ Analytical engine benchmarks (x86-64 cloud VM, single core, `cargo bench -p rpo-
 | `roe_to_ric`              | 0.78 us | ROE -> RIC through both spacecraft states    |
 | `propagate_j2_drag_stm`   | 1.4 us  | J2+drag propagation (1 orbit)                |
 | `classify_separation`     | 2.0 us  | ECI -> mean elements -> ROE -> classify      |
-| `find_closest_approaches` | 74 us   | Brent-refined POCA (1 leg)                   |
+| `find_closest_approaches` | 451 us  | all closest points, ends included (1 leg)    |
 | `solve_leg`               | 285 us  | Newton-Raphson dv targeting (1 leg)          |
 | `plan_waypoint_mission`   | 1.2 ms  | full 2-waypoint mission plan (incl. eclipse) |
-| `assess_cola`             | 7.7 ms  | COLA assessment (2-leg mission)              |
+| `assess_cola`             | 8.8 ms  | COLA assessment (2-leg mission)              |
 
 Full benchmark suite (component conversions, intermediate eclipse stages, free-drift, etc.) runs via `cargo bench -p rpo-core`; Criterion HTML reports land in `target/criterion/`.
 
@@ -306,7 +306,7 @@ cargo clippy --workspace -- -D warnings   # lint (pedantic)
 - **Izzo** -- "Revisiting Lambert's Problem" ([PDF](docs/references/Izzo.pdf)), _Celestial Mechanics and Dynamical Astronomy_ 121.1:1-15, 2015. In-tree Izzo Lambert solver: Lancaster-Blanchard time-of-flight, Householder iteration, multi-revolution branches.
 - **Brouwer** -- "Solution of the Problem of Artificial Satellite Theory Without Drag" ([PDF](docs/references/Brouwer1959_AJ_ArtificialSatelliteTheoryWithoutDrag.pdf)), _The Astronomical Journal_ 64, No. 1274, 1959. Mean elements from osculating ones: short-period J2 terms, `rpo-core/src/elements/mean_osculating.rs`.
 - **Meeus** -- _Astronomical Algorithms_, 2nd ed. Sun/Moon ephemeris, eclipse geometry.
-- **Brent** -- _Algorithms for Minimization without Derivatives_, 1973. Root-bracketing for closest-approach refinement.
+- **Brent** -- _Algorithms for Minimization without Derivatives_, 1973. Golden-section search for closest distances.
 
 Every module traces to specific equations in these papers; see inline doc-comments for mappings.
 

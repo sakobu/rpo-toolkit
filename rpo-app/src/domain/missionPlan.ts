@@ -94,42 +94,20 @@ export type ClosestPoint = {
   legIndex: number;
 };
 
-/// Closest point of the planned trajectory to the chief. The refined approaches
-/// only cover interior minima, so a leg that is closest at one of its ends is
-/// found by the sampled minimum instead. Take whichever is nearer.
-export function closestPoint(
-  mission: WaypointMission,
-  safety: SafetyAnalysis,
-): ClosestPoint | null {
-  const sampled = mission.safety?.operational;
-  const candidates: ClosestPoint[] = [
-    ...(sampled
-      ? [
-          {
-            distance_km: sampled.min_distance_3d_km,
-            position_ric_km: sampled.min_3d_ric_position_km,
-            legIndex: sampled.min_3d_leg_index,
-          },
-        ]
-      : []),
-    ...(safety.poca ?? []).flat().map((p) => ({
-      distance_km: p.distance_km,
-      position_ric_km: p.position_ric_km,
-      legIndex: p.leg_index,
-    })),
-  ];
-  return candidates.reduce<ClosestPoint | null>(
-    (best, c) => (best === null || c.distance_km < best.distance_km ? c : best),
-    null,
-  );
+/// Closest point of the planned path to the chief.
+export function closestPoint({ safety }: WaypointMission): ClosestPoint | null {
+  if (!safety) return null;
+  const { operational } = safety;
+  return {
+    distance_km: operational.min_distance_3d_km,
+    position_ric_km: operational.min_3d_ric_position_km,
+    legIndex: operational.min_3d_leg_index,
+  };
 }
 
 /// Closest the deputy would come if any one departure burn failed to fire.
-export function minAbortDistanceKm(safety: SafetyAnalysis): number | null {
-  const distances = [
-    ...(safety.free_drift ?? []).map((d) => d.safety.operational.min_distance_3d_km),
-    ...(safety.free_drift_poca ?? []).flat().map((p) => p.distance_km),
-  ];
+export function minAbortDistanceKm({ free_drift }: SafetyAnalysis): number | null {
+  const distances = (free_drift ?? []).map((d) => d.safety.operational.min_distance_3d_km);
   return distances.length > 0 ? Math.min(...distances) : null;
 }
 
@@ -148,7 +126,7 @@ export function assessPlan(
   safety: SafetyAnalysis,
   config: SafetyConfig,
 ): SafetyVerdict {
-  const closest = closestPoint(mission, safety);
+  const closest = closestPoint(mission);
   const minEiKm = mission.safety?.passive.min_ei_separation_km ?? null;
   return {
     closest,

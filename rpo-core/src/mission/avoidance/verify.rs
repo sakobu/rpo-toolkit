@@ -5,98 +5,49 @@
 //! trajectory and finding the minimum distance. This closes the loop on
 //! linearization error in the distance-ratio scaling.
 
-use hifitime::{Duration, Epoch};
 use nalgebra::Vector3;
 
 use crate::elements::gve::apply_maneuver;
-use crate::mission::closest_approach::find_closest_approaches;
-use crate::propagation::propagator::{PropagatedState, PropagationModel};
-use crate::types::{MeanElements, QuasiNonsingularROE};
+use crate::mission::coast::Coast;
+use crate::types::DepartureState;
 
-use super::types::{AvoidanceError, COLA_VERIFICATION_STEPS};
+use super::types::AvoidanceError;
 
-/// Verify post-avoidance POCA distance by re-propagation.
+/// Closest distance on the rest of the leg after an avoidance burn (km).
 ///
-/// Covers the path after the burn only. The caller picks a burn that comes
-/// before the first pass it has to prevent.
-///
-/// Propagates to the burn, applies the maneuver, then propagates the remainder of the leg and
-/// finds the minimum distance via Brent refinement. Falls back to
-/// grid-based minimum if Brent fails.
+/// Covers the whole path from the burn to the end of the leg, both included. The
+/// caller picks a burn that comes before the first pass it has to prevent.
 ///
 /// # Arguments
-///
-/// * `roe` — Deputy ROE state at leg departure (post-departure-burn).
-/// * `chief_mean` — Chief mean elements at leg departure.
-/// * `departure_epoch` — Epoch of leg departure.
-/// * `tof_s` — Time of flight for the leg (seconds).
-/// * `dv_ric` — Avoidance delta-v in RIC frame (km/s).
-/// * `burn_elapsed_s` — Burn time from leg departure (seconds).
-/// * `model` — Propagation model for trajectory generation.
+/// * `leg`: coast the burn interrupts
+/// * `dv_ric_km_s`: avoidance delta-v in RIC frame (km/s)
+/// * `burn_elapsed_s`: burn time from leg departure (seconds)
 ///
 /// # Invariants
-///
-/// - `tof_s > 0`
-/// - `chief_mean.a_km > 0` (required for mean motion computation)
-/// - `0 <= burn_elapsed_s < tof_s`
+/// - `0 <= burn_elapsed_s <= leg.duration_s`
 ///
 /// # Errors
-///
-/// Returns [`AvoidanceError`] if propagation or POCA computation fails.
+/// Returns [`AvoidanceError`] if propagation or the burn fails.
 pub(super) fn verify_avoidance(
-    roe: &QuasiNonsingularROE,
-    chief_mean: &MeanElements,
-    departure_epoch: Epoch,
-    tof_s: f64,
-    dv_ric: &Vector3<f64>,
+    leg: &Coast,
+    dv_ric_km_s: &Vector3<f64>,
     burn_elapsed_s: f64,
-    model: &PropagationModel,
 ) -> Result<f64, AvoidanceError> {
-    // Propagate ROE from departure to burn time using the selected model
-    let state_at_burn = model.propagate(roe, chief_mean, departure_epoch, burn_elapsed_s)?;
-
-    let chief_at_burn = state_at_burn.chief_mean;
-    let post_burn_roe = apply_maneuver(&state_at_burn.roe, dv_ric, &chief_at_burn)?;
-
-    // Propagate post-burn
-    let remaining_tof = tof_s - burn_elapsed_s;
-    let burn_epoch = departure_epoch + Duration::from_seconds(burn_elapsed_s);
-
-    let post_traj = model.propagate_with_steps(
-        &post_burn_roe,
-        &chief_at_burn,
-        burn_epoch,
-        remaining_tof,
-        COLA_VERIFICATION_STEPS,
-    )?;
-
-    // Try refined POCA
-    match find_closest_approaches(&post_traj, &chief_at_burn, burn_epoch, model, &post_burn_roe, 0)
-    {
-        Ok(pocas) if !pocas.is_empty() => {
-            let min_dist = pocas
-                .iter()
-                .map(|p| p.distance_km)
-                .fold(f64::INFINITY, f64::min);
-            Ok(min_dist)
-        }
-        _ => {
-            // Fallback: grid minimum from trajectory
-            let min_dist = min_grid_distance(&post_traj);
-            Ok(min_dist)
-        }
-    }
-}
-
-/// Find the minimum RIC position norm across a trajectory (grid-based fallback).
-///
-/// Used when Brent POCA refinement fails or returns no candidates.
-/// Returns `f64::INFINITY` for an empty trajectory.
-fn min_grid_distance(trajectory: &[PropagatedState]) -> f64 {
-    trajectory
+    let at_burn = leg.state_at(burn_elapsed_s)?;
+    let after_burn = Coast {
+        departure: DepartureState {
+            roe: apply_maneuver(&at_burn.roe, dv_ric_km_s, &at_burn.chief_mean)?,
+            chief: at_burn.chief_mean,
+            epoch: at_burn.epoch,
+        },
+        duration_s: leg.duration_s - burn_elapsed_s,
+        propagator: leg.propagator,
+    };
+    Ok(after_burn
+        .distance_minima()?
         .iter()
-        .map(|s| s.ric.position_ric_km.norm())
-        .fold(f64::INFINITY, f64::min)
+        .map(|m| m.distance_km)
+        .fold(f64::INFINITY, f64::min))
 }
 
 #[cfg(test)]
@@ -111,6 +62,7 @@ mod tests {
     use crate::mission::avoidance::solve::solve_inplane_eccentricity_only;
     use crate::mission::closest_approach::ClosestApproach;
     use crate::test_helpers::{damico_table21_chief, damico_table21_case1_roe, test_epoch};
+    use crate::propagation::propagator::PropagationModel;
     use crate::types::QuasiNonsingularROE;
 
     /// Near-circular sizing against the exact burn (dimensionless). The sizing

@@ -21,21 +21,18 @@ const CORRECTION_LABELS: Record<CorrectionType, string> = {
 const legList = (indexes: readonly number[]): string =>
   `${indexes.length === 1 ? 'Leg' : 'Legs'} ${indexes.map((i) => i + 1).join(', ')}`;
 
-// The engine refines minima that fall inside a leg. A violation at a waypoint or
-// at the start is not one of those, so no burn is ever offered for it.
-const legsViolatedAtEnd = (
+// Moving the waypoint is then an alternative to a burn.
+const legsClosestAtEnd = (
   approaches: readonly (LegApproach | null)[],
   keepOutKm: number,
 ): number[] => approaches.flatMap((a, i) => (a?.atLegEnd && a.distanceKm < keepOutKm ? [i] : []));
 
 type Headline = { text: string; level?: Level };
 
-function toHeadline(avoidance: Props['avoidance'], uncovered: readonly number[]): Headline {
+function toHeadline(avoidance: Props['avoidance']): Headline {
   if (avoidance.status === 'err') return { text: 'unavailable', level: 'warn' };
   const { assessment } = avoidance.value;
-  if (assessment.status === 'nominal') {
-    return uncovered.length > 0 ? { text: 'Move waypoint', level: 'fail' } : { text: 'Not needed' };
-  }
+  if (assessment.status === 'nominal') return { text: 'Not needed' };
   const burns = avoidanceManeuvers(assessment);
   return burns.length === 0
     ? { text: 'No usable burn', level: 'fail' }
@@ -46,8 +43,8 @@ function toHeadline(avoidance: Props['avoidance'], uncovered: readonly number[])
 }
 
 export function AvoidanceSection({ avoidance, approaches, keepOutKm }: Props) {
-  const uncovered = legsViolatedAtEnd(approaches, keepOutKm);
-  const { text, level } = toHeadline(avoidance, uncovered);
+  const atEnd = legsClosestAtEnd(approaches, keepOutKm);
+  const { text, level } = toHeadline(avoidance);
   return (
     <AnalysisSection title="Avoidance burn" headline={text} level={level}>
       {avoidance.status === 'ok' ? (
@@ -64,9 +61,9 @@ export function AvoidanceSection({ avoidance, approaches, keepOutKm }: Props) {
       ) : (
         <Note>{avoidance.message}</Note>
       )}
-      {uncovered.length > 0 ? (
+      {atEnd.length > 0 ? (
         <Note>
-          {`${legList(uncovered)}: closest at an end of the leg, where the engine does not design a burn. Move the waypoint or the start.`}
+          {`${legList(atEnd)}: closest at the start or end of the leg. Moving that waypoint or the start also fixes it, without a burn.`}
         </Note>
       ) : null}
     </AnalysisSection>
@@ -99,7 +96,7 @@ function AvoidanceInputs({ targetKm, budgetKmS }: { targetKm: number; budgetKmS:
 
 function Assessment({ assessment, targetKm }: { assessment: ColaAssessment; targetKm: number }) {
   if (assessment.status === 'nominal') {
-    return <Note>No mid-leg pass comes closer than {formatDistanceKm(targetKm)}.</Note>;
+    return <Note>No leg comes closer than {formatDistanceKm(targetKm)}.</Note>;
   }
   const secondary =
     assessment.status === 'secondary_conjunction' ? assessment.secondary_violations : [];
@@ -114,7 +111,7 @@ function Assessment({ assessment, targetKm }: { assessment: ColaAssessment; targ
         </Problem>
       ))}
       {assessment.skipped.map((s) => (
-        <Problem key={s.leg_index}>
+        <Problem key={`${s.leg_index}-${s.error_message}`}>
           {`No burn for leg ${s.leg_index + 1}: ${s.error_message}`}
         </Problem>
       ))}
