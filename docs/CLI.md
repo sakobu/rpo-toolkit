@@ -42,7 +42,7 @@ Free-drift (abort-case) analysis and closest-approach refinement (Brent's method
 
 **COLA auto-compute:** When `config.safety` is present and any POCA violates `min_distance_3d_km`, collision avoidance maneuvers are automatically computed using the safety threshold as the target distance and a default budget of 10 m/s. The `--cola-threshold` and `--cola-budget` flags override this auto-derived config. Post-avoidance multi-leg verification detects secondary conjunctions (where an avoidance maneuver on one leg creates a new violation on a downstream leg). Legs where COLA fails (budget exceeded, degenerate geometry) are reported as skipped.
 
-**Formation design:** When `--auto-enrich` is set, the pipeline computes an enrichment suggestion (safe e/i vectors per D'Amico Eq. 2.22) and applies it to the perch ROE before waypoint targeting. Per-waypoint enrichment advisory and per-leg transit e/i separation profiles are computed and displayed alongside the standard mission output. The API equivalent returns both baseline and enriched plans for instant toggling.
+**Formation design:** When `--auto-enrich` is set, the pipeline computes an enrichment suggestion (safe e/i vectors per D'Amico Eq. 2.22) and applies it to the perch ROE before waypoint targeting. Per-waypoint enrichment advisory and per-leg transit e/i separation profiles are computed and displayed alongside the standard mission output.
 
 ```bash
 cargo run -p rpo-cli -- mission -i examples/mission.json
@@ -135,7 +135,7 @@ cargo run -p rpo-cli -- convert -i examples/convert.json --to mean
 
 Propagate ROE state via J2 or J2+drag STM.
 
-Input: `{ roe: ROE, chief_mean: MeanElements, epoch: string, dt_s: number, propagator?: "j2" }`
+Input: `{ roe: ROE, chief_mean: MeanElements, epoch: string, dt_s: number, propagator?: "j2" | { "j2_drag": { "drag": DragConfig } } }`
 
 ```bash
 cargo run -p rpo-cli -- propagate -i examples/propagate.json
@@ -173,7 +173,7 @@ cargo run -p rpo-cli -- eclipse -i examples/mission.json
 
 ## Input Format
 
-All porcelain commands accept a `PipelineInput` JSON file. This is the same type used by the WebSocket API (`MissionDefinition`). See `docs/schema/pipeline-input.schema.json` for the full JSON Schema.
+All porcelain commands accept a `PipelineInput` JSON file. See the [JSON Schema](schema/pipeline-input.schema.json) for every field. The `config.targeting`, `config.tof`, `config.safety`, `lambert_config` and `proximity` blocks are optional, but a block that is given must have all its fields.
 
 Example files in `examples/`:
 
@@ -217,9 +217,11 @@ The `chief_config` and `deputy_config` fields accept a named preset or custom pr
 | `cubesat_6u`     | 12 kg  | 0.06 m2   | 2.2 | 0.06 m2  | 1.5 |
 | `servicer_500kg` | 500 kg | 1.0 m2    | 2.2 | 1.0 m2   | 1.5 |
 
-These configs are required for `validate`, `mc`, and `--auto-drag`. If omitted, `validate` defaults to `servicer_500kg`; `mc` and drag extraction return an error.
+`mc` returns an error if either one is missing. `validate` uses `servicer_500kg` for a missing one, also with `--auto-drag`.
 
 ## Shell Completions
+
+Supported shells: `bash`, `zsh`, `fish`, `elvish`, `powershell`.
 
 ```bash
 cargo run -p rpo-cli -- completions bash > /usr/local/etc/bash_completion.d/rpo-cli

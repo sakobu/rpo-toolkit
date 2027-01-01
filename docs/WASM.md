@@ -1,6 +1,6 @@
 # RPO WASM Engine
 
-The `rpo-wasm` crate provides WebAssembly bindings for the RPO analytical engine. It exposes 22 functions to JavaScript, covering classification, Lambert transfer (in-tree Izzo solver), waypoint mission planning, safety analysis, covariance propagation, eclipse computation, formation design enrichment, and state queries. All functions run entirely in the browser with no server round-trip. TypeScript definitions are auto-generated via `tsify-next`.
+The `rpo-wasm` crate provides WebAssembly bindings for the RPO analytical engine. It covers classification, Lambert transfer (in-tree Izzo solver), waypoint mission planning, safety analysis, covariance propagation, eclipse computation, formation design enrichment, state queries, orbital elements and frame conversions. All functions run entirely in the browser with no server round-trip. TypeScript definitions are auto-generated via `tsify-next`.
 
 ## Build
 
@@ -36,29 +36,9 @@ await init();
 ```
 Browser (rpo-wasm)                          Server (rpo-api)
 -------------------------------             -------------------------
-classify_separation()                       extract_drag()      <- nyx full-physics
-solve_lambert()                             validate()          <- nyx validation
-solve_lambert_with_config()                 run_mc()            <- nyx Monte Carlo
-solve_lambert_branches()
-compute_transfer_with_enrichment()
-plan_waypoint_mission()
-execute_mission_from_transfer()
-replan_from_transfer()
-compute_mission_covariance()
-compute_free_drift_analysis()
-compute_poca_analysis()
-compute_transit_safety()
-resample_leg_trajectory()
-compute_safety_analysis()
-assess_cola()
-compute_avoidance()
-compute_transfer_eclipse()
-compute_mission_eclipse()
-get_mission_state_at_time()
-suggest_enrichment()
-apply_perch_enrichment()
-accept_waypoint_enrichment()
-enrich_waypoint()
+every function in the                       extract_drag      <- nyx full-physics
+Module Reference below                      validate          <- nyx validation
+                                            run_mc            <- nyx Monte Carlo
 ```
 
 The browser holds all mission state. The server handles only the 3 operations requiring nyx-space (drag extraction, full-physics validation, Monte Carlo ensemble). Every other computation — including the Lambert transfer — runs locally via WASM.
@@ -68,6 +48,8 @@ The browser holds all mission state. The server handles only the 3 operations re
 ## Error Model
 
 Fallible functions return `Result<T, WasmError>`. On error, `wasm-bindgen` throws a JavaScript exception whose value is a `WasmError` object.
+
+**Wrong input shapes.** An argument with a missing field or a wrong type is rejected before the function runs. This throws a plain JavaScript `Error` (for example ``missing field `epoch` ``), not a `WasmError`, and it applies to every function that takes an object, including the infallible ones. Only the [JsValue parameters](#jsvalue-parameters) report it as a `WasmError` with code `deserialization`.
 
 ### WasmError
 
@@ -94,7 +76,8 @@ All codes are `snake_case` strings.
 | `empty_trajectory` | Trajectory data is empty                                      |
 | `eclipse`          | Eclipse computation error                                     |
 | `formation`        | Formation design error                                        |
-| `deserialization`  | Input deserialization failed (invalid JSON shape or types)    |
+| `deserialization`  | A JsValue parameter has the wrong shape or types              |
+| `frame`            | Element or frame conversion error, or an epoch that cannot be parsed |
 
 ### Error handling in TypeScript
 
@@ -104,21 +87,17 @@ Fallible functions throw on error. Use try/catch:
 try {
   const result = classify_separation(chief, deputy, config);
 } catch (e) {
-  const err = e as WasmError;
-  switch (err.code) {
-    case "mission":
-      console.error("Classification failed:", err.message);
-      break;
-    case "deserialization":
-      console.error("Bad input shape:", err.message, err.details);
-      break;
-    default:
-      console.error("Unexpected error:", err.code, err.message);
+  if (e instanceof Error) {
+    // Wrong input shape: the function did not run
+    console.error("Bad input:", e.message);
+  } else {
+    const err = e as WasmError;
+    console.error(err.code, err.message, err.details);
   }
 }
 ```
 
-**Infallible functions.** `compute_safety_analysis` and `compute_transit_safety` never throw. Two functions (`compute_free_drift_analysis`, `compute_poca_analysis`) return `undefined` on failure instead of throwing, providing graceful degradation.
+**Infallible functions.** `compute_safety_analysis`, `compute_transit_safety`, `engine_constants`, `eci_to_ecef_state` and `ecef_to_eci_state` never throw a `WasmError`. Two functions (`compute_free_drift_analysis`, `compute_poca_analysis`) return `undefined` on failure instead of throwing, providing graceful degradation.
 
 ## Module Reference
 
@@ -172,7 +151,7 @@ In-tree Izzo Lambert solver. Single solver code path. Multi-rev respects the req
 solve_lambert(departure: StateVector, arrival: StateVector): LambertTransfer
 solve_lambert_with_config(departure: StateVector, arrival: StateVector, config: LambertConfig): LambertTransfer
 solve_lambert_branches(departure: StateVector, arrival: StateVector, max_revs: number): LambertTransfer[]
-compute_transfer_with_enrichment(input: TransferComputationInput, safety_requirements: SafetyRequirements | null): ComputeTransferOutput
+compute_transfer_with_enrichment(input: TransferComputationInput, safety_requirements?: SafetyRequirements | null): ComputeTransferOutput
 ```
 
 `solve_lambert` solves the single-revolution direct problem with `TransferDirection::Auto`.
@@ -263,7 +242,7 @@ resample_leg_trajectory(leg: ManeuverLeg, n_steps: number, propagator: Propagato
 
 `compute_free_drift_analysis` evaluates abort-case safety for all legs (what happens if maneuvers are not executed). Returns `undefined` if any leg computation fails.
 
-`compute_transit_safety` returns the e/i separation profile along every coast arc, resampling legs that span too many orbits for their step count. A leg that cannot be assessed is `null`.
+`compute_transit_safety` returns the e/i separation profile along every coast arc, resampling legs that span too many orbits for their step count. A leg that cannot be assessed is `undefined`.
 
 `compute_poca_analysis` refines closest-approach distances for all legs using Brent's method. Returns `undefined` if any leg computation fails.
 
@@ -316,7 +295,7 @@ assess_cola(mission: WaypointMission, poca: ClosestApproach[][], propagator: Pro
 compute_avoidance(poca: ClosestApproach, roe: QuasiNonsingularROE, chief_mean: MeanElements, departure_epoch: string, tof_s: number, propagator: PropagatorChoice, config: ColaConfig): AvoidanceManeuver
 ```
 
-`compute_safety_analysis` is the all-in-one safety function: it computes free-drift analysis, POCA refinement, and optional COLA assessment in a single call. When `safety` is `null`/`undefined`, free-drift analysis, POCA refinement, and COLA assessment are all skipped (the returned `SafetyAnalysis` will have `undefined` for all fields). Pass a `SafetyConfig` to enable safety computation. When `cola` is `null`/`undefined`, avoidance maneuver computation is skipped.
+`compute_safety_analysis` is the all-in-one safety function: it computes free-drift analysis, POCA refinement, and optional COLA assessment in a single call. When `safety` is `null`/`undefined`, free-drift analysis, POCA refinement, and COLA assessment are all skipped (the returned `SafetyAnalysis` will have `undefined` for all fields). Pass a `SafetyConfig` to enable safety computation. When `cola` is `null`/`undefined` but `safety` is given, avoidance is still computed for every closest approach below `min_distance_3d_km`, with that distance as the target and a 10 m/s budget.
 
 `assess_cola` evaluates COLA threat level from pre-computed POCA data. The `poca` parameter accepts a plain `ClosestApproach[][]` array, deserialized internally via `serde_wasm_bindgen` -- see [JsValue Parameters](#jsvalue-parameters).
 
@@ -483,6 +462,86 @@ try {
 }
 ```
 
+### Elements
+
+Orbital element conversions and orbit sampling.
+
+| Function             | Return                       | Fallible |
+| -------------------- | ---------------------------- | -------- |
+| `state_to_keplerian` | `KeplerianElements`          | yes      |
+| `state_to_mean`      | `MeanElements`               | yes      |
+| `mean_to_state`      | `StateVector`                | yes      |
+| `sample_orbit_eci`   | `[number, number, number][]` | yes      |
+
+```typescript
+state_to_keplerian(state: StateVector): KeplerianElements
+state_to_mean(state: StateVector): MeanElements
+mean_to_state(mean: MeanElements, epoch: string): StateVector
+sample_orbit_eci(elements: KeplerianElements, n_points: number): [number, number, number][]
+```
+
+`state_to_keplerian` gives the osculating elements: the two-body orbit at that instant. Use it for drawing an orbit with `sample_orbit_eci`.
+
+`state_to_mean` removes the short-period J2 oscillation (Brouwer's first-order theory). Every `chief_mean`, `chief_at_arrival` and ROE in this API refers to mean elements, as does the `chief` of a `DepartureState`. `mean_to_state` is the way back.
+
+`sample_orbit_eci` returns one revolution as ECI positions in km, evenly spaced in mean anomaly. Connect the last point to the first to close the curve.
+
+### Frames
+
+Earth rotation, Sun and Moon positions, and conversions between ECI (J2000), ECEF, WGS-84 geodetic and RIC. Positions are in km, velocities in km/s, angles in radians. Epochs are ISO 8601 strings such as `"2024-01-01T00:00:00 UTC"`.
+
+| Function                      | Return                       | Fallible |
+| ----------------------------- | ---------------------------- | -------- |
+| `earth_rotation_angle_rad`    | `number`                     | yes      |
+| `sun_position_eci_km`         | `[number, number, number]`   | yes      |
+| `moon_position_eci_km`        | `[number, number, number]`   | yes      |
+| `eci_to_ecef_position_km`     | `[number, number, number]`   | yes      |
+| `ecef_to_eci_position_km`     | `[number, number, number]`   | yes      |
+| `eci_to_ecef_state`           | `EcefState`                  | no       |
+| `ecef_to_eci_state`           | `StateVector`                | no       |
+| `eci_to_ecef_states_at_epoch` | `EcefState[]`                | yes      |
+| `geodetic_to_ecef_km`         | `[number, number, number]`   | yes      |
+| `ecef_to_geodetic`            | `GeodeticCoord`              | yes      |
+| `eci_to_ric_dcm`              | 3x3 row-major matrix         | yes      |
+| `eci_to_ric_relative_state`   | `RICState`                   | yes      |
+
+```typescript
+earth_rotation_angle_rad(epoch: string): number
+sun_position_eci_km(epoch: string): [number, number, number]
+moon_position_eci_km(epoch: string): [number, number, number]
+eci_to_ecef_position_km(r_eci_km: [number, number, number], epoch: string): [number, number, number]
+ecef_to_eci_position_km(r_ecef_km: [number, number, number], epoch: string): [number, number, number]
+eci_to_ecef_state(state: StateVector): EcefState
+ecef_to_eci_state(state: EcefState): StateVector
+eci_to_ecef_states_at_epoch(epoch: string, states: StateVector[]): EcefState[]
+geodetic_to_ecef_km(latitude_rad: number, longitude_rad: number, altitude_km: number): [number, number, number]
+ecef_to_geodetic(r_ecef_km: [number, number, number]): GeodeticCoord
+eci_to_ric_dcm(chief: StateVector): [[number, number, number], [number, number, number], [number, number, number]]
+eci_to_ric_relative_state(chief: StateVector, deputy: StateVector): RICState
+```
+
+The generated definitions name the vector type `Vec3` and the matrix type `Matrix3Rows`.
+
+Earth rotation takes UT1 as equal to UTC and applies no Earth orientation corrections.
+
+`eci_to_ecef_states_at_epoch` uses one Earth rotation angle for all states and ignores their own epochs. Use `eci_to_ecef_state` for states at different times.
+
+`eci_to_ric_dcm` has the radial, in-track and cross-track unit vectors as rows, in ECI coordinates, so that `v_ric = M * v_eci`.
+
+`eci_to_ric_relative_state` gives the deputy relative to the chief. The velocity is the rate of change seen in the rotating RIC frame.
+
+### Constants
+
+| Function           | Return            | Fallible |
+| ------------------ | ----------------- | -------- |
+| `engine_constants` | `EngineConstants` | no       |
+
+```typescript
+engine_constants(): EngineConstants
+```
+
+`engine_constants` returns the limits and defaults the engine uses, such as the Earth radius, the default classification threshold and the default collision avoidance budget. Read them from here instead of copying the values.
+
 ## Wrapper Types
 
 Output-only structs that exist solely for WASM boundary compatibility. These wrap collections or combine multiple return values that cannot be passed directly across the WASM boundary. They are `Tsify` structs with `into_wasm_abi` only (never passed from JS to Rust).
@@ -494,6 +553,8 @@ Output-only structs that exist solely for WASM boundary compatibility. These wra
 | `FreeDriftResult`        | `analyses: FreeDriftAnalysis[]`                                              | Per-leg free-drift analysis results                     |
 | `PocaResult`             | `legs: ClosestApproach[][]`                                                  | Per-leg POCA results (outer = legs, inner = approaches) |
 | `ResampledTrajectory`    | `states: PropagatedState[]`                                                  | Resampled propagated states along a leg                 |
+| `ComputeTransferOutput`  | `transfer: TransferResult`, `enrichment: EnrichmentSuggestion`               | Transfer and its perch enrichment outcome               |
+| `TransitSafetyResult`    | `legs: (TransitSafetyReport \| undefined)[]`                                 | Per-leg e/i separation profiles                         |
 | `WasmError`              | `code: WasmErrorCode`, `message: string`, `details?: string`                 | Structured error with machine-readable code             |
 
 For full field definitions, consult the generated `rpo_wasm.d.ts`.
@@ -550,14 +611,15 @@ compute_safety_analysis()
 
 ### Proximity Mission
 
-A proximity mission skips the Lambert transfer (spacecraft are already co-orbital). The server is used only for drag extraction and final validation.
+A proximity mission needs no Lambert transfer (spacecraft are already co-orbital). `compute_transfer_with_enrichment` still accepts it, and returns the `TransferResult` that `replan_from_transfer` and `accept_waypoint_enrichment` take, with no `plan.transfer`. The server is used only for drag extraction and final validation.
 
 ```
 Browser (WASM)                              Server
 --------------                              ------
 classify_separation() -> proximity
+compute_transfer_with_enrichment()
                                             extract_drag -> drag_result
-plan_waypoint_mission()
+execute_mission_from_transfer()
 compute_safety_analysis()
 compute_mission_covariance()
 compute_mission_eclipse()

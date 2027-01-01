@@ -1,4 +1,4 @@
-//! WebSocket protocol types — 4 client message variants, 6 server message variants.
+//! WebSocket protocol types — 4 client message variants, 7 server message variants.
 //!
 //! The `ComputeTransfer` route (Lambert) was removed when the in-tree Izzo
 //! solver moved to `rpo-core` and became WASM-callable; the browser now
@@ -135,7 +135,7 @@ pub enum ClientMessage {
         mission_config: MissionConfig,
         /// Propagator selection (J2 or J2+Drag).
         propagator: PropagatorChoice,
-        /// Drag config (required when propagator is J2+Drag).
+        /// Replaces the drag rates inside a J2+Drag propagator. Ignored with J2.
         #[serde(default)]
         drag_config: Option<DragConfig>,
         /// Monte Carlo configuration (samples, dispersions, mode, seed).
@@ -239,4 +239,25 @@ pub enum ServerErrorCode {
     InvalidInput,
     /// Operation was cancelled by the client.
     Cancelled,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The complete request in `docs/API.md` must be one the server accepts.
+    #[test]
+    fn documented_extract_drag_request_parses() {
+        let docs = include_str!("../../docs/API.md");
+        let request = docs
+            .split("```json")
+            .filter_map(|block| block.split("```").next())
+            .find(|block| block.contains(r#""type": "extract_drag""#))
+            .expect("docs/API.md has an extract_drag example");
+        let parsed = serde_json::from_str::<ClientMessage>(request);
+        assert!(
+            matches!(parsed, Ok(ClientMessage::ExtractDrag { .. })),
+            "{parsed:?}"
+        );
+    }
 }

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/sakobu/rpo-toolkit/docs/schema/pipeline-input.schema.json",
   "title": "PipelineInput",
-  "description": "Canonical mission input for the RPO planner. Used by the CLI (as JSON file input for mission, validate, and mc commands). The WebSocket API uses the same domain types (StateVector, SpacecraftConfig, WaypointMission, etc.) but each message carries only the fields it needs rather than wrapping a full PipelineInput.",
+  "description": "Canonical mission input for the RPO planner. Used by the CLI (as JSON file input for mission, validate, and mc commands). The WebSocket API uses the same domain types (StateVector, SpacecraftConfig, WaypointMission, etc.) but each message carries only the fields it needs rather than wrapping a full PipelineInput. Optional fields that have no default also accept null, which means the same as leaving them out. This schema is stricter than the parser: it also rejects some values that make no physical sense.",
   "type": "object",
   "required": ["chief", "deputy", "waypoints"],
   "properties": {
@@ -33,6 +33,7 @@
     "waypoints": {
       "type": "array",
       "description": "Waypoint targets in the RIC frame. At least one waypoint is required for mission planning.",
+      "minItems": 1,
       "items": {
         "$ref": "#/$defs/WaypointInput"
       }
@@ -52,31 +53,31 @@
       "default": "j2"
     },
     "chief_config": {
-      "$ref": "#/$defs/SpacecraftChoice",
-      "description": "Chief spacecraft selection: named preset or custom properties. Required for validate, mc, and drag extraction."
+      "anyOf": [{ "$ref": "#/$defs/SpacecraftChoice" }, { "type": "null" }],
+      "description": "Chief spacecraft selection: named preset or custom properties. Required for the mc command. The validate command uses \"servicer_500kg\" if omitted."
     },
     "deputy_config": {
-      "$ref": "#/$defs/SpacecraftChoice",
-      "description": "Deputy spacecraft selection: named preset or custom properties. Required for validate, mc, and drag extraction."
+      "anyOf": [{ "$ref": "#/$defs/SpacecraftChoice" }, { "type": "null" }],
+      "description": "Deputy spacecraft selection: named preset or custom properties. Required for the mc command. The validate command uses \"servicer_500kg\" if omitted."
     },
     "navigation_accuracy": {
-      "$ref": "#/$defs/NavigationAccuracy",
+      "anyOf": [{ "$ref": "#/$defs/NavigationAccuracy" }, { "type": "null" }],
       "description": "Navigation accuracy for covariance propagation. If omitted, covariance is not computed."
     },
     "maneuver_uncertainty": {
-      "$ref": "#/$defs/ManeuverUncertainty",
-      "description": "Maneuver execution uncertainty for covariance propagation."
+      "anyOf": [{ "$ref": "#/$defs/ManeuverUncertainty" }, { "type": "null" }],
+      "description": "Maneuver execution uncertainty for covariance propagation. If omitted, burns are assumed perfect."
     },
     "monte_carlo": {
-      "$ref": "#/$defs/MonteCarloConfig",
-      "description": "Monte Carlo configuration. Required for the RunMC command."
+      "anyOf": [{ "$ref": "#/$defs/MonteCarloConfig" }, { "type": "null" }],
+      "description": "Monte Carlo configuration. Required for the mc command."
     },
     "cola": {
-      "$ref": "#/$defs/ColaConfig",
-      "description": "Collision avoidance configuration. If omitted, COLA auto-computes when config.safety is present and POCA violations exist (using min_distance_3d_km as target, 10 m/s budget). Explicit config overrides auto-derived values."
+      "anyOf": [{ "$ref": "#/$defs/ColaConfig" }, { "type": "null" }],
+      "description": "Collision avoidance configuration. If omitted, COLA auto-computes when config.safety is present and a closest approach falls below min_distance_3d_km (using min_distance_3d_km as target, 10 m/s budget). Explicit config overrides auto-derived values."
     },
     "safety_requirements": {
-      "$ref": "#/$defs/SafetyRequirements",
+      "anyOf": [{ "$ref": "#/$defs/SafetyRequirements" }, { "type": "null" }],
       "description": "Safety requirements for formation design enrichment. When set, an enriched plan with safe e/i vectors is computed alongside the baseline plan, and waypoint enrichment + transit safety are computed (advisory)."
     }
   },
@@ -122,19 +123,19 @@
           "maxItems": 3
         },
         "velocity_ric_km_s": {
-          "type": "array",
+          "type": ["array", "null"],
           "description": "RIC velocity target [R, I, C] in km/s. If omitted, the waypoint is position-only: targeting derives the minimum-norm (cheapest Δv) arrival velocity analytically, and formation enrichment has 3-DOF null-space freedom to propose a safe e/i-aligned alternative. Use [0, 0, 0] for explicit station-keeping (zero-velocity hold). If set to any value, the waypoint is velocity-constrained: targeting hits the exact (position, velocity) pair, and enrichment is advisory-only.",
           "items": { "type": "number" },
           "minItems": 3,
           "maxItems": 3
         },
         "tof_s": {
-          "type": "number",
+          "type": ["number", "null"],
           "description": "Time-of-flight hint in seconds. If omitted, the solver optimizes TOF via golden-section search.",
           "exclusiveMinimum": 0
         },
         "label": {
-          "type": "string",
+          "type": ["string", "null"],
           "description": "Human-readable label for display (e.g., \"Approach to 2 km\")."
         }
       },
@@ -228,32 +229,31 @@
     },
     "LambertConfig": {
       "type": "object",
-      "description": "Configuration for the in-tree Izzo Lambert transfer solver. Single code path at all revolution counts: 0 = direct transfer, N >= 1 = the long-period (low-energy) branch of the M=N family. The `direction` field is honored at every revolution count; `auto` evaluates short-way and long-way and returns the lower-Δv branch.",
+      "description": "Configuration for the in-tree Izzo Lambert transfer solver. Single code path at all revolution counts: 0 = direct transfer, N >= 1 = the lower-Δv transfer of the two in the M=N family. The `direction` field is honored at every revolution count; `auto` evaluates short-way and long-way and returns the lower-Δv branch. If this block is given, all fields are required.",
+      "required": ["direction", "revolutions"],
       "properties": {
         "direction": {
           "type": "string",
           "description": "Transfer direction selection. `auto` returns the lower-Δv of short-way and long-way (recommended for interactive use). Honored at all revolution counts.",
-          "enum": ["auto", "short_way", "long_way"],
-          "default": "auto"
+          "enum": ["auto", "short_way", "long_way"]
         },
         "revolutions": {
           "type": "integer",
-          "description": "Number of complete revolutions (0 = direct transfer; N >= 1 = long-period branch of the M=N multi-revolution family).",
+          "description": "Number of complete revolutions (0 = direct transfer; N >= 1 = the lower-Δv transfer of the two in the M=N multi-revolution family).",
           "minimum": 0,
-          "maximum": 255,
-          "default": 0
+          "maximum": 255
         }
       },
       "additionalProperties": false
     },
     "ProximityConfig": {
       "type": "object",
-      "description": "Classification threshold configuration.",
+      "description": "Classification threshold configuration. If this block is given, all fields are required.",
+      "required": ["roe_threshold"],
       "properties": {
         "roe_threshold": {
           "type": "number",
           "description": "Max dimensionless relative separation (delta-r/r) for ROE linearization validity. Below this threshold, the pair is classified as Proximity; above, as FarField.",
-          "default": 0.005,
           "exclusiveMinimum": 0
         }
       },
@@ -265,14 +265,27 @@
       "properties": {
         "targeting": {
           "$ref": "#/$defs/TargetingConfig",
-          "description": "Newton-Raphson targeting solver settings."
+          "description": "Newton-Raphson targeting solver settings.",
+          "default": {
+            "max_iterations": 100,
+            "position_tol_km": 1e-6,
+            "initial_damping": 1.0,
+            "dv_cap_km_s": 1.0,
+            "trajectory_steps": 200
+          }
         },
         "tof": {
           "$ref": "#/$defs/TofOptConfig",
-          "description": "Time-of-flight optimization settings."
+          "description": "Time-of-flight optimization settings.",
+          "default": {
+            "min_periods": 0.5,
+            "max_periods": 3.0,
+            "num_starts": 5,
+            "tol_s": 1.0
+          }
         },
         "safety": {
-          "$ref": "#/$defs/SafetyConfig",
+          "anyOf": [{ "$ref": "#/$defs/SafetyConfig" }, { "type": "null" }],
           "description": "Passive safety analysis settings. If omitted, safety analysis is skipped."
         }
       },
@@ -280,36 +293,33 @@
     },
     "TargetingConfig": {
       "type": "object",
-      "description": "Newton-Raphson targeting solver configuration.",
+      "description": "Newton-Raphson targeting solver configuration. If this block is given, all fields are required.",
+      "required": ["max_iterations", "position_tol_km", "initial_damping", "dv_cap_km_s", "trajectory_steps"],
       "properties": {
         "max_iterations": {
           "type": "integer",
           "description": "Maximum Newton-Raphson iterations.",
-          "default": 100,
-          "minimum": 1
+          "minimum": 1,
+          "maximum": 4294967295
         },
         "position_tol_km": {
           "type": "number",
           "description": "Position convergence tolerance in km.",
-          "default": 1e-6,
           "exclusiveMinimum": 0
         },
         "initial_damping": {
           "type": "number",
           "description": "Initial damping factor for Newton steps.",
-          "default": 1.0,
           "exclusiveMinimum": 0
         },
         "dv_cap_km_s": {
           "type": "number",
           "description": "Cap on any single delta-v component in km/s.",
-          "default": 1.0,
           "exclusiveMinimum": 0
         },
         "trajectory_steps": {
           "type": "integer",
           "description": "Number of trajectory sample points per leg for output.",
-          "default": 200,
           "minimum": 1
         }
       },
@@ -317,30 +327,28 @@
     },
     "TofOptConfig": {
       "type": "object",
-      "description": "Time-of-flight optimization via golden-section search.",
+      "description": "Time-of-flight optimization via golden-section search. If this block is given, all fields are required.",
+      "required": ["min_periods", "max_periods", "num_starts", "tol_s"],
       "properties": {
         "min_periods": {
           "type": "number",
           "description": "Minimum TOF as fraction of the chief orbital period.",
-          "default": 0.5,
           "exclusiveMinimum": 0
         },
         "max_periods": {
           "type": "number",
           "description": "Maximum TOF as fraction of the chief orbital period.",
-          "default": 3.0,
           "exclusiveMinimum": 0
         },
         "num_starts": {
           "type": "integer",
           "description": "Number of initial TOF samples for multi-start optimization.",
-          "default": 5,
-          "minimum": 1
+          "minimum": 1,
+          "maximum": 4294967295
         },
         "tol_s": {
           "type": "number",
           "description": "Golden-section convergence tolerance in seconds.",
-          "default": 1.0,
           "exclusiveMinimum": 0
         }
       },
@@ -348,18 +356,17 @@
     },
     "SafetyConfig": {
       "type": "object",
-      "description": "Safety analysis thresholds for operational and passive safety checks.",
+      "description": "Safety analysis thresholds for operational and passive safety checks. If this block is given, all fields are required. Typical values: min_ei_separation_km 0.2, min_distance_3d_km 0.1.",
+      "required": ["min_ei_separation_km", "min_distance_3d_km"],
       "properties": {
         "min_ei_separation_km": {
           "type": "number",
           "description": "Eccentricity/inclination vector separation threshold in km (passive/abort safety, D'Amico Eq. 2.22).",
-          "default": 0.2,
           "exclusiveMinimum": 0
         },
         "min_distance_3d_km": {
           "type": "number",
           "description": "3D keep-out sphere threshold in km (operational safety).",
-          "default": 0.1,
           "exclusiveMinimum": 0
         }
       },
@@ -565,7 +572,8 @@
         "num_samples": {
           "type": "integer",
           "description": "Number of Monte Carlo samples to run.",
-          "minimum": 1
+          "minimum": 1,
+          "maximum": 4294967295
         },
         "dispersions": {
           "$ref": "#/$defs/DispersionConfig",
@@ -573,19 +581,20 @@
         },
         "mode": {
           "type": "string",
-          "description": "Execution mode: \"OpenLoop\" applies nominal delta-v plan with execution errors; \"ClosedLoop\" re-targets from each dispersed initial state.",
-          "enum": ["open_loop", "closed_loop"],
-          "default": "open_loop"
+          "description": "Execution mode: \"open_loop\" applies the nominal delta-v plan with execution errors; \"closed_loop\" re-targets from each dispersed initial state.",
+          "enum": ["open_loop", "closed_loop"]
         },
         "seed": {
-          "type": "integer",
+          "type": ["integer", "null"],
           "description": "Master RNG seed for deterministic reproducibility. Defaults to 42 if omitted.",
-          "minimum": 0
+          "minimum": 0,
+          "maximum": 18446744073709551615
         },
         "trajectory_steps": {
           "type": "integer",
           "description": "Number of trajectory sample points per leg for dispersion envelope.",
-          "minimum": 1
+          "minimum": 1,
+          "maximum": 4294967295
         }
       },
       "additionalProperties": false
@@ -595,15 +604,15 @@
       "description": "Composite dispersion configuration for Monte Carlo analysis.",
       "properties": {
         "state": {
-          "$ref": "#/$defs/StateDispersion",
-          "description": "Initial state uncertainty in the RIC frame (applied to deputy)."
+          "anyOf": [{ "$ref": "#/$defs/StateDispersion" }, { "type": "null" }],
+          "description": "Initial state uncertainty in the RIC frame (applied to deputy). If omitted, the mc command derives it from navigation_accuracy."
         },
         "maneuver": {
-          "$ref": "#/$defs/ManeuverDispersion",
-          "description": "Maneuver execution uncertainty."
+          "anyOf": [{ "$ref": "#/$defs/ManeuverDispersion" }, { "type": "null" }],
+          "description": "Maneuver execution uncertainty. If omitted, the mc command derives it from maneuver_uncertainty."
         },
         "spacecraft": {
-          "$ref": "#/$defs/SpacecraftDispersion",
+          "anyOf": [{ "$ref": "#/$defs/SpacecraftDispersion" }, { "type": "null" }],
           "description": "Spacecraft property uncertainty (deputy only)."
         }
       },

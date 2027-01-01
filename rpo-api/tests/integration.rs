@@ -1,9 +1,9 @@
 //! Integration tests for the stateless WebSocket API.
 //!
 //! Tests the stateless protocol: 4 `ClientMessage` variants (`extract_drag`,
-//! `validate`, `run_mc`, `cancel`) and 6 `ServerMessage` variants
-//! (`drag_result`, `validation_result`, `monte_carlo_result`, progress,
-//! error, cancelled, heartbeat).
+//! `validate`, `run_mc`, `cancel`) and 7 `ServerMessage` variants
+//! (`drag_result`, `validation_result`, `monte_carlo_result`, `progress`,
+//! `error`, `cancelled`, `heartbeat`).
 //!
 //! Each test creates its own server because `#[tokio::test]` uses a per-test
 //! runtime — a shared server would be killed when the spawning test completes.

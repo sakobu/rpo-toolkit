@@ -46,3 +46,4 @@ Both gates live in `rpo-core/src/constants.rs`.
 
 - **Koenig, Guffanti, D'Amico** — "New State Transition Matrices for Spacecraft Relative Motion in Perturbed Orbits" ([PDF](references/Koenig_Guffanti_Damico.pdf)), JGCD 2017. J2/drag STMs, Tables 2–4 for validation targets.
 - **D'Amico** — "Autonomous Formation Flying in Low Earth Orbit" ([PDF](references/Damico_PhD.pdf)), PhD thesis, TU Delft 2010. QNS ROE definitions, e/i separation, Sec. 2.1–2.2 worked examples.
+- **Brouwer** — "Solution of the Problem of Artificial Satellite Theory Without Drag" ([PDF](references/Brouwer1959_AJ_ArtificialSatelliteTheoryWithoutDrag.pdf)), _The Astronomical Journal_ 64, No. 1274, 1959. Mean elements from osculating ones: short-period J2 terms, `rpo-core/src/elements/mean_osculating.rs`.

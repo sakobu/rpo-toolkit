@@ -45,7 +45,7 @@ requires analyst judgment (passive safety, advisory cards with explicit opt-in).
 | e/i vector passive safety         | `assess_safety()`                                              | D'Amico Eq. 2.22       |
 | Null-space waypoint enrichment    | `enrich_waypoint()` → `accept_waypoint_enrichment()`           | D'Amico Eq. 2.17, 2.23 |
 | Perch enrichment                  | `suggest_enrichment_from_parts()` → `apply_perch_enrichment()` | D'Amico Eq. 2.32       |
-| Transit e/i profile               | (inside `plan_waypoint_mission()` output)                      | D'Amico Eqs. 2.28–2.30 |
+| Transit e/i profile               | `assess_transit_safety()`                                      | D'Amico Eqs. 2.28–2.30 |
 | Free-drift abort + bounded-motion | `compute_free_drift_analysis()`                                | D'Amico Eq. 2.33       |
 
 ## See also
