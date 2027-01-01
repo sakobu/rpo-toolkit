@@ -14,6 +14,7 @@ use hifitime::Epoch;
 use nalgebra::Vector3;
 
 use crate::constants::{J2, MU_EARTH, R_EARTH};
+use crate::elements::equator_of_date::earth_pole_eci;
 use crate::propagation::differential_drag::{DragConfig, RoeRateHarmonic, RoeRates};
 use crate::types::{KeplerianElements, MeanElements, QuasiNonsingularROE, StateVector};
 
@@ -349,26 +350,24 @@ pub fn ellipse_state_at_apogee(
 // RK4 J2 Numerical Integrator (independent truth source for regression tests)
 // =========================================================================
 
-/// ECI acceleration: two-body + J2 zonal harmonic.
+/// ECI acceleration: two-body + J2 zonal harmonic, symmetric about `pole`.
 #[allow(clippy::doc_markdown)]
-fn j2_acceleration(pos: &Vector3<f64>) -> Vector3<f64> {
+fn j2_acceleration(pos: &Vector3<f64>, pole: &Vector3<f64>) -> Vector3<f64> {
     let r2 = pos.dot(pos);
     let r = r2.sqrt();
     let r3 = r * r2;
     let r5 = r3 * r2;
-    let z2 = pos.z * pos.z;
-    let z2_over_r2 = z2 / r2;
+    let z = pos.dot(pole);
+    let z2_over_r2 = z * z / r2;
 
     // Two-body
     let a_2body = -MU_EARTH / r3 * pos;
 
     // J2 perturbation
     let j2_coeff = -1.5 * J2 * MU_EARTH * R_EARTH * R_EARTH / r5;
-    let a_j2 = Vector3::new(
-        j2_coeff * pos.x * (1.0 - 5.0 * z2_over_r2),
-        j2_coeff * pos.y * (1.0 - 5.0 * z2_over_r2),
-        j2_coeff * pos.z * (3.0 - 5.0 * z2_over_r2),
-    );
+    let equatorial = pos - z * pole;
+    let a_j2 = j2_coeff
+        * (equatorial * (1.0 - 5.0 * z2_over_r2) + z * pole * (3.0 - 5.0 * z2_over_r2));
 
     a_2body + a_j2
 }
@@ -384,28 +383,29 @@ pub fn rk4_j2_propagate(sv: &StateVector, duration_s: f64, dt: f64) -> StateVect
 
     let mut pos = sv.position_eci_km;
     let mut vel = sv.velocity_eci_km_s;
+    let pole = earth_pole_eci(sv.epoch);
     let mut t = 0.0;
 
     while t < duration_s {
         let step = dt.min(duration_s - t);
 
         // RK4 for d(pos)/dt = vel, d(vel)/dt = accel(pos)
-        let k1v = j2_acceleration(&pos);
+        let k1v = j2_acceleration(&pos, &pole);
         let k1r = vel;
 
         let pos2 = pos + 0.5 * step * k1r;
         let vel2 = vel + 0.5 * step * k1v;
-        let k2v = j2_acceleration(&pos2);
+        let k2v = j2_acceleration(&pos2, &pole);
         let k2r = vel2;
 
         let pos3 = pos + 0.5 * step * k2r;
         let vel3 = vel + 0.5 * step * k2v;
-        let k3v = j2_acceleration(&pos3);
+        let k3v = j2_acceleration(&pos3, &pole);
         let k3r = vel3;
 
         let pos4 = pos + step * k3r;
         let vel4 = vel + step * k3v;
-        let k4v = j2_acceleration(&pos4);
+        let k4v = j2_acceleration(&pos4, &pole);
         let k4r = vel4;
 
         pos += step / 6.0 * (k1r + 2.0 * k2r + 2.0 * k3r + k4r);

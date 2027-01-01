@@ -183,17 +183,19 @@ cargo run -p rpo-cli -- validate --input examples/validate.json --auto-drag  # J
 
 | Scenario                                      | Max        | Mean   | RMS  |
 | --------------------------------------------- | ---------- | ------ | ---- |
-| J2, 3 legs, ~4.5 orbits (no drag)             | 114 m      | 37 m   | 51 m |
-| J2 + drag, 3 legs (auto-drag)                 | **0.3 m**  | 0.1 m  | 0.2 m |
-| J2, same legs, same spacecraft on both sides  | **0.3 m**  | 0.2 m  | 0.2 m |
+| J2, 3 legs, ~4.5 orbits (no drag)             | 113 m      | 37 m   | 51 m |
+| J2 + drag, 3 legs (auto-drag)                 | **0.9 m**  | 0.3 m  | 0.5 m |
+| J2, same legs, same spacecraft on both sides  | **0.3 m**  | 0.1 m  | 0.2 m |
 | Eclipse Sun direction (Meeus vs ANISE DE440s) | **0.005°** | 0.005° | —    |
 | Eclipse entry/exit timing                     | **0.08 s** | 0.08 s | —    |
 
-Velocity error stays under 20 mm/s (no drag) and 0.2 mm/s (auto-drag) across the same run. The no-drag error is the differential drag that model leaves out: the two example spacecraft have different ballistic coefficients. With the same spacecraft on both sides the maximum is also 0.3 m, so the drag model adds nothing measurable here. The drag rates are fitted to nyx and repeat every orbit, so the error grows as the orbit decays: about 5 m after a day at 400 km, and about 100 m after a day at 300 km. This is agreement with the reference atmosphere, not with the real density of a given day.
+Velocity error stays under 20 mm/s (no drag) and 0.2 mm/s (auto-drag) across the same run. The no-drag error is the differential drag that model leaves out: the two example spacecraft have different ballistic coefficients. With the same spacecraft on both sides the maximum is 0.3 m, so about 0.5 m of the auto-drag error comes from the drag model. The drag rates are fitted to nyx and repeat every orbit, so the error grows as the orbit decays: about 5 m after a day at 400 km, and about 100 m after a day at 300 km. This is agreement with the reference atmosphere, not with the real density of a given day.
 
 Regression tests enforce pass/fail gates with margin over observed errors, and J2 propagation is checked against numerical J2 propagation for the three test orbits in Koenig et al. (2017), Table 2. See [docs/validation.md](docs/validation.md) for the exact constants and test names.
 
-**Outside this regime:** GEO, HEO, highly eccentric orbits, and formations with `δr/r > 0.5%` are not currently validated against full physics.
+Farther apart the error grows with the separation. Two identical spacecraft 34 km apart on the same orbit drift 0.2 to 1.2 m per orbit from the plan in full physics.
+
+**Outside this regime:** GEO, HEO, highly eccentric orbits, and formations with `δr/r > 0.5%` are not currently validated against full physics. `δr/r` compares the orbits (semi-major axis, eccentricity, inclination), so it does not limit the distance along-track.
 
 ## Library Usage
 

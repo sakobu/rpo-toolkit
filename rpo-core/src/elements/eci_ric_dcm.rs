@@ -230,10 +230,11 @@ pub fn ric_to_eci_state(chief: &StateVector, ric_state: &RICState) -> Result<Sta
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::elements::keplerian_conversions::keplerian_to_state;
     use crate::elements::mean_osculating::mean_to_state;
     use crate::elements::roe_to_ric::roe_to_ric;
     use crate::elements::roe::compute_roe;
-    use crate::test_helpers::{eccentric_elements, iss_like_elements, test_epoch};
+    use crate::test_helpers::{as_osculating, eccentric_elements, iss_like_elements, test_epoch};
     use crate::types::MeanElements;
 
     // Named tolerance constants for ECI↔RIC DCM tests
@@ -280,7 +281,7 @@ mod tests {
             aop_rad: 0.0,
             mean_anomaly_rad: 0.0, // at periapsis → r along x, v along y
         };
-        let sv = mean_to_state(&ke, test_epoch()).unwrap();
+        let sv = keplerian_to_state(&as_osculating(ke), test_epoch()).unwrap();
         let dcm = eci_to_ric_dcm(&sv).unwrap();
 
         // R_hat should be along +x, I_hat along +y, C_hat along +z

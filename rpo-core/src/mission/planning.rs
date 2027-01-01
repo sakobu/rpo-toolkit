@@ -1,9 +1,10 @@
 //! Analytical mission-planning primitives: phase classification, separation
 //! metrics, perch geometry, and transfer eclipse aggregation.
 //!
-//! Classification uses a physically-motivated dimensionless threshold based
-//! on D'Amico Sec. 2.3.4 and Koenig Sec. V to decide whether two spacecraft
-//! are within ROE-valid proximity or require a far-field transfer.
+//! Classification compares the two orbits with a dimensionless threshold,
+//! [`ROE_THRESHOLD_DEFAULT`](super::config::ROE_THRESHOLD_DEFAULT) unless the
+//! caller sets another, to decide whether the deputy is in proximity or needs a
+//! far-field transfer. The along-track distance does not count (Koenig Sec. V).
 //!
 //! The `plan_mission` function (classify + Lambert) that requires nyx-space
 //! lives in `rpo-nyx`; everything else WASM-compatible stays here.

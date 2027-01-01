@@ -1,5 +1,4 @@
-import type { MissionPhase } from 'rpo-wasm';
-
+import { phaseDetails } from '@/domain/missionPhase';
 import { selectProximityConfig, usePlanner } from '@/stores/planner';
 import { Callout } from '@/ui/Callout';
 import { getEngineConstants } from '@/wasm/constants';
@@ -13,7 +12,7 @@ export function ThresholdAdvisories() {
   const softMax = getEngineConstants().roe_threshold_default;
   const softZone = threshold > softMax;
   const deltaROverR =
-    classification.status === 'ok' ? extractDeltaROverR(classification.phase) : null;
+    classification.status === 'ok' ? phaseDetails(classification.phase).delta_r_over_r : null;
   const borderline =
     deltaROverR !== null && Math.abs(deltaROverR - threshold) / threshold < BORDERLINE_FRACTION;
 
@@ -23,8 +22,8 @@ export function ThresholdAdvisories() {
     <div className="flex flex-col gap-2">
       {softZone ? (
         <Callout tone="hold">
-          threshold above D'Amico recommendation ({softMax}) — ROE linearization errors may exceed
-          J2 modeling residuals. Proximity results are advisory in this regime.
+          threshold above the tested default ({softMax}). Formation design and covariance are linear
+          in the separation and lose accuracy there.
         </Callout>
       ) : null}
       {borderline && deltaROverR !== null ? (
@@ -36,8 +35,4 @@ export function ThresholdAdvisories() {
       ) : null}
     </div>
   );
-}
-
-function extractDeltaROverR(phase: MissionPhase): number {
-  return 'proximity' in phase ? phase.proximity.delta_r_over_r : phase.far_field.delta_r_over_r;
 }

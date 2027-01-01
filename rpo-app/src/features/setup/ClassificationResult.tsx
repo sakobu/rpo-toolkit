@@ -1,6 +1,8 @@
+import { phaseDetails } from '@/domain/missionPhase';
 import { usePlanner } from '@/stores/planner';
 import { Callout } from '@/ui/Callout';
 import { RegimePill } from '@/ui/RegimePill';
+import { formatDistanceKm } from '@/utils/format';
 
 export function ClassificationResult() {
   const classification = usePlanner((s) => s.classification);
@@ -22,9 +24,9 @@ export function ClassificationResult() {
   }
 
   const { phase } = classification;
-  const isProximity = 'proximity' in phase;
-  const details = isProximity ? phase.proximity : phase.far_field;
-  const regime = isProximity ? 'PROXIMITY' : 'FAR-FIELD';
+  const details = phaseDetails(phase);
+  const regime = 'proximity' in phase ? 'PROXIMITY' : 'FAR-FIELD';
+  const orbitDifferenceKm = details.delta_r_over_r * details.chief_elements.a_km;
 
   return (
     <div className="flex flex-wrap items-center gap-4 rounded-sm border border-border bg-surface-1 px-4 py-2">
@@ -35,7 +37,8 @@ export function ClassificationResult() {
       </span>
       <span className="font-mono text-xs text-text-muted">
         δr/r{' '}
-        <span className="text-text tabular-nums">{details.delta_r_over_r.toExponential(3)}</span>
+        <span className="text-text tabular-nums">{details.delta_r_over_r.toExponential(3)}</span> (
+        {formatDistanceKm(orbitDifferenceKm)})
       </span>
     </div>
   );

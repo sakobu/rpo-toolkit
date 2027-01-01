@@ -15,7 +15,7 @@ First use downloads ~50 MB of ANISE kernels (DE440s, PCK) and caches them under 
 
 ## Test-suite gates
 
-The regression tests enforce pass/fail gates with margin over typically observed errors: 1.4 to 4 times for drag, about 10 times for the rest. The gates live alongside the code that validates them:
+The regression tests enforce pass/fail gates with margin over typically observed errors: 1.1 to 4 times for drag, about 10 times for the rest. The gates live alongside the code that validates them:
 
 | Constant                             | Value     | Location                                      |
 | ------------------------------------ | --------- | --------------------------------------------- |
@@ -31,6 +31,21 @@ These are intentionally looser than the observed errors (see the README table) s
 ## Planned legs against numerical J2
 
 `planned_leg_is_flown_as_planned` in `rpo-core/src/mission/targeting.rs` plans two-burn legs from 5 km and 20 km, for chief eccentricities from 0.0001 to 0.5. It then integrates both spacecraft numerically under J2 with the planned burn and compares the whole path in RIC. Gate: `FLOWN_LEG_TOL_KM` (2 m). Observed: under 0.1 m for the 5 km legs and under 1 m for the 20 km legs. What is left comes from the first-order mean-element theory: it falls 100 times when J2 is cut 10 times.
+
+`leg_from_the_proximity_limit_is_flown_as_planned` does the same from the edge of the proximity regime, `δr/r = 0.005` or about 34 km in LEO, with the whole offset in one relative element at a time. Gate: `FLOWN_LEG_AT_LIMIT_TOL_KM` (5 m).
+
+## Direction of Earth's axis
+
+J2 is symmetric about the axis Earth turns about now, which precession has moved 0.13° from the J2000 pole by 2024. The planner uses the pole of date (`rpo-core/src/elements/equator_of_date.rs`, IERS Conventions 2010 Eq. 5.16, checked against ERFA), so mean elements are referred to the equator of date. Nutation, at most 10 arcsec, is left out.
+
+Two identical spacecraft on the same orbit should keep their distance. Flown for one orbit in full physics, 50 km apart at 400 km altitude, they moved along-track by:
+
+| Chief inclination, node | J2 about the J2000 pole | J2 about the pole of date |
+| ----------------------- | ----------------------- | ------------------------- |
+| 51.6°, 90°              | 3.1 m                   | 0.4 m                     |
+| 97°, 180°               | 4.7 m                   | 1.4 m                     |
+
+The rest is the first-order mean-element theory, and scales with the separation. `deputy_holds_at_the_proximity_limit` in `rpo-nyx/tests/transfer_accuracy.rs` guards it at 34 km. Gate: `LIMIT_HOLD_DRIFT_TOL_KM` (1.5 m per orbit). Observed: 0.2 to 1.2 m.
 
 ## J2 propagation on the Koenig test orbits
 

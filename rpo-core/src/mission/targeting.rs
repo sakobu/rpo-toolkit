@@ -537,11 +537,12 @@ mod tests {
     use crate::propagation::propagator::PropagationModel;
     use crate::elements::eci_ric_dcm::{eci_to_ric_relative, ric_to_eci_dv};
     use crate::elements::roe_to_ric::states_from_roe;
+    use crate::mission::config::ROE_THRESHOLD_DEFAULT;
     use crate::propagation::j2_numerical::propagate_j2_numerical;
     use crate::test_helpers::{
         iss_like_elements, koenig_table2_case1, koenig_table2_case2, koenig_table2_case3,
     };
-    use crate::types::{QuasiNonsingularROE, StateVector};
+    use crate::types::{MeanElements, QuasiNonsingularROE, StateVector};
     use hifitime::Epoch;
 
     /// Tolerance for deterministic Δv reproducibility: same inputs through the
@@ -571,6 +572,11 @@ mod tests {
     /// leaves out terms in J2 squared: the distance falls 100 times when J2 is
     /// cut 10 times. Largest measured: 0.94 m, on the 20 km hop at `e = 0.005`.
     const FLOWN_LEG_TOL_KM: f64 = 2e-3;
+
+    /// The same from the edge of the proximity regime, about 34 km in LEO (km).
+    /// The cause is the same and grows with the separation. Largest measured:
+    /// 3.5 m, from a semi-major axis offset of 0.005 at `e = 0.005`.
+    const FLOWN_LEG_AT_LIMIT_TOL_KM: f64 = 5e-3;
 
     fn test_epoch() -> Epoch {
         crate::test_helpers::test_epoch()
@@ -681,55 +687,79 @@ mod tests {
         );
     }
 
-    /// Fly planned legs in a numerical J2 propagation of both spacecraft, which
-    /// shares nothing with the planner but the burns, and compare the whole path.
+    fn leg_test_chiefs() -> [MeanElements; 4] {
+        [iss_like_elements(), koenig_table2_case1(), koenig_table2_case2(), koenig_table2_case3()]
+    }
+
+    /// Plan a leg of 0.8 periods and fly it in a numerical J2 propagation of both
+    /// spacecraft, which shares nothing with the planner but the burns. Returns
+    /// the largest distance between the two paths (km).
+    fn flown_leg_error_km(
+        roe: QuasiNonsingularROE,
+        chief: MeanElements,
+        target_ric_km: &Vector3<f64>,
+    ) -> f64 {
+        let departure = DepartureState { roe, chief, epoch: test_epoch() };
+        let tof_s = 0.8 * chief.period().unwrap();
+        let leg = solve_leg(
+            &departure, target_ric_km, &Vector3::zeros(), tof_s,
+            &TargetingConfig::default(), &PropagationModel::J2Stm,
+        )
+        .unwrap();
+
+        let start = states_from_roe(&roe, &chief).unwrap();
+        let burned = StateVector {
+            velocity_eci_km_s: start.deputy.velocity_eci_km_s
+                + ric_to_eci_dv(&leg.departure_maneuver.dv_ric_km_s, &start.chief).unwrap(),
+            ..start.deputy
+        };
+        let samples = u32::try_from(leg.trajectory.len() - 1).unwrap();
+        let chief_flown = propagate_j2_numerical(&start.chief, tof_s, samples).unwrap();
+        let deputy_flown = propagate_j2_numerical(&burned, tof_s, samples).unwrap();
+        leg.trajectory
+            .iter()
+            .zip(chief_flown.iter().zip(&deputy_flown))
+            .map(|(planned, (c, d))| {
+                let flown = eci_to_ric_relative(c, d).unwrap();
+                (flown.position_ric_km - planned.ric.position_ric_km).norm()
+            })
+            .fold(0.0, f64::max)
+    }
+
     #[test]
     fn planned_leg_is_flown_as_planned() {
-        let hop = |from: f64, to: Vector3<f64>| (from, to);
-        for chief in [
-            iss_like_elements(),
-            koenig_table2_case1(),
-            koenig_table2_case2(),
-            koenig_table2_case3(),
-        ] {
-            for (from_km, target) in [
-                hop(5.0, Vector3::new(0.5, 2.0, 0.5)),
-                hop(-20.0, Vector3::new(-2.0, 10.0, 3.0)),
-            ] {
-                let departure = DepartureState {
-                    roe: QuasiNonsingularROE {
-                        dlambda: from_km / chief.a_km,
-                        ..Default::default()
-                    },
-                    chief,
-                    epoch: test_epoch(),
-                };
-                let tof_s = 0.8 * chief.period().unwrap();
-                let leg = solve_leg(
-                    &departure, &target, &Vector3::zeros(), tof_s,
-                    &TargetingConfig::default(), &PropagationModel::J2Stm,
-                )
-                .unwrap();
+        for chief in leg_test_chiefs() {
+            for (from_km, target) in
+                [(5.0, Vector3::new(0.5, 2.0, 0.5)), (-20.0, Vector3::new(-2.0, 10.0, 3.0))]
+            {
+                let roe =
+                    QuasiNonsingularROE { dlambda: from_km / chief.a_km, ..Default::default() };
+                let error_km = flown_leg_error_km(roe, chief, &target);
+                assert!(error_km < FLOWN_LEG_TOL_KM, "e = {}, from {from_km} km: {error_km} km", chief.e);
+            }
+        }
+    }
 
-                let start = states_from_roe(&departure.roe, &chief).unwrap();
-                let burned = StateVector {
-                    velocity_eci_km_s: start.deputy.velocity_eci_km_s
-                        + ric_to_eci_dv(&leg.departure_maneuver.dv_ric_km_s, &start.chief).unwrap(),
-                    ..start.deputy
-                };
-                let samples = u32::try_from(leg.trajectory.len() - 1).unwrap();
-                let chief_flown = propagate_j2_numerical(&start.chief, tof_s, samples).unwrap();
-                let deputy_flown = propagate_j2_numerical(&burned, tof_s, samples).unwrap();
-                let worst_km = leg
-                    .trajectory
-                    .iter()
-                    .zip(chief_flown.iter().zip(&deputy_flown))
-                    .map(|(planned, (c, d))| {
-                        let flown = eci_to_ric_relative(c, d).unwrap();
-                        (flown.position_ric_km - planned.ric.position_ric_km).norm()
-                    })
-                    .fold(0.0, f64::max);
-                assert!(worst_km < FLOWN_LEG_TOL_KM, "e = {}, from {from_km} km: {worst_km} km", chief.e);
+    /// The same from the edge of the proximity regime, in every element that
+    /// [`classify_separation`](crate::mission::planning::classify_separation)
+    /// limits, and as far along-track. The leg halves the relative position.
+    #[test]
+    fn leg_from_the_proximity_limit_is_flown_as_planned() {
+        let limit = ROE_THRESHOLD_DEFAULT;
+        let zero = QuasiNonsingularROE::default();
+        for chief in leg_test_chiefs() {
+            for roe in [
+                QuasiNonsingularROE { da: limit, ..zero },
+                QuasiNonsingularROE { da: -limit, ..zero },
+                QuasiNonsingularROE { dex: limit, ..zero },
+                QuasiNonsingularROE { dey: limit, ..zero },
+                QuasiNonsingularROE { dix: limit, ..zero },
+                QuasiNonsingularROE { dlambda: limit, ..zero },
+                QuasiNonsingularROE { dlambda: -limit, ..zero },
+            ] {
+                let target_ric_km = roe_to_ric(&roe, &chief).unwrap().position_ric_km / 2.0;
+                let error_km = flown_leg_error_km(roe, chief, &target_ric_km);
+                assert!(error_km < FLOWN_LEG_AT_LIMIT_TOL_KM, "e = {}, {roe:?}: {error_km} km", chief.e);
             }
         }
     }
