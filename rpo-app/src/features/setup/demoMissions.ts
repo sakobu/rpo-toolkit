@@ -32,17 +32,17 @@ export const DEMO_MISSIONS: readonly DemoMission[] = [
   {
     file: 'rendezvous.json',
     title: 'Rendezvous',
-    text: 'A far-field transfer for 71 m/s, then three steps in to a relative orbit centered on the chief. Parallel e/i vectors keep it passively safe, and every check passes.',
+    text: 'A 71 m/s far-field transfer, then three legs in to a relative orbit centered on the chief. Parallel e/i vectors keep it passively safe, and every check passes.',
   },
   {
     file: 'keep-out.json',
-    title: 'Keep-out violation',
-    text: 'Every waypoint is outside the 200 m keep-out, but the path to the second one is not. One avoidance burn would clear it to 250 m. Giving that leg 120 minutes clears it in the plan itself.',
+    title: 'Keep-out sphere violation',
+    text: 'Every waypoint is outside the 200 m keep-out sphere, but leg 2 is not. One COLA burn would raise its POCA to 250 m. A TOF of 120 minutes on that leg clears it in the plan itself.',
   },
   {
     file: 'drag.json',
     title: 'Differential drag',
-    text: 'A 500 kg servicer near a 6U CubeSat at about 400 km altitude. Planned with J2, it drifts 1 km off in Validate and enters the keep-out. Switch to J2 + drag and it stays within 5 m of the plan.',
+    text: 'A 500 kg servicer near a 6U CubeSat at about 400 km altitude. Planned with J2, its position error grows to 1 km in Validate and it violates the keep-out sphere. Switch to J2 + drag and it stays within 5 m of the plan.',
   },
   {
     file: 'reconfiguration.json',

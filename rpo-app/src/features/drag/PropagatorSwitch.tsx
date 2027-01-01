@@ -45,7 +45,7 @@ function describe(estimate: DragEstimate, chiefSmaKm: number | null, waitReason:
     case 'ready':
       return chiefSmaKm === null
         ? 'Drag estimate ready.'
-        : `Drag changes the relative semi-major axis by ${describeRate(estimate.rates.mean.da_dot * chiefSmaKm * 3600)} per hour.`;
+        : `Differential drag changes a δa by ${describeRate(estimate.rates.mean.da_dot * chiefSmaKm * 3600)} per hour.`;
   }
 }
 

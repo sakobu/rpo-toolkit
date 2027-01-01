@@ -16,13 +16,16 @@ export function PassiveSeparationSection({ mission, verdict, limitKm }: Props) {
     <AnalysisSection
       title="Passive separation"
       headline={formatDistanceKm(verdict?.minEiKm)}
-      limit={limitKm === null ? 'No limit set' : `Limit is ${formatDistanceKm(limitKm)}`}
+      limit={limitKm === null ? 'No limit set' : `Limit ${formatDistanceKm(limitKm)}`}
       level={verdict?.passiveBelowThreshold ? 'warn' : 'pass'}
     >
-      <KV k="Min e/i" v={formatDistanceKm(verdict?.minEiKm)} />
-      <KV k="Min R/C" v={formatDistanceKm(mission.safety?.operational.min_rc_separation_km)} />
+      <KV
+        k="Min R/C on the plan"
+        v={formatDistanceKm(mission.safety?.operational.min_rc_separation_km)}
+      />
       <Note>
-        How far the free-drift path stays from the chief across track. Below the limit it only
+        Smallest radial/cross-track (R/C) separation in free drift, set by the e/i vectors
+        (D&apos;Amico Sec. 2.2.2). It holds whatever the in-track error. Below the limit it only
         warns.
       </Note>
     </AnalysisSection>

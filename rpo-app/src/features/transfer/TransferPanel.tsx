@@ -94,7 +94,7 @@ export function TransferPanel() {
     });
   }, [formIsValid, chiefState, deputyState, proximityConfigRaw, form.values]);
 
-  // Built from single fields, so moving the flight time does not redo the sweep.
+  // Built from single fields, so moving the TOF does not redo the sweep.
   const perchKey = formIsValid ? JSON.stringify(buildPerch(form.values)) : null;
   const perch = useMemo(
     () => (perchKey === null ? null : (JSON.parse(perchKey) as PerchGeometry)),
@@ -122,13 +122,13 @@ export function TransferPanel() {
   const canAccept = transferSlot !== null && lambertError === null && subSurface === null;
   const acceptDisabledReason =
     subSurface !== null
-      ? 'The transfer dips below 200 km. Change the flight time, revolutions or direction.'
+      ? 'The transfer periapsis is below 200 km. Change the TOF, revolutions or direction.'
       : null;
 
   return (
     <SidePanel
       title="Design the transfer"
-      intro="Fly the deputy from its own orbit to a perch next to the chief."
+      intro="Lambert transfer from the deputy's orbit to a perch near the chief."
       footer={
         <ActionButton
           onClick={handleAccept}
@@ -159,7 +159,7 @@ export function TransferPanel() {
       {form.values.perch_mode === 'custom' ? (
         <div className="flex flex-col gap-1.5">
           <div className="flex items-center justify-between">
-            <Label>custom roe (δα · dimensionless)</Label>
+            <Label>Custom ROE (dimensionless)</Label>
           </div>
           <div className="grid grid-cols-3 gap-1.5">
             {QNS_COMPONENTS.map((c) => (
@@ -183,7 +183,7 @@ export function TransferPanel() {
       ) : (
         <FieldErrorContext value={form.getFieldError('perch_offset_km')}>
           <Slider
-            label={`Offset (${form.values.perch_mode === 'v_bar' ? 'along-track' : 'radial'})`}
+            label={`Offset (${form.values.perch_mode === 'v_bar' ? 'in-track' : 'radial'})`}
             readout={`${form.values.perch_offset_km.toFixed(1)} km`}
             min={PERCH_OFFSET_MIN_KM}
             max={PERCH_OFFSET_MAX_KM}
@@ -195,7 +195,7 @@ export function TransferPanel() {
 
       <FieldErrorContext value={form.getFieldError('lambert_tof_s')}>
         <Slider
-          label="Flight time"
+          label="TOF"
           readout={formatDurationShort(form.values.lambert_tof_s)}
           min={LAMBERT_TOF_MIN_S}
           max={LAMBERT_TOF_MAX_S}
@@ -223,7 +223,7 @@ export function TransferPanel() {
 
       <FieldErrorContext value={form.getFieldError('revolutions')}>
         <Slider
-          label="Revolutions"
+          label="Revs"
           readout={`${form.values.revolutions} rev`}
           min={REVOLUTIONS_MIN}
           max={REVOLUTIONS_MAX}

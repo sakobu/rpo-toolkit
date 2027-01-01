@@ -18,7 +18,7 @@ export function DeltaVReadout() {
   if (transfer === null) {
     return (
       <div className="flex flex-col gap-1 rounded-xs border border-border bg-surface-2 px-2 py-1.5">
-        <KV k="Δv lambert" v="—" />
+        <KV k="Total Δv" v="—" />
       </div>
     );
   }
@@ -30,11 +30,11 @@ export function DeltaVReadout() {
   return (
     <div className="flex flex-col gap-1.5">
       <div className="flex flex-col gap-1 rounded-xs border border-border bg-surface-2 px-2 py-1.5">
-        <KV k="Δv total" v={`${(transfer.lambert_dv_km_s * 1000).toFixed(2)} m/s`} />
+        <KV k="Total Δv" v={`${(transfer.lambert_dv_km_s * 1000).toFixed(2)} m/s`} />
         {depDv !== null && arrDv !== null ? (
           <>
-            <KV k="Δv departure" v={`${depDv.toFixed(2)} m/s`} />
-            <KV k="Δv arrival" v={`${arrDv.toFixed(2)} m/s`} />
+            <KV k="Departure Δv" v={`${depDv.toFixed(2)} m/s`} />
+            <KV k="Arrival Δv" v={`${arrDv.toFixed(2)} m/s`} />
           </>
         ) : null}
       </div>
@@ -42,11 +42,10 @@ export function DeltaVReadout() {
       {subSurface ? (
         <Callout tone="abort">
           <div className="flex flex-col gap-1">
-            <span className="font-semibold">Transfer below 200 km altitude floor</span>
+            <span className="font-semibold">Periapsis below the 200 km floor</span>
             <span className="text-xs">
-              periapsis {subSurface.periapsis_altitude_km.toFixed(0)} km — atmospheric drag
-              invalidates the arc below this floor. adjust tof, revolutions, or direction to lift
-              the transfer ellipse above 200 km.
+              The transfer periapsis is at {subSurface.periapsis_altitude_km.toFixed(0)} km. Change
+              the TOF, revolutions or direction to raise it above 200 km.
             </span>
           </div>
         </Callout>

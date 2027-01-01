@@ -61,9 +61,9 @@ export function MissionSafetyCard() {
       </div>
       <NumberField
         id="safety-keep-out"
-        label="Keep-out"
+        label="Keep-out sphere, KOS"
         layout="inline"
-        aria-label="Keep-out distance in km"
+        aria-label="Keep-out sphere radius in km"
         value={limits.min_distance_3d_km}
         schema={keepOutSchema}
         onCommit={(min_distance_3d_km) => setSafetyConfig({ min_distance_3d_km })}
@@ -101,9 +101,9 @@ export function MissionSafetyCard() {
       {requirements !== null ? (
         <NumberField
           id="safety-hold"
-          label="Hold without burns (h)"
+          label="Free-drift hold (h)"
           layout="inline"
-          aria-label="Time to hold the separation without burns in hours"
+          aria-label="Free-drift time to hold the separation, in hours"
           value={holdS / SECONDS_PER_HOUR}
           schema={holdHoursSchema}
           onCommit={(hours) => setFormationHold(hours * SECONDS_PER_HOUR)}
@@ -137,8 +137,8 @@ export function MissionSafetyCard() {
       ) : null}
       <span className="text-xs leading-relaxed text-text-dim">
         {designing
-          ? 'Keep-out blocks the plan. Passive separation warns, and shapes the enriched perch and safe arrivals.'
-          : 'Keep-out blocks the plan. Passive separation only warns.'}
+          ? 'The KOS blocks the plan. Passive separation warns, and shapes the enriched perch and safe arrivals.'
+          : 'The KOS blocks the plan. Passive separation only warns.'}
       </span>
     </section>
   );

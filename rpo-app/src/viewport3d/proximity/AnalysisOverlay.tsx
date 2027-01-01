@@ -1,64 +1,35 @@
 import { useMemo } from 'react';
-import { Line, Sphere } from '@react-three/drei';
+import { Line } from '@react-three/drei';
 
 import { type MissionAnalysis, useAnalysis } from '@/stores/analysis';
 import { useUI } from '@/stores/ui';
 
-import {
-  avoidanceBurns,
-  legClosestPositions,
-  shadowPaths,
-  uncertaintyEllipsoids,
-} from './analysisScene';
-import BurnMarker from './BurnMarker';
+import { shadowPaths, uncertaintyEllipsoids } from './analysisScene';
 import {
   ELLIPSOID_OPACITY,
   ELLIPSOID_SEGMENTS,
   PLAN_COLORS,
-  PLAN_MARKER_RATIOS,
   SHADOW_LINE_OPACITY,
   SHADOW_LINE_WIDTH_PX,
 } from './constants';
 
-/**
- * Analysis drawn over the planned path: each leg's closest point, suggested
- * avoidance burns, the deputy's time in shadow, and 3-sigma ellipsoids.
- */
-export default function AnalysisOverlay({ sectionM }: { sectionM: number }) {
+/** Eclipse arcs of the deputy and 3-sigma ellipsoids, over the planned trajectory. */
+export default function AnalysisOverlay() {
   const analysis = useAnalysis((s) => s.analysis);
-  return analysis ? <Overlay analysis={analysis} sectionM={sectionM} /> : null;
+  return analysis ? <Overlay analysis={analysis} /> : null;
 }
 
-function Overlay({ analysis, sectionM }: { analysis: MissionAnalysis; sectionM: number }) {
+function Overlay({ analysis }: { analysis: MissionAnalysis }) {
   const showShadow = useUI((s) => s.showShadow);
-  const showUncertainty = useUI((s) => s.showUncertainty);
+  const showCovariance = useUI((s) => s.showCovariance);
   const shadows = useMemo(() => shadowPaths(analysis), [analysis]);
-  const burns = useMemo(() => avoidanceBurns(analysis), [analysis]);
-  const closest = useMemo(() => legClosestPositions(analysis), [analysis]);
   const ellipsoids = useMemo(
-    () => (showUncertainty ? uncertaintyEllipsoids(analysis) : []),
-    [analysis, showUncertainty],
+    () => (showCovariance ? uncertaintyEllipsoids(analysis) : []),
+    [analysis, showCovariance],
   );
 
   return (
     <group>
-      {closest.map((position, i) => (
-        <Sphere
-          key={`closest-${i}`}
-          args={[PLAN_MARKER_RATIOS.legClosestRadius * sectionM, 12, 12]}
-          position={position}
-        >
-          <meshBasicMaterial color={PLAN_COLORS.closest} />
-        </Sphere>
-      ))}
-      {burns.map((burn, i) => (
-        <BurnMarker
-          key={`avoid-${i}`}
-          burn={burn}
-          sectionM={sectionM}
-          color={PLAN_COLORS.avoidance}
-        />
-      ))}
       {showShadow &&
         shadows.map((points, i) => (
           <Line

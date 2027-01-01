@@ -22,7 +22,7 @@ export function EndStateSection({ mission }: { mission: WaypointMission }) {
   return (
     <AnalysisSection
       title="End state"
-      headline={`${formatDistanceKm(vectorMag(last.to_position_ric_km))} out`}
+      headline={`${formatDistanceKm(vectorMag(last.to_position_ric_km))} range`}
     >
       <div className="flex gap-0.5 text-xs">
         {FRAMES.map((f) => (

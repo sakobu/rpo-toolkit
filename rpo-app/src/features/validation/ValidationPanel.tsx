@@ -48,7 +48,7 @@ export function ValidationPanel() {
   return (
     <SidePanel
       title="Validate the plan"
-      intro="Fly the plan in full physics on the server and compare."
+      intro="Propagate the plan in full physics on the server and compare."
       footer={
         <>
           <ActionButton

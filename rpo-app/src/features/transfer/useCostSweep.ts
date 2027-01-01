@@ -9,7 +9,7 @@ import { type CostSweepInput, sweepTransferCost } from '@/stores/transferCost';
 /// Long enough to sit out a slider drag.
 const SETTLE_MS = 250;
 
-/** Recomputes the cost curve when something other than the flight time changes. */
+/** Recomputes the cost curve when something other than the TOF changes. */
 export function useCostSweep(perch: PerchGeometry | null, direction: CostSweepInput['direction']) {
   const chief = useConfig((s) => loadedVector(s.chiefState));
   const deputy = useConfig((s) => loadedVector(s.deputyState));

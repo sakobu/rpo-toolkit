@@ -8,7 +8,7 @@ import { useHotkey } from '@/hooks/useHotkey';
 import { useUI } from '@/stores/ui';
 import { withBlur } from '@/utils/blur';
 
-/** Burns, eclipses and separation over time. The title bar is always there. */
+/** Burns, eclipses, range and passive separation over time. The title bar is always there. */
 export function TimelineDock() {
   const open = useUI((s) => s.timelineOpen);
   const toggle = useUI((s) => s.toggleTimeline);

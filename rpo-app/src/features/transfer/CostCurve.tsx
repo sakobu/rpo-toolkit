@@ -55,14 +55,14 @@ type Props = {
   onPick: (point: CostPoint) => void;
 };
 
-/** Cheapest cost for each flight time. Click to use that flight time. */
+/** Minimum delta-v for each time of flight. Click to use that time of flight. */
 export function CostCurve({ current, onPick }: Props) {
   const { points, complete } = useTransferCost();
   const [hovered, setHovered] = useState<CostPoint | null>(null);
   const best = cheapest(points);
   const last = points.at(-1);
   if (!last || !best) {
-    return complete ? null : <p className="text-xs text-text-dim">Comparing flight times.</p>;
+    return complete ? null : <p className="text-xs text-text-dim">Sweeping TOF.</p>;
   }
 
   const scale = toScale(points, last.tofS);
@@ -79,15 +79,15 @@ export function CostCurve({ current, onPick }: Props) {
   return (
     <figure className="flex flex-col gap-1.5">
       <figcaption className="flex flex-col">
-        <Label>Cheapest Δv by flight time (m/s)</Label>
+        <Label>Min Δv vs TOF (m/s)</Label>
         <span className="text-xs text-text-dim">
-          {hovered ? describe(hovered) : 'Click the curve to use a flight time.'}
+          {hovered ? describe(hovered) : 'Click the curve to use that TOF.'}
         </span>
       </figcaption>
       <svg
         viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
         role="img"
-        aria-label={`Cheapest delta-v by flight time. Lowest is ${describe(best)}.`}
+        aria-label={`Minimum Δv against TOF. Lowest is ${describe(best)}.`}
         className="w-full cursor-crosshair rounded-sm border border-border bg-surface-2"
         onPointerMove={(e) => setHovered(pointAt(e))}
         onPointerLeave={() => setHovered(null)}
@@ -152,7 +152,7 @@ export function CostCurve({ current, onPick }: Props) {
       {complete ? (
         <div className="flex items-center justify-between gap-2">
           <span className="text-xs text-text-muted">{describe(best)}</span>
-          <InlineActionButton label="Use cheapest" onClick={() => onPick(best)} />
+          <InlineActionButton label="Use min Δv" onClick={() => onPick(best)} />
         </div>
       ) : null}
     </figure>

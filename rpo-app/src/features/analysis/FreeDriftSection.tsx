@@ -1,4 +1,4 @@
-import type { MissedBurn } from '@/domain/missionAnalysis';
+import type { FreeDriftLeg } from '@/domain/missionAnalysis';
 import type { MissionAnalysis } from '@/stores/analysis';
 import { useUI } from '@/stores/ui';
 import { OverlayToggle } from '@/ui/OverlayToggle';
@@ -7,35 +7,39 @@ import { formatDistanceKm } from '@/utils/format';
 import { AnalysisSection, Note, UnavailableSection } from './AnalysisSection';
 import { LegTable } from './LegTable';
 
-type Props = Pick<MissionAnalysis, 'missedBurns' | 'keepOutKm'>;
+type Props = Pick<MissionAnalysis, 'freeDrift' | 'keepOutKm'>;
 
-const TITLE = 'If a burn is missed';
+const TITLE = 'Free-drift POCA';
 
 // Less than a meter per orbit is a closed relative orbit for planning purposes.
 const BOUNDED_DRIFT_KM = 1e-3;
 
-export function MissedBurnSection({ missedBurns, keepOutKm }: Props) {
-  const showAbortPaths = useUI((s) => s.showAbortPaths);
-  const toggleAbortPaths = useUI((s) => s.toggleAbortPaths);
-  if (missedBurns.status === 'err') {
-    return <UnavailableSection title={TITLE} reason={missedBurns.message} />;
+export function FreeDriftSection({ freeDrift, keepOutKm }: Props) {
+  const showFreeDrift = useUI((s) => s.showFreeDrift);
+  const toggleFreeDrift = useUI((s) => s.toggleFreeDrift);
+  if (freeDrift.status === 'err') {
+    return <UnavailableSection title={TITLE} reason={freeDrift.message} />;
   }
-  const burns = missedBurns.value;
+  const burns = freeDrift.value;
   const worst = burns.find((m) => m.approach?.isMissionMinimum)?.approach ?? null;
-  const inside = (m: MissedBurn) => m.approach !== null && m.approach.distanceKm < keepOutKm;
+  const inside = (m: FreeDriftLeg) => m.approach !== null && m.approach.distanceKm < keepOutKm;
 
   return (
     <AnalysisSection
       title={TITLE}
       headline={formatDistanceKm(worst?.distanceKm)}
-      limit={`Keep-out is ${formatDistanceKm(keepOutKm)}`}
+      limit={`KOS ${formatDistanceKm(keepOutKm)}`}
       level={burns.some(inside) ? 'warn' : 'pass'}
     >
-      <OverlayToggle label="Free-drift paths" shown={showAbortPaths} onToggle={toggleAbortPaths} />
+      <OverlayToggle
+        label="Free-drift trajectories"
+        shown={showFreeDrift}
+        onToggle={toggleFreeDrift}
+      />
       <LegTable
-        columns={['Burn', 'Closest', 'Min e/i', 'Drift/orb']}
+        columns={['Leg', 'POCA', 'Passive', 'Drift/rev']}
         rows={burns.map((m, i) => ({
-          key: `burn-${i}`,
+          key: `leg-${i}`,
           cells: [
             `${i + 1}`,
             formatDistanceKm(m.approach?.distanceKm),
@@ -46,7 +50,8 @@ export function MissedBurnSection({ missedBurns, keepOutKm }: Props) {
         }))}
       />
       <Note>
-        The deputy coasts for the leg&apos;s flight time with no departure burn. Drift is J2 only.
+        Each row skips that leg&apos;s departure burn and drifts for its TOF. Passive is the passive
+        separation. In-track drift per orbit is J2 only.
       </Note>
     </AnalysisSection>
   );

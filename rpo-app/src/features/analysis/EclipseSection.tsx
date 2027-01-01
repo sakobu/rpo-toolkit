@@ -15,18 +15,19 @@ export function EclipseSection({ eclipse }: Props) {
   const openTimeline = useUI((s) => s.openTimeline);
 
   if (eclipse.status === 'err') {
-    return <UnavailableSection title="Time in shadow" reason={eclipse.message} />;
+    return <UnavailableSection title="Eclipse" reason={eclipse.message} />;
   }
   const { summary } = eclipse.value;
   return (
     <AnalysisSection
-      title="Time in shadow"
+      title="Eclipse"
+      limit="Share of the plan, chief"
       headline={formatPercent(summary.time_in_shadow_fraction)}
     >
-      <OverlayToggle label="Deputy shadow on path" shown={showShadow} onToggle={toggleShadow} />
-      <KV k="Shadow passes" v={String(summary.intervals.length)} />
-      <KV k="Total" v={formatDurationShort(summary.total_shadow_duration_s)} />
-      <KV k="Longest" v={formatDurationShort(summary.max_shadow_duration_s)} />
+      <OverlayToggle label="Deputy eclipse arcs" shown={showShadow} onToggle={toggleShadow} />
+      <KV k="Eclipses" v={String(summary.intervals.length)} />
+      <KV k="Total time" v={formatDurationShort(summary.total_shadow_duration_s)} />
+      <KV k="Longest eclipse" v={formatDurationShort(summary.max_shadow_duration_s)} />
       <div className="flex items-center justify-between">
         <Note>Times are for the chief.</Note>
         <InlineActionButton label="Open timeline" onClick={openTimeline} />

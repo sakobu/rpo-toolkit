@@ -18,7 +18,7 @@ export function ValidationResults() {
   ) : (
     <SidePanel
       title="Validation results"
-      intro="Run the validation to see how far the plan drifts from full physics."
+      intro="Run the validation for the position error against full physics."
     />
   );
 }

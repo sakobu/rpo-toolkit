@@ -1,20 +1,22 @@
+import { legStartsS } from '@/domain/missionAnalysis';
 import type { MissionAnalysis } from '@/stores/analysis';
 import { formatDistanceKm, formatDurationShort } from '@/utils/format';
 
 import { AnalysisSection, Note, UnavailableSection } from './AnalysisSection';
 import { LegTable } from './LegTable';
 
-type Props = Pick<MissionAnalysis, 'approaches' | 'keepOutKm'>;
+type Props = Pick<MissionAnalysis, 'approaches' | 'keepOutKm' | 'mission'>;
 
-const TITLE = 'Closest approach';
+const TITLE = 'POCA';
 
 const toMeters = (km: number): string => (km * 1000).toFixed(0);
 
-export function ApproachSection({ approaches, keepOutKm }: Props) {
+export function PocaSection({ approaches, keepOutKm, mission }: Props) {
   if (approaches.status === 'err') {
     return <UnavailableSection title={TITLE} reason={approaches.message} />;
   }
   const legs = approaches.value;
+  const starts = legStartsS(mission);
   const minimum = legs.find((a) => a?.isMissionMinimum) ?? null;
   const rows = legs.flatMap((a, i) =>
     a
@@ -24,7 +26,7 @@ export function ApproachSection({ approaches, keepOutKm }: Props) {
             cells: [
               `${i + 1}${a.isMissionMinimum ? ' *' : ''}`,
               formatDistanceKm(a.distanceKm),
-              formatDurationShort(a.elapsedS),
+              formatDurationShort(starts[i] + a.elapsedS),
             ],
             color: a.distanceKm < keepOutKm ? 'text-signal-abort' : undefined,
           },
@@ -38,12 +40,12 @@ export function ApproachSection({ approaches, keepOutKm }: Props) {
     <AnalysisSection
       title={TITLE}
       headline={formatDistanceKm(minimum?.distanceKm)}
-      limit={`Keep-out is ${formatDistanceKm(keepOutKm)}`}
+      limit={`KOS ${formatDistanceKm(keepOutKm)}`}
       level={minimum && minimum.distanceKm < keepOutKm ? 'fail' : 'pass'}
     >
-      <LegTable columns={['Leg', 'Range', 'Into leg']} rows={rows} />
+      <LegTable columns={['Leg', 'Range', 'TCA (T+)']} rows={rows} />
       <LegTable columns={['Leg', 'R (m)', 'I (m)', 'C (m)']} rows={positions} />
-      <Note>* closest point of the whole plan</Note>
+      <Note>Point of closest approach on each leg. * marks the POCA of the whole plan.</Note>
     </AnalysisSection>
   );
 }

@@ -93,7 +93,7 @@ export function WaypointCard({
           ].join(', ')}
         </span>
         {leg ? (
-          <span className="font-mono text-xs text-text">{formatDvKmS(leg.total_dv_km_s)}</span>
+          <span className="font-mono text-xs text-text">{`Δv ${formatDvKmS(leg.total_dv_km_s)}`}</span>
         ) : null}
       </button>
       {expanded ? (
@@ -130,7 +130,7 @@ export function WaypointCard({
           </div>
 
           <div className="flex items-center justify-between">
-            <Label>Flight time</Label>
+            <Label>TOF</Label>
             <div className="flex gap-0.5 text-xs">
               <SegControl active={tof === null} onClick={() => onChange({ tof_s: null })}>
                 Auto
@@ -151,7 +151,7 @@ export function WaypointCard({
             <NumberField
               id={`waypoint-${id}-tof`}
               label="Minutes"
-              aria-label={`${name} flight time in minutes`}
+              aria-label={`${name} time of flight in minutes`}
               value={tof / SECONDS_PER_MINUTE}
               schema={waypointTofMinSchema}
               onCommit={(minutes) => onChange({ tof_s: minutes * SECONDS_PER_MINUTE })}
@@ -188,10 +188,10 @@ function LegReadout({ leg }: { leg: ManeuverLeg }) {
   return (
     <div className="flex flex-col gap-1 border-t border-border pt-1.5">
       <KV
-        k="Burn out / in"
+        k="Departure / arrival Δv"
         v={`${(burns.departure * 1000).toFixed(2)} / ${formatDvKmS(burns.arrival)}`}
       />
-      <KV k="Solver" v={`Converged in ${leg.iterations}`} />
+      <KV k="Iterations" v={String(leg.iterations)} />
     </div>
   );
 }

@@ -13,7 +13,7 @@ export type AnalysisSettings = {
   velocity_sigma_m_s: number;
   dv_magnitude_sigma_pct: number;
   dv_pointing_sigma_deg: number;
-  /// Wanted distance after an avoidance burn. `null` follows the keep-out.
+  /// Wanted POCA after a COLA burn. `null` follows the keep-out sphere.
   avoidance_target_km: number | null;
   avoidance_budget_m_s: number;
 };
@@ -33,7 +33,7 @@ export const UNCERTAINTY_FIELDS = [
 export const UNCERTAINTY_LABELS: Record<UncertaintyField, string> = {
   position_sigma_m: 'Position (m)',
   velocity_sigma_m_s: 'Velocity (m/s)',
-  dv_magnitude_sigma_pct: 'Δv size (%)',
+  dv_magnitude_sigma_pct: 'Δv magnitude (%)',
   dv_pointing_sigma_deg: 'Δv pointing (°)',
 };
 

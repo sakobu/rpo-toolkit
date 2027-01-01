@@ -22,15 +22,14 @@ export function ThresholdAdvisories() {
     <div className="flex flex-col gap-2">
       {softZone ? (
         <Callout tone="hold">
-          threshold above the tested default ({softMax}). Formation design and covariance are linear
+          Threshold above the tested default ({softMax}). Formation design and covariance are linear
           in the separation and lose accuracy there.
         </Callout>
       ) : null}
       {borderline && deltaROverR !== null ? (
         <Callout tone="hold">
-          scenario δr/r ({deltaROverR.toExponential(2)}) is within{' '}
-          {Math.round(BORDERLINE_FRACTION * 100)}% of threshold ({threshold}) — small parameter
-          changes will flip classification.
+          δr/r ({deltaROverR.toExponential(2)}) is within {Math.round(BORDERLINE_FRACTION * 100)}%
+          of the threshold ({threshold}). Small changes can flip the classification.
         </Callout>
       ) : null}
     </div>

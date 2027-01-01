@@ -10,7 +10,7 @@ import { computeTransfer, type ComputeTransferInput } from '@/wasm/transfer';
 export type CostPoint = { tofS: number; revolutions: number; dvKmS: number };
 
 type TransferCost = {
-  /// Cheapest transfer for each flight time, in order of flight time.
+  /// Minimum delta-v transfer for each TOF, in order of TOF.
   points: readonly CostPoint[];
   complete: boolean;
 };
@@ -37,7 +37,7 @@ const periodS = ({ a_km }: MeanElements): number =>
 const longestTofS = (chief: MeanElements): number =>
   Math.ceil(((REVOLUTIONS_MAX + 1) * periodS(chief)) / STEP_S) * STEP_S;
 
-/// The cheapest count is the number of whole orbits that fit the flight time, or
+/// The cheapest count is the number of whole orbits that fit the TOF, or
 /// one less. Solving only those two keeps the sweep short.
 function candidateRevolutions(tofS: number, chief: MeanElements): number[] {
   const whole = Math.min(REVOLUTIONS_MAX, Math.floor(tofS / periodS(chief)));
@@ -55,7 +55,7 @@ function solve(input: CostSweepInput, tofS: number, revolutions: number): CostPo
     {
       ok: ({ lambert_dv_km_s: dvKmS, plan }): CostPoint[] =>
         plan.transfer?.feasibility.kind === 'sub_surface' ? [] : [{ tofS, revolutions, dvKmS }],
-      // Not every revolution count has a solution at every flight time.
+      // Not every revolution count has a solution at every TOF.
       err: (): CostPoint[] => [],
     },
   );
@@ -65,7 +65,7 @@ export const cheapest = (points: readonly CostPoint[]): CostPoint | null =>
   points.reduce<CostPoint | null>((best, p) => (best && best.dvKmS <= p.dvKmS ? best : p), null);
 
 /**
- * Solve the transfer over the useful range of flight times, one at a time so the
+ * Solve the transfer over the useful range of TOF, one at a time so the
  * page stays responsive. Returns a function that stops it.
  */
 export function sweepTransferCost(input: CostSweepInput, chief: MeanElements): () => void {

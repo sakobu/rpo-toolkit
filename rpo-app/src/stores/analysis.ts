@@ -17,10 +17,10 @@ import type {
 
 import {
   type CheckFailure,
+  freeDrift,
+  type FreeDriftLeg,
   type LegApproach,
   legApproaches,
-  type MissedBurn,
-  missedBurns,
   plannedApproaches,
   type ShadowBands,
   shadowBands,
@@ -54,7 +54,7 @@ export type MissionAnalysis = {
   mission: WaypointMission;
   keepOutKm: number;
   approaches: Computed<(LegApproach | null)[]>;
-  missedBurns: Computed<MissedBurn[]>;
+  freeDrift: Computed<FreeDriftLeg[]>;
   avoidance: Computed<{
     assessment: ColaAssessment;
     config: ColaConfig;
@@ -114,7 +114,7 @@ function deriveAnalysis(
     mission,
     keepOutKm,
     approaches: toComputed(approaches),
-    missedBurns: toComputed(missedBurns(mission, safety)),
+    freeDrift: toComputed(freeDrift(mission, safety)),
     avoidance: toComputed(
       flatMap(poca, (planned) =>
         map(assessAvoidance({ mission, poca: planned, propagator, config }), (assessment) => ({

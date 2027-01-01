@@ -10,7 +10,7 @@ export function ClassificationResult() {
   if (classification.status === 'idle') {
     return (
       <div className="rounded-sm border border-border bg-surface-1 px-4 py-2 font-mono text-xs text-text-dim">
-        upload both states to classify
+        Load both states to classify
       </div>
     );
   }
@@ -32,8 +32,7 @@ export function ClassificationResult() {
     <div className="flex flex-wrap items-center gap-4 rounded-sm border border-border bg-surface-1 px-4 py-2">
       <RegimePill regime={regime} />
       <span className="font-mono text-xs text-text-muted">
-        separation{' '}
-        <span className="text-text tabular-nums">{details.separation_km.toFixed(3)}</span> km
+        range <span className="text-text tabular-nums">{details.separation_km.toFixed(3)}</span> km
       </span>
       <span className="font-mono text-xs text-text-muted">
         δr/r{' '}
