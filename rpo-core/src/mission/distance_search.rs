@@ -22,7 +22,7 @@
 //! - Scan points must be close enough that the distance turns at most once
 //!   between two of them, see [`MAX_SCAN_ARC_RAD`].
 
-use crate::bracket_search;
+use crate::bracket_search::{scan_minima, ScanMinimum};
 
 /// Farthest two scan points may be apart, as an angle travelled by the chief
 /// (rad). Relative motion varies on the scale of the orbit and its first
@@ -72,37 +72,32 @@ pub fn find_distance_minima<S: Clone, E>(
         values.push(distance_km(state)?);
     }
 
+    let points: Vec<f64> = scan.iter().map(|(x, _)| *x).collect();
+    let found = scan_minima(&points, &values, |x| {
+        let at = state_at(x)?;
+        Ok((distance_km(&at)?, at))
+    })?;
+
     let mut minima: Vec<DistanceMinimum<S>> = Vec::new();
-    // Largest scan value since the last minimum.
-    let mut crest_km = f64::NEG_INFINITY;
-    for (i, &value) in values.iter().enumerate() {
-        crest_km = crest_km.max(value);
-        let before = i.saturating_sub(1);
-        let after = (i + 1).min(scan.len() - 1);
-        if value > values[before] || value > values[after] {
-            continue;
-        }
-        let mut found = DistanceMinimum { distance_km: value, at: scan[i].1.clone() };
-        // A flat stretch has nothing to refine.
-        if value < values[before] || value < values[after] {
-            let refined = golden_section(&state_at, &distance_km, scan[before].0, scan[after].0)?;
-            if refined.distance_km < found.distance_km {
-                found = refined;
-            }
-        }
+    // Scan point of the last minimum.
+    let mut last_index = 0;
+    for ScanMinimum { index, refined } in found {
+        let (distance_km, at) = refined.unwrap_or_else(|| (values[index], scan[index].1.clone()));
+        let minimum = DistanceMinimum { distance_km, at };
+        let crest_km = values[last_index..=index].iter().copied().fold(f64::NEG_INFINITY, f64::max);
         match minima.last_mut() {
             Some(last)
-                if crest_km - last.distance_km.max(found.distance_km)
+                if crest_km - last.distance_km.max(minimum.distance_km)
                     < MIN_RISE_BETWEEN_MINIMA_KM =>
             {
-                if found.distance_km < last.distance_km {
-                    *last = found;
-                    crest_km = value;
+                if minimum.distance_km < last.distance_km {
+                    *last = minimum;
+                    last_index = index;
                 }
             }
             _ => {
-                minima.push(found);
-                crest_km = value;
+                minima.push(minimum);
+                last_index = index;
             }
         }
     }
@@ -124,21 +119,6 @@ pub fn find_minimum_distance<S: Clone, E>(
     Ok(find_distance_minima(scan, state_at, distance_km)?
         .into_iter()
         .min_by(|a, b| a.distance_km.total_cmp(&b.distance_km)))
-}
-
-/// Golden-section search for a minimum inside `[lo, hi]`.
-fn golden_section<S, E>(
-    state_at: &impl Fn(f64) -> Result<S, E>,
-    distance_km: &impl Fn(&S) -> Result<f64, E>,
-    lo: f64,
-    hi: f64,
-) -> Result<DistanceMinimum<S>, E> {
-    let evaluate = |x: f64| {
-        let at = state_at(x)?;
-        Ok((distance_km(&at)?, at))
-    };
-    let (distance_km, at) = bracket_search::golden_section(evaluate, lo, hi)?;
-    Ok(DistanceMinimum { distance_km, at })
 }
 
 #[cfg(test)]

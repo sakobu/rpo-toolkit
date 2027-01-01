@@ -1,0 +1,289 @@
+//! Position uncertainty along a coast as a continuous path.
+//!
+//! The smallest Mahalanobis distance and the largest 3-sigma bound of a leg are
+//! searched on the propagation model, not read at the reported samples, for the
+//! reason given in [`super::coast`]: samples only bound them from one side.
+//!
+//! # Method
+//!
+//! Both are scanned, and every local extreme of the scan is refined by
+//! golden-section search ([`crate::bracket_search`]).
+//!
+//! The scan step follows the covariance. The Mahalanobis distance can dip for a
+//! moment much shorter than the scale of the orbit, because the uncertainty
+//! ellipsoid is thin for as short a time: with a position known to 1 mm and a
+//! velocity known to 1 cm/s, it collapses along cross-track for about 0.1 s every
+//! half orbit, when the displacement by a velocity error is zero again. For any fixed direction the
+//! standard deviation `s` of the position obeys
+//!
+//! ```text
+//! |ds/dt| <= s_v
+//! ```
+//!
+//! with `s_v` the standard deviation of the velocity in that direction
+//! (Cauchy-Schwarz on `d(s^2)/dt = 2 cov(x, v)`). The largest `s_v / s` over all
+//! directions is at most `sqrt(trace(P_rr^-1 P_vv))`, so a step of a small
+//! fraction of its inverse keeps the ellipsoid nearly constant between two scan
+//! points.
+//!
+//! # Validity
+//! - Linear covariance: small errors about the planned path.
+//! - Where the position covariance is singular to rounding
+//!   ([`SINGULAR_PIVOT_TOL`]) the step is limited by the motion of the chief alone.
+
+use nalgebra::{Matrix3, Vector3};
+
+use crate::bracket_search::minimum_along_scan;
+use crate::propagation::covariance::propagate::{
+    compute_mahalanobis_distance, propagate_covariance, roe_covariance_to_ric,
+};
+use crate::propagation::covariance::types::CovarianceState;
+use crate::propagation::covariance::CovarianceError;
+use crate::propagation::propagator::PropagatedState;
+use crate::types::Matrix6;
+
+use super::coast::{scan_steps, Coast};
+
+/// Farthest the chief may travel between two scan points (rad), about 125 points
+/// per orbit. Enough for the 3-sigma bounds and the relative position, which
+/// vary on the scale of the orbit and its first harmonics.
+const MAX_COVARIANCE_SCAN_ARC_RAD: f64 = 0.05;
+
+/// Largest relative change of the position uncertainty, in any direction,
+/// between two scan points.
+const MAX_SPREAD_CHANGE: f64 = 0.1;
+
+/// Share of a position variance not explained by the other axes below which the
+/// covariance counts as singular. It is the squared Cholesky pivot over the
+/// variance. Rounding leaves about 1e-15, so 1e-12 keeps three digits.
+const SINGULAR_PIVOT_TOL: f64 = 1.0e-12;
+
+/// A coast and the uncertainty it starts with.
+pub(crate) struct CoastCovariance<'a> {
+    /// Planned path.
+    pub(crate) coast: Coast<'a>,
+    /// ROE covariance at the start of the coast, after any burn there.
+    pub(crate) departure_covariance_roe: Matrix6,
+}
+
+/// Planned state and its uncertainty at one instant.
+pub(crate) struct UncertainState {
+    /// Planned state.
+    pub(crate) nominal: PropagatedState,
+    /// Covariance of the ROE.
+    pub(crate) covariance_roe: Matrix6,
+    /// Covariance of the RIC position and velocity (km, km/s).
+    covariance_ric: Matrix6,
+}
+
+/// Worst values over a coast, both ends included.
+pub(crate) struct CovarianceExtremes {
+    /// Largest 3-sigma position bound on any RIC axis (km).
+    pub(crate) max_sigma3_position_km: f64,
+    /// Smallest Mahalanobis distance to the chief.
+    pub(crate) min_mahalanobis_distance: f64,
+}
+
+impl UncertainState {
+    fn covariance_position_km2(&self) -> Matrix3<f64> {
+        self.covariance_ric.fixed_view::<3, 3>(0, 0).into_owned()
+    }
+
+    fn sigma3_position_km(&self) -> Vector3<f64> {
+        // Rounding can leave a zero variance slightly negative.
+        self.covariance_position_km2().diagonal().map(|variance| 3.0 * variance.max(0.0).sqrt())
+    }
+
+    fn mahalanobis_distance(&self) -> f64 {
+        compute_mahalanobis_distance(
+            &self.nominal.ric.position_ric_km,
+            &self.covariance_position_km2(),
+        )
+    }
+
+    /// Upper bound on the relative rate of change of the position uncertainty in
+    /// any direction (1/s), or `None` where the covariance is singular.
+    fn spread_rate_per_s(&self) -> Option<f64> {
+        let position = self.covariance_position_km2();
+        let velocity = self.covariance_ric.fixed_view::<3, 3>(3, 3).into_owned();
+        let cholesky = position.cholesky()?;
+        let pivots = cholesky.l_dirty().diagonal();
+        let resolved = pivots
+            .iter()
+            .zip(position.diagonal().iter())
+            .all(|(pivot, variance)| pivot * pivot > SINGULAR_PIVOT_TOL * variance);
+        resolved.then(|| cholesky.solve(&velocity).trace().max(0.0).sqrt())
+    }
+
+    /// The values reported for a sample.
+    pub(crate) fn report(&self) -> CovarianceState {
+        CovarianceState {
+            epoch: self.nominal.epoch,
+            elapsed_s: self.nominal.elapsed_s,
+            covariance_roe: self.covariance_roe,
+            covariance_ric_position_km2: self.covariance_position_km2(),
+            sigma3_position_ric_km: self.sigma3_position_km(),
+            mahalanobis_distance: self.mahalanobis_distance(),
+        }
+    }
+}
+
+impl CoastCovariance<'_> {
+    /// State at a time from the start of the coast (s).
+    pub(crate) fn state_at(&self, elapsed_s: f64) -> Result<UncertainState, CovarianceError> {
+        let nominal = self.coast.state_at(elapsed_s)?;
+        let covariance_roe = propagate_covariance(
+            &self.departure_covariance_roe,
+            &self.coast.departure.chief,
+            elapsed_s,
+        )?;
+        let covariance_ric =
+            roe_covariance_to_ric(&covariance_roe, &nominal.roe, &nominal.chief_mean)?;
+        Ok(UncertainState { nominal, covariance_roe, covariance_ric })
+    }
+
+    /// Worst values over the whole coast.
+    pub(crate) fn extremes(&self) -> Result<CovarianceExtremes, CovarianceError> {
+        let (times_s, states) = self.scan()?;
+
+        let distances: Vec<f64> = states.iter().map(UncertainState::mahalanobis_distance).collect();
+        let min_mahalanobis_distance = minimum_along_scan(&times_s, &distances, |t| {
+            Ok::<_, CovarianceError>(self.state_at(t)?.mahalanobis_distance())
+        })?;
+
+        // Each axis on its own: the largest of the three can peak twice
+        // between two scan points.
+        let mut max_sigma3_position_km = 0.0_f64;
+        for axis in 0..3 {
+            let negated: Vec<f64> = states.iter().map(|s| -s.sigma3_position_km()[axis]).collect();
+            let lowest = minimum_along_scan(&times_s, &negated, |t| {
+                Ok::<_, CovarianceError>(-self.state_at(t)?.sigma3_position_km()[axis])
+            })?;
+            max_sigma3_position_km = max_sigma3_position_km.max(-lowest);
+        }
+
+        Ok(CovarianceExtremes { max_sigma3_position_km, min_mahalanobis_distance })
+    }
+
+    /// States close enough together to search between them, both ends included,
+    /// with their times from the start of the coast (s).
+    fn scan(&self) -> Result<(Vec<f64>, Vec<UncertainState>), CovarianceError> {
+        let duration_s = self.coast.duration_s;
+        let fewest_steps =
+            scan_steps(&self.coast.departure.chief, duration_s, MAX_COVARIANCE_SCAN_ARC_RAD)?;
+        let longest_step_s = duration_s / f64::from(fewest_steps);
+
+        let mut times_s = vec![0.0];
+        let mut states = vec![self.state_at(0.0)?];
+        let mut elapsed_s = 0.0;
+        while elapsed_s < duration_s {
+            let step_s = states
+                .last()
+                .and_then(UncertainState::spread_rate_per_s)
+                .map_or(longest_step_s, |rate| longest_step_s.min(MAX_SPREAD_CHANGE / rate));
+            elapsed_s = (elapsed_s + step_s).min(duration_s);
+            times_s.push(elapsed_s);
+            states.push(self.state_at(elapsed_s)?);
+        }
+        Ok((times_s, states))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bracket_search::{bisect_sign_change, golden_section};
+    use crate::elements::roe_to_ric::ric_to_roe;
+    use crate::mission::distance_search::MAX_SCAN_ARC_RAD;
+    use crate::propagation::covariance::{ric_accuracy_to_roe_covariance, NavigationAccuracy};
+    use crate::propagation::propagator::PropagationModel;
+    use crate::test_helpers::{iss_like_elements, test_epoch};
+    use crate::types::{DepartureState, RICState};
+
+    /// Three quarters of an orbit that starts in the orbital plane of the chief,
+    /// 5 m ahead, and leaves it at 1 m/s.
+    fn plane_crossing(nav: &NavigationAccuracy) -> CoastCovariance<'static> {
+        let chief = iss_like_elements();
+        let ric = RICState {
+            position_ric_km: Vector3::new(0.0, 0.005, 0.0),
+            velocity_ric_km_s: Vector3::new(0.0, 0.0, 1.0e-3),
+        };
+        let roe = ric_to_roe(&ric, &chief).unwrap();
+        CoastCovariance {
+            coast: Coast {
+                departure: DepartureState { roe, chief, epoch: test_epoch() },
+                duration_s: 0.75 * chief.period().unwrap(),
+                propagator: &PropagationModel::J2Stm,
+            },
+            departure_covariance_roe: ric_accuracy_to_roe_covariance(nav, &roe, &chief).unwrap(),
+        }
+    }
+
+    fn accuracy(position_sigma_km: f64, velocity_sigma_km_s: f64) -> NavigationAccuracy {
+        NavigationAccuracy {
+            position_sigma_ric_km: Vector3::repeat(position_sigma_km),
+            velocity_sigma_ric_km_s: Vector3::repeat(velocity_sigma_km_s),
+        }
+    }
+
+    /// Cross-track, the deputy is 1 m/s over 1 cm/s = 100 sigma away at all
+    /// times but the plane crossing after half an orbit, where both the distance
+    /// and its spread vanish, down to the 1 mm of the start. The dip lasts
+    /// about 0.1 s and a scan at the steps of the distance search, 8.8 s, misses it.
+    #[test]
+    fn finds_a_dip_far_shorter_than_the_orbit() {
+        let path = plane_crossing(&accuracy(1.0e-6, 1.0e-5));
+        let duration_s = path.coast.duration_s;
+        let distance = |t: f64| path.state_at(t).unwrap().mahalanobis_distance();
+
+        let steps = scan_steps(&path.coast.departure.chief, duration_s, MAX_SCAN_ARC_RAD).unwrap();
+        let scanned = (0..=steps)
+            .map(|k| distance(duration_s * f64::from(k) / f64::from(steps)))
+            .fold(f64::INFINITY, f64::min);
+
+        let cross_track_km = |t| path.coast.state_at(t).map(|s| s.ric.position_ric_km.z);
+        let crossing_s =
+            bisect_sign_change(cross_track_km, 0.3 * duration_s, duration_s, 1.0e-6).unwrap();
+        // The distance falls by 1 sigma per mm, so the bottom is within
+        // milliseconds of the crossing.
+        let (dip, ()) =
+            golden_section(|t| Ok::<_, ()>((distance(t), ())), crossing_s - 0.01, crossing_s + 0.01)
+                .unwrap();
+        assert!(scanned > 10.0 * dip, "scan {scanned}, dip {dip}");
+
+        // Both stop within 20 us of the bottom at worst, a few nanoseconds here,
+        // where the distance is flat to well below this.
+        let found = path.extremes().unwrap().min_mahalanobis_distance;
+        assert!((found - dip).abs() < 1.0e-6 * dip, "{found}, dip {dip}");
+    }
+
+    /// A perfectly known start has no spread, so the distance is infinite there
+    /// and finite as soon as the velocity error has grown into one.
+    #[test]
+    fn exactly_known_position_at_the_start() {
+        let path = plane_crossing(&accuracy(0.0, 1.0e-5));
+        assert!(path.state_at(0.0).unwrap().spread_rate_per_s().is_none());
+        let extremes = path.extremes().unwrap();
+        assert!(extremes.min_mahalanobis_distance.is_finite());
+        assert!(extremes.max_sigma3_position_km.is_finite());
+    }
+
+    #[test]
+    fn no_uncertainty_at_all() {
+        let mut path = plane_crossing(&accuracy(1.0e-6, 1.0e-5));
+        path.departure_covariance_roe = Matrix6::zeros();
+        let extremes = path.extremes().unwrap();
+        assert!(extremes.min_mahalanobis_distance.is_infinite());
+        assert!(extremes.max_sigma3_position_km.abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn a_coast_of_no_length_has_the_values_of_its_start() {
+        let mut path = plane_crossing(&accuracy(1.0e-3, 1.0e-6));
+        path.coast.duration_s = 0.0;
+        let start = path.state_at(0.0).unwrap();
+        let extremes = path.extremes().unwrap();
+        assert!((extremes.min_mahalanobis_distance - start.mahalanobis_distance()).abs() < f64::EPSILON);
+        assert!((extremes.max_sigma3_position_km - start.sigma3_position_km().max()).abs() < f64::EPSILON);
+    }
+}

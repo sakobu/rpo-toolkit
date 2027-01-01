@@ -1,7 +1,7 @@
-//! Searches for a point of a continuous function inside a known bracket.
+//! Searches for a point of a continuous function inside a known bracket, and for
+//! the minima of one that has been scanned.
 //!
-//! Both searches only need values, no derivatives, and cannot leave their
-//! bracket.
+//! They only need values, no derivatives, and cannot leave their bracket.
 //!
 //! # References
 //! - Brent, "Algorithms for Minimization without Derivatives", 1973, Ch. 4
@@ -60,6 +60,68 @@ pub(crate) fn golden_section<S, E>(
     Ok(if m1.0 < m2.0 { m1 } else { m2 })
 }
 
+/// Local minimum of a scanned function.
+pub(crate) struct ScanMinimum<S> {
+    /// Scan point with the lowest value around the minimum.
+    pub(crate) index: usize,
+    /// Value and state between the scan points next to it, if lower than there.
+    pub(crate) refined: Option<(f64, S)>,
+}
+
+/// Find every local minimum of a scanned function, in order, and refine it by
+/// golden-section search between the scan points on either side. An end counts if
+/// the function grows away from it, and so does every point of a flat stretch.
+///
+/// # Arguments
+/// * `points`: scan points, strictly increasing
+/// * `values`: value at each scan point
+/// * `evaluate`: value at any point of the scan range, and anything the caller
+///   wants to keep from there
+///
+/// # Invariants
+/// - `points` and `values` are of equal length
+/// - the function turns at most once between two scan points
+///
+/// # Errors
+/// Passes on the first error of `evaluate`.
+pub(crate) fn scan_minima<S, E>(
+    points: &[f64],
+    values: &[f64],
+    evaluate: impl Fn(f64) -> Result<(f64, S), E>,
+) -> Result<Vec<ScanMinimum<S>>, E> {
+    let mut minima = Vec::new();
+    for (index, &value) in values.iter().enumerate() {
+        let before = index.saturating_sub(1);
+        let after = (index + 1).min(values.len() - 1);
+        if value > values[before] || value > values[after] {
+            continue;
+        }
+        // A flat stretch has nothing to refine.
+        let refined = if value < values[before] || value < values[after] {
+            Some(golden_section(&evaluate, points[before], points[after])?)
+                .filter(|(lowest, _)| *lowest < value)
+        } else {
+            None
+        };
+        minima.push(ScanMinimum { index, refined });
+    }
+    Ok(minima)
+}
+
+/// Smallest value of a scanned function, infinite for an empty scan. See
+/// [`scan_minima`] for the arguments, invariants and errors.
+pub(crate) fn minimum_along_scan<E>(
+    points: &[f64],
+    values: &[f64],
+    value_at: impl Fn(f64) -> Result<f64, E>,
+) -> Result<f64, E> {
+    let minima = scan_minima(points, values, |x| Ok((value_at(x)?, ())))?;
+    Ok(minima
+        .into_iter()
+        .map(|minimum| minimum.refined.map_or(values[minimum.index], |(value, ())| value))
+        .fold(f64::INFINITY, f64::min))
+}
+
 /// Bisect for the point where a function changes sign inside `[lo, hi]`, to
 /// within `tolerance` (Brent 1973, Ch. 4).
 ///
@@ -103,6 +165,29 @@ mod tests {
         // 4 * BRACKET_FRACTION_TOL, and its square for the value
         assert!((x - 1.3).abs() < 4.0e-6, "{x}");
         assert!((value + 2.0).abs() < 1.0e-10, "{value}");
+    }
+
+    /// The lower of two minima lies next to the higher scan point.
+    #[test]
+    fn minimum_along_a_scan_is_refined() {
+        let value_at = |x: f64| if x < 3.0 { 0.5 + (x - 1.0).abs() } else { 0.1 + (x - 4.5).abs() };
+        let points = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
+        let values = points.map(value_at);
+        let found = minimum_along_scan(&points, &values, |x| Ok::<_, Infallible>(value_at(x)));
+        // 2 * BRACKET_FRACTION_TOL, as the function is not flat at its minimum
+        assert!((found.unwrap() - 0.1).abs() < 2.0e-6);
+    }
+
+    /// An infinite value next to a minimum does not hide it.
+    #[test]
+    fn minimum_next_to_an_infinite_value() {
+        let value_at = |x: f64| if x > 0.0 { 1.0 + x } else { f64::INFINITY };
+        let points = [0.0, 1.0, 2.0];
+        let values = points.map(value_at);
+        let found = minimum_along_scan(&points, &values, |x| Ok::<_, Infallible>(value_at(x))).unwrap();
+        // The function falls to 1 towards its infinite end.
+        assert!((found - 1.0).abs() < 2.0e-6, "{found}");
+        assert!(minimum_along_scan(&[], &[], Ok::<f64, Infallible>).unwrap().is_infinite());
     }
 
     #[test]
