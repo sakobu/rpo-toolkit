@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/sakobu/rpo-toolkit/docs/schema/pipeline-input.schema.json",
   "title": "PipelineInput",
-  "description": "Canonical mission input for the RPO planner. Used by the CLI (as JSON file input for mission, validate, and mc commands). The WebSocket API uses the same domain types (StateVector, SpacecraftConfig, WaypointMission, etc.) but each message carries only the fields it needs rather than wrapping a full PipelineInput. Optional fields that have no default also accept null, which means the same as leaving them out. This schema is stricter than the parser: it rejects unknown fields, which the parser ignores, and some values that make no physical sense.",
+  "description": "Canonical mission input for the RPO planner. Used by the CLI (as JSON file input for mission, validate, and mc commands). The WebSocket API uses the same domain types (StateVector, SpacecraftConfig, WaypointMission, etc.) but each message carries only the fields it needs rather than wrapping a full PipelineInput. Optional fields that have no default also accept null, which means the same as leaving them out. This schema is stricter than the parser: it also rejects some values that make no physical sense.",
   "type": "object",
   "required": ["chief", "deputy", "waypoints"],
   "properties": {

@@ -173,7 +173,7 @@ cargo run -p rpo-cli -- eclipse -i examples/mission.json
 
 ## Input Format
 
-All porcelain commands accept a `PipelineInput` JSON file. See the [JSON Schema](schema/pipeline-input.schema.json) for every field. The `config.targeting`, `config.tof`, `config.safety`, `lambert_config` and `proximity` blocks are optional, but a block that is given must have all its fields. Unknown fields are ignored without a warning, so check a file against the schema to catch typing mistakes.
+All porcelain commands accept a `PipelineInput` JSON file. See the [JSON Schema](schema/pipeline-input.schema.json) for every field. The `config.targeting`, `config.tof`, `config.safety`, `lambert_config` and `proximity` blocks are optional, but a block that is given must have all its fields.
 
 Example files in `examples/`:
 
