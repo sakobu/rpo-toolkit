@@ -10,7 +10,7 @@ import { KV } from '@/ui/KV';
 import { formatDistanceKm } from '@/utils/format';
 import { type SafeAlternative, safeAlternative } from '@/wasm/enrichment';
 
-import { isSafeArrival, type WaypointDraft, type WaypointPatch } from './waypoint';
+import { isGivenArrival, isSafeArrival, type WaypointDraft, type WaypointPatch } from './waypoint';
 
 // An accepted alternative lands on the requested separation to rounding error.
 const MET_FRACTION = 0.999;
@@ -72,13 +72,13 @@ export function SafeAlternativeCard({ waypoint, name, leg, requirements, onChang
     );
   }
 
-  // Holding means arriving at rest, which leaves no velocity to adjust.
-  if (waypoint.arrival === 'hold') {
+  // The arrival velocity is already chosen, which leaves none to adjust.
+  if (waypoint.arrival === 'hold' || isGivenArrival(waypoint.arrival)) {
     return (
       <div className="flex flex-col gap-1 border-t border-border pt-1.5">
         {planned}
         <span className="text-xs leading-relaxed text-text-dim">
-          A hold fixes the arrival velocity. Switch to transit for a safe alternative.
+          The arrival velocity is fixed. Switch to transit for a safe alternative.
         </span>
       </div>
     );

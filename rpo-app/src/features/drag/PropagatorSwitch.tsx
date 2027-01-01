@@ -22,6 +22,14 @@ function useWaitReason(): string {
   return anyRunning ? 'Drag estimate continues after the current run.' : 'Estimating drag.';
 }
 
+/// Below the last digit on screen the rate would read 0.0 or -0.0.
+const SHOWN_RATE_KM = 1e-4;
+
+const describeRate = (kmPerHour: number): string =>
+  Math.abs(kmPerHour) < SHOWN_RATE_KM
+    ? `less than ${formatDistanceKm(SHOWN_RATE_KM)}`
+    : formatDistanceKm(kmPerHour);
+
 function describe(estimate: DragEstimate, chiefSmaKm: number | null, waitReason: string): string {
   switch (estimate.status) {
     case 'idle':
@@ -37,7 +45,7 @@ function describe(estimate: DragEstimate, chiefSmaKm: number | null, waitReason:
     case 'ready':
       return chiefSmaKm === null
         ? 'Drag estimate ready.'
-        : `Drag changes the relative semi-major axis by ${formatDistanceKm(estimate.rates.mean.da_dot * chiefSmaKm * 3600)} per hour.`;
+        : `Drag changes the relative semi-major axis by ${describeRate(estimate.rates.mean.da_dot * chiefSmaKm * 3600)} per hour.`;
   }
 }
 

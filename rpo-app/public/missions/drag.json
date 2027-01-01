@@ -1,0 +1,48 @@
+{
+  "chief": {
+    "epoch": "2024-01-01T00:00:00 UTC",
+    "position_eci_km": [5876.261, 3392.661, 0.0],
+    "velocity_eci_km_s": [-2.380512, 4.123167, 6.006917]
+  },
+  "deputy": {
+    "epoch": "2024-01-01T00:00:00 UTC",
+    "position_eci_km": [5875.328414, 3394.27496, 2.348429],
+    "velocity_eci_km_s": [-2.383448858, 4.12147086, 6.006916396]
+  },
+  "chief_config": "cubesat_6u",
+  "deputy_config": "servicer_500kg",
+  "waypoints": [
+    {
+      "label": "Hold 1 km ahead",
+      "position_ric_km": [0, 1, 0],
+      "velocity_ric_km_s": [0, 0, 0],
+      "tof_s": 9000
+    },
+    {
+      "label": "Hold 500 m ahead",
+      "position_ric_km": [0, 0.5, 0],
+      "velocity_ric_km_s": [0, 0, 0],
+      "tof_s": 14400
+    },
+    {
+      "label": "Stay 500 m ahead",
+      "position_ric_km": [0, 0.5, 0],
+      "velocity_ric_km_s": [0, 0, 0],
+      "tof_s": 14400
+    }
+  ],
+  "config": {
+    "safety": {
+      "min_distance_3d_km": 0.1,
+      "min_ei_separation_km": 0.15
+    }
+  },
+  "navigation_accuracy": {
+    "position_sigma_ric_km": [0.001, 0.001, 0.001],
+    "velocity_sigma_ric_km_s": [1e-6, 1e-6, 1e-6]
+  },
+  "maneuver_uncertainty": {
+    "magnitude_sigma": 0.01,
+    "pointing_sigma_rad": 0.017453
+  }
+}

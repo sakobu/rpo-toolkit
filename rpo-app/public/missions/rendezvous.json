@@ -1,0 +1,77 @@
+{
+  "chief": {
+    "epoch": "2024-01-01T00:00:00 UTC",
+    "position_eci_km": [5876.261, 3392.661, 0.0],
+    "velocity_eci_km_s": [-2.380512, 4.123167, 6.006917]
+  },
+  "deputy": {
+    "epoch": "2024-01-01T00:00:00 UTC",
+    "position_eci_km": [5199.839421, 4281.648523, 1398.070066],
+    "velocity_eci_km_s": [-3.993103, 2.970313, 5.76454]
+  },
+  "chief_config": {
+    "custom": {
+      "dry_mass_kg": 400,
+      "drag_area_m2": 0.816,
+      "coeff_drag": 2.2,
+      "srp_area_m2": 0.816,
+      "coeff_reflectivity": 1.5
+    }
+  },
+  "deputy_config": "servicer_500kg",
+  "perch": {
+    "custom": {
+      "da": 0,
+      "dlambda": -0.000737459,
+      "dex": 0,
+      "dey": 4.4248e-5,
+      "dix": 0,
+      "diy": 4.4248e-5
+    }
+  },
+  "lambert_tof_s": 20400,
+  "lambert_config": {
+    "direction": "auto",
+    "revolutions": 3
+  },
+  "waypoints": [
+    {
+      "label": "To 2 km behind",
+      "position_ric_km": [0.1005, -2.5627, -0.2811],
+      "velocity_ric_km_s": [-0.0003155, -0.0002312, -0.0001166],
+      "tof_s": 12600.0
+    },
+    {
+      "label": "To 500 m behind",
+      "position_ric_km": [-0.2917, -0.6335, -0.0672],
+      "velocity_ric_km_s": [-7.64e-5, 0.0006604, 0.0003314],
+      "tof_s": 12600.0
+    },
+    {
+      "label": "Center on the chief",
+      "position_ric_km": [-0.0303, 0.5967, 0.2979],
+      "velocity_ric_km_s": [0.0003376, 6.87e-5, 3.42e-5],
+      "tof_s": 12600.0
+    },
+    {
+      "label": "Coast around the chief",
+      "position_ric_km": [0.2944, -0.1126, -0.0583],
+      "velocity_ric_km_s": [-6.42e-5, -0.0006658, -0.0003331],
+      "tof_s": 7200.0
+    }
+  ],
+  "config": {
+    "safety": {
+      "min_distance_3d_km": 0.1,
+      "min_ei_separation_km": 0.1
+    }
+  },
+  "navigation_accuracy": {
+    "position_sigma_ric_km": [0.001, 0.001, 0.001],
+    "velocity_sigma_ric_km_s": [1e-6, 1e-6, 1e-6]
+  },
+  "maneuver_uncertainty": {
+    "magnitude_sigma": 0.01,
+    "pointing_sigma_rad": 0.017453
+  }
+}

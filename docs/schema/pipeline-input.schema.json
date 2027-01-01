@@ -16,7 +16,7 @@
     },
     "perch": {
       "$ref": "#/$defs/PerchGeometry",
-      "description": "Perch orbit geometry for Lambert-to-proximity handoff. Default: V-bar hold at 5 km.",
+      "description": "Perch orbit geometry for Lambert-to-proximity handoff. Not used when the mission starts in proximity. Default: V-bar hold at 5 km.",
       "default": { "v_bar": { "along_track_km": 5.0 } }
     },
     "lambert_tof_s": {

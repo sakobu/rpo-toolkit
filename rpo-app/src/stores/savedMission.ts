@@ -42,7 +42,7 @@ function takeSnapshot() {
   };
 }
 
-type Snapshot = ReturnType<typeof takeSnapshot>;
+export type Snapshot = ReturnType<typeof takeSnapshot>;
 
 function readSnapshot(): Snapshot | null {
   try {
@@ -156,6 +156,9 @@ export function restoreMission(): void {
   useAnalysis.subscribe(scheduleSave);
   window.addEventListener('pagehide', saveNow);
 }
+
+/** Put a complete mission in place of the current one. Needs WASM. */
+export const openMission = applySnapshot;
 
 /** Forget the saved mission and start with an empty app. */
 export function clearMission(): void {

@@ -19,10 +19,17 @@ export const ARRIVAL_HINTS: Record<ArrivalMode, string> = {
 /// valid for the position it was computed at.
 export type SafeArrival = { safe_velocity_ric_km_s: [number, number, number] };
 
-export type WaypointArrival = ArrivalMode | SafeArrival;
+/// Arrive with a velocity given by a mission file, such as the one that puts the
+/// deputy on a chosen relative orbit. Only valid for its position, like the above.
+export type GivenArrival = { given_velocity_ric_km_s: [number, number, number] };
+
+export type WaypointArrival = ArrivalMode | SafeArrival | GivenArrival;
 
 export const isSafeArrival = (arrival: WaypointArrival): arrival is SafeArrival =>
-  typeof arrival === 'object';
+  typeof arrival === 'object' && 'safe_velocity_ric_km_s' in arrival;
+
+export const isGivenArrival = (arrival: WaypointArrival): arrival is GivenArrival =>
+  typeof arrival === 'object' && 'given_velocity_ric_km_s' in arrival;
 
 export type WaypointDraft = {
   id: number;
@@ -32,18 +39,20 @@ export type WaypointDraft = {
   tof_s: number | null;
   // The user declined the safe alternative for this position.
   alternative_dismissed: boolean;
+  // What the stop is for, in missions that come with names.
+  label?: string;
 };
 
 export type WaypointPatch = Partial<Omit<WaypointDraft, 'id'>>;
 
-/// Apply an edit. Moving a waypoint drops what was decided about its safe
-/// alternative, because both the velocity and the dismissal were for the old
-/// position.
+/// Apply an edit. Moving a waypoint drops its name and what was decided about its
+/// arrival, because all of it was for the old position.
 export function patchWaypoint(draft: WaypointDraft, patch: WaypointPatch): WaypointDraft {
   const decided = patch.position_ric_km
     ? {
-        arrival: isSafeArrival(draft.arrival) ? ('transit' as const) : draft.arrival,
+        arrival: typeof draft.arrival === 'object' ? ('transit' as const) : draft.arrival,
         alternative_dismissed: false,
+        label: undefined,
       }
     : {};
   return { ...draft, ...decided, ...patch };
@@ -75,6 +84,7 @@ export const waypointTofMinSchema = boundedNumber(
 
 function arrivalVelocity(arrival: WaypointArrival): [number, number, number] | undefined {
   if (isSafeArrival(arrival)) return arrival.safe_velocity_ric_km_s;
+  if (isGivenArrival(arrival)) return arrival.given_velocity_ric_km_s;
   return arrival === 'hold' ? [0, 0, 0] : undefined;
 }
 

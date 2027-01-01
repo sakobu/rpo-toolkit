@@ -1,0 +1,76 @@
+{
+  "chief": {
+    "epoch": "2006-07-02T00:00:00 UTC",
+    "position_eci_km": [-6971.773148, -1215.623438, 4.400834],
+    "velocity_eci_km_s": [-0.178966756, 1.053312544, 7.433998813]
+  },
+  "deputy": {
+    "epoch": "2006-07-02T00:00:00 UTC",
+    "position_eci_km": [-6971.624892, -1215.970573, 3.458599],
+    "velocity_eci_km_s": [-0.179519137, 1.053434974, 7.434061307]
+  },
+  "chief_config": {
+    "custom": {
+      "dry_mass_kg": 42.5,
+      "drag_area_m2": 0.38,
+      "coeff_drag": 2.25,
+      "srp_area_m2": 0.55,
+      "coeff_reflectivity": 1.2
+    }
+  },
+  "deputy_config": {
+    "custom": {
+      "dry_mass_kg": 154.4,
+      "drag_area_m2": 1.3,
+      "coeff_drag": 2.5,
+      "srp_area_m2": 2.5,
+      "coeff_reflectivity": 1.32
+    }
+  },
+  "waypoints": [
+    {
+      "label": "Configuration 1",
+      "position_ric_km": [-0.4822, 0.267, 0.2132],
+      "velocity_ric_km_s": [0.0001412, 0.0010206, 0.0002265],
+      "tof_s": 7500.0
+    },
+    {
+      "label": "To configuration 2",
+      "position_ric_km": [-0.0562, -0.6919, -0.1979],
+      "velocity_ric_km_s": [-0.0004199, 0.0001194, 2.98e-5],
+      "tof_s": 4500.0
+    },
+    {
+      "label": "Configuration 2",
+      "position_ric_km": [-0.3889, 0.2857, 0.0458],
+      "velocity_ric_km_s": [9.92e-5, 0.0008233, 0.0002064],
+      "tof_s": 7500.0
+    },
+    {
+      "label": "To configuration 3",
+      "position_ric_km": [-0.0321, -0.396, -0.5761],
+      "velocity_ric_km_s": [-0.0003162, 6.82e-5, 0.0001771],
+      "tof_s": 4500.0
+    },
+    {
+      "label": "Configuration 3",
+      "position_ric_km": [-0.2937, 0.3193, 0.2178],
+      "velocity_ric_km_s": [6.39e-5, 0.0006219, 0.0005924],
+      "tof_s": 7500.0
+    }
+  ],
+  "config": {
+    "safety": {
+      "min_distance_3d_km": 0.1,
+      "min_ei_separation_km": 0.15
+    }
+  },
+  "navigation_accuracy": {
+    "position_sigma_ric_km": [0.001, 0.001, 0.001],
+    "velocity_sigma_ric_km_s": [1e-6, 1e-6, 1e-6]
+  },
+  "maneuver_uncertainty": {
+    "magnitude_sigma": 0.01,
+    "pointing_sigma_rad": 0.017453
+  }
+}

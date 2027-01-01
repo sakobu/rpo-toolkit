@@ -107,10 +107,13 @@ fn with_null(input: &Value, pointer: &str) -> Value {
 #[test]
 fn examples_match_the_schema() {
     let schema_accepts = schema_check();
-    for example in ["mission", "validate", "mc"] {
-        let input = load(&format!("examples/{example}.json"));
-        assert!(schema_accepts(&input), "examples/{example}.json");
-        assert!(parser_accepts(&input), "examples/{example}.json");
+    let demos = ["rendezvous", "keep-out", "drag", "reconfiguration"]
+        .map(|name| format!("rpo-app/public/missions/{name}.json"));
+    let examples = ["mission", "validate", "mc"].map(|name| format!("examples/{name}.json"));
+    for path in examples.iter().chain(&demos) {
+        let input = load(path);
+        assert!(schema_accepts(&input), "{path}");
+        assert!(parser_accepts(&input), "{path}");
     }
 }
 

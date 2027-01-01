@@ -1,0 +1,60 @@
+{
+  "chief": {
+    "epoch": "2024-01-01T00:00:00 UTC",
+    "position_eci_km": [5876.261, 3392.661, 0.0],
+    "velocity_eci_km_s": [-2.380512, 4.123167, 6.006917]
+  },
+  "deputy": {
+    "epoch": "2024-01-01T00:00:00 UTC",
+    "position_eci_km": [5876.882086, 3391.584658, -1.56562],
+    "velocity_eci_km_s": [-2.378553836, 4.124297311, 6.006916749]
+  },
+  "chief_config": {
+    "custom": {
+      "dry_mass_kg": 400,
+      "drag_area_m2": 0.816,
+      "coeff_drag": 2.2,
+      "srp_area_m2": 0.816,
+      "coeff_reflectivity": 1.5
+    }
+  },
+  "deputy_config": "servicer_500kg",
+  "waypoints": [
+    {
+      "label": "To 350 m behind",
+      "position_ric_km": [0, -0.35, 0],
+      "velocity_ric_km_s": [0, 0, 0],
+      "tof_s": 6000
+    },
+    {
+      "label": "To 350 m ahead",
+      "position_ric_km": [0, 0.35, 0],
+      "velocity_ric_km_s": [0, 0, 0],
+      "tof_s": 4500
+    },
+    {
+      "label": "To 2 km ahead",
+      "position_ric_km": [0, 2, 0],
+      "velocity_ric_km_s": [0, 0, 0],
+      "tof_s": 6000
+    }
+  ],
+  "config": {
+    "safety": {
+      "min_distance_3d_km": 0.2,
+      "min_ei_separation_km": 0.15
+    }
+  },
+  "cola": {
+    "target_distance_km": 0.25,
+    "max_dv_km_s": 0.001
+  },
+  "navigation_accuracy": {
+    "position_sigma_ric_km": [0.001, 0.001, 0.001],
+    "velocity_sigma_ric_km_s": [1e-6, 1e-6, 1e-6]
+  },
+  "maneuver_uncertainty": {
+    "magnitude_sigma": 0.01,
+    "pointing_sigma_rad": 0.017453
+  }
+}
