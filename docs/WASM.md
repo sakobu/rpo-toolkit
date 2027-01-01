@@ -177,7 +177,7 @@ compute_transfer_with_enrichment(input: TransferComputationInput, safety_require
 
 `solve_lambert` solves the single-revolution direct problem with `TransferDirection::Auto`.
 
-`solve_lambert_with_config` accepts an explicit `LambertConfig { direction, revolutions }`. For `revolutions == 0`, returns the single-revolution transfer in the requested direction. For `revolutions >= 1`, returns the long-period (low-energy) branch of the M=N family in that direction.
+`solve_lambert_with_config` accepts an explicit `LambertConfig { direction, revolutions }`. For `revolutions == 0`, returns the single-revolution transfer in the requested direction. For `revolutions >= 1`, returns the lower-delta-v transfer of the two in the M=N family in that direction.
 
 `solve_lambert_branches` returns every feasible Lambert branch (short-way + long-way, 0..=max_revs revolutions) sorted by Δv ascending. Designed for "browse transfer options" UX where the operator picks a branch.
 

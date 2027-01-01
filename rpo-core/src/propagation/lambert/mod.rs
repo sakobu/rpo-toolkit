@@ -239,7 +239,7 @@ pub struct LambertConfig {
     /// Transfer direction selection. See [`TransferDirection`].
     pub direction: TransferDirection,
     /// Number of complete revolutions: `0` for a direct transfer,
-    /// `N ≥ 1` for the `M = N` long-period branch.
+    /// `N ≥ 1` for the cheaper (lower total Δv) of the two `M = N` branches.
     pub revolutions: u8,
 }
 

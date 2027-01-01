@@ -38,7 +38,7 @@ pub fn solve_lambert(
 ///
 /// For `config.revolutions == 0`, returns the single-revolution transfer
 /// in the requested direction. For `config.revolutions == N >= 1`,
-/// returns the long-period (low-energy) branch of the M=N family.
+/// returns the lower-delta-v transfer of the two in the M=N family.
 ///
 /// # Errors
 ///
