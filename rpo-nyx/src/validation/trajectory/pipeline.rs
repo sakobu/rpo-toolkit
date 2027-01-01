@@ -742,10 +742,11 @@ mod tests {
     /// End-to-end COLA effectiveness validation.
     ///
     /// Plans a mission with a close POCA, computes avoidance, validates with nyx,
-    /// and asserts that the nyx post-COLA minimum distance exceeds the target
-    /// threshold fraction.
+    /// and asserts that the burn fires before the pass, that nyx sees the pass
+    /// without the burn, and that nyx meets the target after it.
     #[test]
     #[ignore = "requires MetaAlmanac (network on first run)"]
+    #[allow(clippy::too_many_lines)]
     fn validate_cola_effectiveness() {
         use rpo_core::mission::closest_approach::find_closest_approaches;
         use rpo_core::mission::config::SafetyConfig;
@@ -757,18 +758,16 @@ mod tests {
         };
 
         // Deputy: formation sized so POCA ~ 0.1 km (below 0.2 km threshold).
-        // Minimum distance ~ a * min(de, di). For de=di=0.1/a: min distance ~ 0.1 km.
-        // This gives scale = target/poca ~ 2, keeping COLA delta-v affordable.
-        let formation_roe = iss_formation_roe(0.1, 0.0, 0.0, 0.1);
+        let formation_roe = iss_formation_roe(0.0, 0.1, 0.1, 0.0);
         let ctx = ValidationContext::iss_with_formation(&formation_roe);
 
-        // Waypoint: along-track displacement, ~0.8 period.
-        // Along-track (T) motion is cheapest for near-circular chief orbits.
+        // Waypoint: along-track displacement over 1.3 periods. The pass comes late
+        // in the leg, which leaves room for a burn location ahead of it.
         let period = ctx.chief_elements.period().unwrap();
         let waypoints = [Waypoint {
-            position_ric_km: Vector3::new(0.0, 0.5, 0.0),
+            position_ric_km: Vector3::new(0.0, 0.3, 0.0),
             velocity_ric_km_s: Some(Vector3::zeros()),
-            tof_s: Some(0.8 * period),
+            tof_s: Some(1.3 * period),
         }];
         let propagator = PropagationModel::J2Stm;
         let config = MissionConfig {
@@ -793,12 +792,10 @@ mod tests {
         };
         let mission = plan_mission(&ctx, &plan_input);
 
-        // COLA assessment: target distance intentionally modest. Budget
-        // generous (1 km/s) because tight formations require large ROE
-        // corrections to reach the target minimum distance.
+        // COLA assessment: target distance intentionally modest.
         let cola_config = ColaConfig {
             target_distance_km: 0.2,
-            max_dv_km_s: 1.0,
+            max_dv_km_s: 0.01,
         };
         let poca: Vec<Vec<ClosestApproach>> = mission
             .legs
@@ -818,15 +815,26 @@ mod tests {
             .collect();
         let assessment = assess_cola(&mission, &poca, &propagator, &cola_config);
         let maneuvers = match &assessment {
-            ColaAssessment::Avoidance { maneuvers, .. }
-            | ColaAssessment::SecondaryConjunction { maneuvers, .. } => maneuvers.clone(),
-            ColaAssessment::Nominal => {
-                panic!(
-                    "Test formation must produce a POCA violation triggering avoidance. \
-                     Adjust deputy Keplerian offsets if this fails."
-                );
+            ColaAssessment::Avoidance { maneuvers, skipped } if skipped.is_empty() => {
+                maneuvers.clone()
             }
+            other => panic!("expected an avoidance burn on the leg, got {other:?}"),
         };
+        assert_eq!(maneuvers.len(), 1, "one violating leg needs one burn");
+
+        // The burn must precede the first pass below the target.
+        let leg_start = mission.legs[0].departure_maneuver.epoch;
+        let burn_s = (maneuvers[0].epoch - leg_start).to_seconds();
+        let first_pass_s = poca[0]
+            .iter()
+            .filter(|p| p.distance_km < cola_config.target_distance_km)
+            .map(|p| p.elapsed_s)
+            .fold(f64::INFINITY, f64::min);
+        assert!(
+            burn_s < first_pass_s,
+            "burn at {burn_s:.0} s must precede the pass at {first_pass_s:.0} s",
+        );
+
         let cola_burns = super::super::cola::convert_cola_to_burns(Some(&maneuvers), &mission)
             .expect("COLA burn conversion should succeed");
         let cola_input = ColaValidationInput {
@@ -851,6 +859,31 @@ mod tests {
         for eff in &report.cola_effectiveness {
             assert_cola_effectiveness(eff);
         }
+
+        // nyx must meet the target after the burn. The deputy departs inside the
+        // target distance, so only the part after the burn can be held to it.
+        assert_eq!(
+            report.cola_effectiveness[0].threshold_met,
+            Some(true),
+            "nyx should clear the target after the burn: {:?}",
+            report.cola_effectiveness[0],
+        );
+
+        // Without the burn nyx must see the close pass. A baseline minimum below
+        // the whole-leg minimum with the burn means the burn removed that pass.
+        let target_km = cola_config.target_distance_km;
+        let baseline_km = report
+            .pre_cola_numerical_safety
+            .as_ref()
+            .expect("pre-COLA baseline should be present when COLA burns are injected")
+            .operational
+            .min_distance_3d_km;
+        let with_burn_km = report.numerical_safety.operational.min_distance_3d_km;
+        assert!(
+            baseline_km < target_km && baseline_km < with_burn_km,
+            "nyx min distance without burn {baseline_km:.3} km, with burn {with_burn_km:.3} km, \
+             target {target_km:.3} km",
+        );
     }
 
     /// End-to-end regression: pre-COLA baseline safety must match post-COLA
