@@ -418,11 +418,11 @@ mod tests {
         let cosines = (2.0 * g + 2.0 * f).cos()
             + e * (2.0 * g + f).cos()
             + e / 3.0 * (2.0 * g + 3.0 * f).cos();
-        let q = a_r * a_r * eta * eta + a_r;
-        let braces = big_a * (q + 1.0) * f.sin()
+        let radial = a_r * a_r * eta * eta + a_r;
+        let braces = big_a * (radial + 1.0) * f.sin()
             + 0.5
                 * big_b
-                * ((1.0 - q) * (2.0 * g + f).sin() + (q + 1.0 / 3.0) * (2.0 * g + 3.0 * f).sin());
+                * ((1.0 - radial) * (2.0 * g + f).sin() + (radial + 1.0 / 3.0) * (2.0 * g + 3.0 * f).sin());
         [
             big_l
                 * gamma2
