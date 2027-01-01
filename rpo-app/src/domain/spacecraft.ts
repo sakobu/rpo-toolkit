@@ -1,5 +1,7 @@
 import * as S from '@railway-ts/pipelines/schema';
 
+import type { Vehicle } from './vehicle';
+
 export const PRESET_NAMES = ['6U CubeSat', 'Servicer 500kg', 'Custom'] as const;
 export type PresetName = (typeof PRESET_NAMES)[number];
 
@@ -59,6 +61,17 @@ export const PRESETS = {
   '6U CubeSat': { mass_kg: 12, drag_area_m2: 0.06, cd: 2.2, srp_area_m2: 0.06, cr: 1.5 },
   'Servicer 500kg': { mass_kg: 500, drag_area_m2: 1.0, cd: 2.2, srp_area_m2: 1.0, cr: 1.5 },
 } as const satisfies Record<Exclude<PresetName, 'Custom'>, PresetValues>;
+
+const fromPreset = (preset: Exclude<PresetName, 'Custom'>): SpacecraftConfig => ({
+  preset,
+  ...PRESETS[preset],
+});
+
+/// The two differ so that differential drag is available from the start.
+export const DEFAULT_SPACECRAFT: Record<Vehicle, SpacecraftConfig> = {
+  chief: fromPreset('6U CubeSat'),
+  deputy: fromPreset('Servicer 500kg'),
+};
 
 export const NUMERIC_FIELDS: readonly (keyof PresetValues)[] = [
   'mass_kg',

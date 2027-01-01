@@ -3,7 +3,7 @@ import { OrbitControls, PerspectiveCamera } from '@react-three/drei';
 import { Canvas } from '@react-three/fiber';
 import { useShallow } from 'zustand/react/shallow';
 
-import { PRESETS, type SpacecraftConfig } from '@/domain/spacecraft';
+import { DEFAULT_SPACECRAFT } from '@/domain/spacecraft';
 import { loadedVector, useConfig } from '@/stores/configuration';
 import { planVerdict, selectTransfer, usePlanner } from '@/stores/planner';
 
@@ -21,16 +21,11 @@ import WaypointMarkers from './WaypointMarkers';
 
 type WaypointDrag = { id: number; scale: ProximityScale };
 
-const FALLBACK_CONFIG: SpacecraftConfig = {
-  preset: 'Servicer 500kg',
-  ...PRESETS['Servicer 500kg'],
-};
-
 export default function ProximityViewport() {
   const { chiefConfig, deputyConfig, chiefState, deputyState } = useConfig(
     useShallow((s) => ({
-      chiefConfig: s.chiefConfig?.values ?? FALLBACK_CONFIG,
-      deputyConfig: s.deputyConfig?.values ?? FALLBACK_CONFIG,
+      chiefConfig: s.chiefConfig?.values ?? DEFAULT_SPACECRAFT.chief,
+      deputyConfig: s.deputyConfig?.values ?? DEFAULT_SPACECRAFT.deputy,
       chiefState: s.chiefState,
       deputyState: s.deputyState,
     })),

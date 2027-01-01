@@ -27,7 +27,7 @@ function describe(estimate: DragEstimate, chiefSmaKm: number | null, waitReason:
     case 'idle':
       return 'drag estimate needs a start state and valid spacecraft.';
     case 'skipped':
-      return 'identical spacecraft, so drag moves both the same way.';
+      return 'both spacecraft are the same. click edit above and change one to plan with drag.';
     case 'pending':
       return waitReason;
     case 'running':

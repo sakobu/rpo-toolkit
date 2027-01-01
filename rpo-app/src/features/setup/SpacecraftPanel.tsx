@@ -1,8 +1,11 @@
-import { type ChangeEvent, useEffect } from 'react';
+import { type ChangeEvent, useEffect, useState } from 'react';
 
+import { match } from '@railway-ts/pipelines/result';
+import { validate } from '@railway-ts/pipelines/schema';
 import { useForm } from '@railway-ts/use-form';
 
 import {
+  DEFAULT_SPACECRAFT,
   FIELD_BOUNDS,
   FIELD_LABELS,
   NUMERIC_FIELDS,
@@ -13,7 +16,7 @@ import {
   spacecraftSchema,
 } from '@/domain/spacecraft';
 import { type Vehicle, VEHICLE_LABELS } from '@/domain/vehicle';
-import { useConfig } from '@/stores/configuration';
+import { useConfig, type VehicleState } from '@/stores/configuration';
 import { FormField } from '@/ui/FormField';
 import { Input } from '@/ui/Input';
 import { Panel } from '@/ui/Panel';
@@ -24,12 +27,13 @@ type SpacecraftPanelProps = {
   vehicle: Vehicle;
 };
 
-const DEFAULT_PRESET: PresetName = 'Servicer 500kg';
-
-const initialValues: SpacecraftConfig = {
-  preset: DEFAULT_PRESET,
-  ...PRESETS[DEFAULT_PRESET],
-};
+/// Returning from the planner mounts this panel again. Start from what the user
+/// already set, so that editing one spacecraft does not reset the other.
+function initialConfig(vehicle: Vehicle): SpacecraftConfig {
+  const { chiefConfig, deputyConfig } = useConfig.getState();
+  const stored = vehicle === 'chief' ? chiefConfig : deputyConfig;
+  return stored?.isValid ? stored.values : DEFAULT_SPACECRAFT[vehicle];
+}
 
 type NumericField = (typeof NUMERIC_FIELDS)[number];
 
@@ -41,7 +45,16 @@ function isPresetName(value: string): value is PresetName {
   return (PRESET_NAMES as readonly string[]).includes(value);
 }
 
+/// An edited number field holds text until the schema parses it, and the server
+/// rejects text. Store the parsed values.
+const toVehicleState = (values: SpacecraftConfig): VehicleState =>
+  match(validate(values, spacecraftSchema), {
+    ok: (parsed): VehicleState => ({ values: parsed, isValid: true }),
+    err: (): VehicleState => ({ values, isValid: false }),
+  });
+
 export function SpacecraftPanel({ vehicle }: SpacecraftPanelProps) {
+  const [initialValues] = useState(() => initialConfig(vehicle));
   const form = useForm<SpacecraftConfig>(spacecraftSchema, {
     initialValues,
     validationMode: 'live',
@@ -63,8 +76,8 @@ export function SpacecraftPanel({ vehicle }: SpacecraftPanelProps) {
   const setter = vehicle === 'chief' ? setChiefConfig : setDeputyConfig;
 
   useEffect(() => {
-    setter({ values: form.values, isValid: form.isValid });
-  }, [form.values, form.isValid, setter]);
+    setter(toVehicleState(form.values));
+  }, [form.values, setter]);
 
   const handlePresetChange = (e: ChangeEvent<HTMLSelectElement>) => {
     const name = e.target.value;
