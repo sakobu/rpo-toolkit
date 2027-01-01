@@ -1,23 +1,37 @@
-//! ECI ↔ ECEF frame transformations via the Earth Rotation Angle.
+//! ECI ↔ ECEF frame transformations.
 //!
-//! Provides pure rotations about the (shared) Z axis between the Earth-
-//! Centered Inertial frame (J2000) and the Earth-Centered Earth-Fixed
-//! frame (body-fixed, co-rotating with Earth). Polar motion, nutation,
-//! and precession since J2000 are **not** applied — see
-//! [`crate::elements::earth_rotation`] for the precision regime.
+//! Rotates between the Earth-Centered Inertial frame (J2000) and the Earth-
+//! Centered Earth-Fixed frame (body-fixed, co-rotating with Earth) in two steps:
+//!
+//! ```text
+//! r_ecef = Rz(-ERA) · Q^T · r_eci
+//! ```
+//!
+//! `Q^T` takes the J2000 axes to the equator of date
+//! ([`crate::elements::equator_of_date`]), and the Earth Rotation Angle turns
+//! about the pole found there.
 //!
 //! Velocity transforms include the Earth-rotation correction:
-//! `v_ecef = R(-θ) · (v_eci − ω × r_eci)`.
+//! `v_ecef = R · v_eci − ω × r_ecef`, with `ω` along the ECEF Z axis.
+//!
+//! # Validity
+//!
+//! Errors on the ground: up to about 300 m from nutation, 420 m from using UTC
+//! for UT1 ([`crate::elements::earth_rotation`]) and 20 m from polar motion, all
+//! of which are left out. Leaving out precession as well would cost 14 km in
+//! 2024.
 //!
 //! # References
+//! - IERS TN 36 §5.4.1 and §5.4.4 (CIO-based transformation).
 //! - Vallado, D. A., *Fundamentals of Astrodynamics and Applications*,
 //!   4e, Ch. 3 (rotating-frame velocity transforms).
-//! - IERS TN 36 §5.5 Eq. 5.15 (ERA, used inside [`eci_to_ecef_dcm`]).
+//! - IERS TN 36 §5.5 Eq. 5.15 (ERA, used inside [`EciEcefTransform::at`]).
 
 use nalgebra::Vector3;
 
 use crate::constants::EARTH_ROTATION_RATE_RAD_S;
 use crate::elements::earth_rotation::earth_rotation_angle_rad;
+use crate::elements::equator_of_date::dcm_eci_to_equator_of_date;
 use crate::types::{EcefState, Matrix3, StateVector};
 
 use hifitime::Epoch;
@@ -32,10 +46,10 @@ fn rotation_z(theta: f64) -> Matrix3 {
 
 /// ECI → ECEF direction cosine matrix at the given epoch.
 ///
-/// Computed as `Rz(−ERA(epoch))`.
+/// Computed as `Rz(−ERA(epoch))` after the rotation to the equator of date.
 ///
 /// # Invariants
-/// - Result is orthonormal with `det = +1` (proper rotation about z).
+/// - Result is orthonormal with `det = +1`.
 /// - `eci_to_ecef_dcm(epoch).transpose() == ecef_to_eci_dcm(epoch)` within
 ///   round-off.
 ///
@@ -43,21 +57,21 @@ fn rotation_z(theta: f64) -> Matrix3 {
 /// - Vallado Ch. 3.
 #[must_use]
 pub fn eci_to_ecef_dcm(epoch: Epoch) -> Matrix3 {
-    rotation_z(-earth_rotation_angle_rad(epoch))
+    EciEcefTransform::at(epoch).dcm_eci_to_ecef
 }
 
 /// ECEF → ECI direction cosine matrix at the given epoch.
 ///
-/// Computed as `Rz(+ERA(epoch))`; transpose of [`eci_to_ecef_dcm`].
+/// Transpose of [`eci_to_ecef_dcm`].
 ///
 /// # Invariants
-/// - Result is orthonormal with `det = +1` (proper rotation about z).
+/// - Result is orthonormal with `det = +1`.
 ///
 /// # References
 /// - Vallado Ch. 3.
 #[must_use]
 pub fn ecef_to_eci_dcm(epoch: Epoch) -> Matrix3 {
-    rotation_z(earth_rotation_angle_rad(epoch))
+    EciEcefTransform::at(epoch).dcm_ecef_to_eci
 }
 
 /// Transform a position from ECI to ECEF at the given epoch.
@@ -83,18 +97,15 @@ pub fn ecef_to_eci_position_km(r_ecef_km: &Vector3<f64>, epoch: Epoch) -> Vector
 /// Applies the Earth-rotation correction to the velocity:
 ///
 /// ```text
-/// v_ecef = R(-ERA) · (v_eci − ω × r_eci)
+/// v_ecef = R · v_eci − ω × r_ecef
 /// ```
 ///
-/// where `ω = [0, 0, EARTH_ROTATION_RATE_RAD_S]` is along the shared z-axis of
-/// both frames. This is the velocity a stationary ECEF observer measures.
+/// where `R` is [`eci_to_ecef_dcm`] and `ω = [0, 0, EARTH_ROTATION_RATE_RAD_S]`
+/// on the ECEF axes. This is the velocity a stationary ECEF observer measures.
 ///
 /// # Invariants
 /// - Position magnitude is preserved.
 /// - The output `epoch` matches the input.
-/// - Because `ω` is along the rotation axis, `R(θ)·(ω × r) = ω × R(θ)·r`,
-///   so the equivalent forms `dcm·v_eci − ω × r_ecef` and
-///   `dcm·(v_eci − ω × r_eci)` are mathematically identical.
 ///
 /// # References
 /// - Vallado Ch. 3 (rotating-frame velocity transforms).
@@ -106,8 +117,8 @@ pub fn eci_to_ecef_state_km(state: &StateVector) -> EcefState {
 /// Transform a full ECEF state to ECI. Inverse of [`eci_to_ecef_state_km`].
 ///
 /// ```text
-/// r_eci = R(+ERA) · r_ecef
-/// v_eci = R(+ERA) · v_ecef + ω × r_eci
+/// r_eci = R^T · r_ecef
+/// v_eci = R^T · (v_ecef + ω × r_ecef)
 /// ```
 ///
 /// # Invariants
@@ -125,7 +136,7 @@ pub fn ecef_to_eci_state_km(state: &EcefState) -> StateVector {
 
 /// Cached ECI ↔ ECEF transform at a fixed epoch.
 ///
-/// Amortizes the ERA polynomial + sin/cos across many state transforms at
+/// Amortizes the rotation matrix across many state transforms at
 /// the same epoch (e.g., a propagated trajectory rendered in the viewport).
 /// Build once via [`EciEcefTransform::at`], then call forward/inverse
 /// position/state methods O(1).
@@ -133,7 +144,7 @@ pub fn ecef_to_eci_state_km(state: &EcefState) -> StateVector {
 /// # Invariants
 /// - `dcm_eci_to_ecef` is orthonormal with `det = +1`.
 /// - State transforms apply the `ω × r` velocity correction with `ω` along
-///   the shared z-axis with magnitude [`EARTH_ROTATION_RATE_RAD_S`].
+///   the ECEF z-axis with magnitude [`EARTH_ROTATION_RATE_RAD_S`].
 ///
 /// # References
 /// - Vallado, *Fundamentals of Astrodynamics*, 4e, Ch. 3.
@@ -146,11 +157,11 @@ pub struct EciEcefTransform {
 }
 
 impl EciEcefTransform {
-    /// Build the cached transform at `epoch` (one ERA + sin/cos).
+    /// Build the cached transform at `epoch`.
     #[must_use]
     pub fn at(epoch: Epoch) -> Self {
         let theta = earth_rotation_angle_rad(epoch);
-        let dcm_eci_to_ecef = rotation_z(-theta);
+        let dcm_eci_to_ecef = rotation_z(-theta) * dcm_eci_to_equator_of_date(epoch);
         // Transpose of a proper rotation is its inverse — explicit for clarity
         // and to avoid recomputing trig.
         let dcm_ecef_to_eci = dcm_eci_to_ecef.transpose();
@@ -196,12 +207,12 @@ impl EciEcefTransform {
     #[must_use]
     pub fn forward_state(&self, state: &StateVector) -> EcefState {
         let omega = Vector3::new(0.0, 0.0, EARTH_ROTATION_RATE_RAD_S);
-        let r_eci = state.position_eci_km;
-        let v_eci = state.velocity_eci_km_s;
+        let r_ecef = self.dcm_eci_to_ecef * state.position_eci_km;
         EcefState {
             epoch: state.epoch,
-            position_ecef_km: self.dcm_eci_to_ecef * r_eci,
-            velocity_ecef_km_s: self.dcm_eci_to_ecef * (v_eci - omega.cross(&r_eci)),
+            position_ecef_km: r_ecef,
+            velocity_ecef_km_s: self.dcm_eci_to_ecef * state.velocity_eci_km_s
+                - omega.cross(&r_ecef),
         }
     }
 
@@ -210,18 +221,18 @@ impl EciEcefTransform {
     pub fn inverse_state(&self, state: &EcefState) -> StateVector {
         let omega = Vector3::new(0.0, 0.0, EARTH_ROTATION_RATE_RAD_S);
         let r_ecef = state.position_ecef_km;
-        let v_ecef = state.velocity_ecef_km_s;
-        let r_eci = self.dcm_ecef_to_eci * r_ecef;
         StateVector {
             epoch: state.epoch,
-            position_eci_km: r_eci,
-            velocity_eci_km_s: self.dcm_ecef_to_eci * v_ecef + omega.cross(&r_eci),
+            position_eci_km: self.dcm_ecef_to_eci * r_ecef,
+            velocity_eci_km_s: self.dcm_ecef_to_eci
+                * (state.velocity_ecef_km_s + omega.cross(&r_ecef)),
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use hifitime::Epoch;
     use nalgebra::Vector3;
 
     use super::{
@@ -278,6 +289,23 @@ mod tests {
             position_eci_km: Vector3::new(a_km, 0.0, 0.0),
             velocity_eci_km_s: Vector3::new(0.0, v_circular_km_s, 0.0),
         }
+    }
+
+    /// Agreement with ERFA (km), 5 cm. ERFA keeps the locator `s` of 3e-9 rad
+    /// that this crate drops, which is 2 cm here.
+    const ERFA_POSITION_TOL_KM: f64 = 5e-5;
+
+    /// Reference: ERFA 2.0 `c2tcio` from the bias-precession pole of `pmat06`,
+    /// `s06` and `era00` at 2024-01-01T00:00:00 UTC, with UT1 = UTC and no polar
+    /// motion.
+    #[test]
+    fn position_matches_erfa() {
+        let epoch = Epoch::from_gregorian_utc_at_midnight(2024, 1, 1);
+        let ecef = eci_to_ecef_position_km(&Vector3::new(5000.0, 3000.0, 3500.0), epoch);
+        let expected =
+            Vector3::new(2_102.312_043_265_524, -5_431.274_330_709_274, 3_511.629_709_596_281);
+        let error_km = (ecef - expected).norm();
+        assert!(error_km < ERFA_POSITION_TOL_KM, "{error_km} km");
     }
 
     /// DCM must be orthonormal with determinant +1.

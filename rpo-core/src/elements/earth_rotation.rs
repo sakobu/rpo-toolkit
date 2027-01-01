@@ -17,7 +17,8 @@
 //! and mission-planner-class ground-station access windows (typical
 //! elevation masks are 5–10°).
 //!
-//! Polar motion, nutation, and precession since J2000 are **not** applied.
+//! This is the angle alone, about the pole of date. Precession is applied in
+//! [`crate::elements::eci_ecef`]; nutation and polar motion are not.
 //! Full-fidelity ITRF conversions (sub-arcsec) require EOP tables and live
 //! in `rpo-nyx` / the WebSocket API, not in WASM.
 //!
