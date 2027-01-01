@@ -792,7 +792,7 @@ mod tests {
             .collect();
         let assessment = assess_cola(&mission, &poca, &propagator, &cola_config);
         let maneuvers = match &assessment {
-            ColaAssessment::Avoidance { maneuvers, skipped } => {
+            ColaAssessment::Avoidance { maneuvers, skipped, .. } => {
                 // The formation starts inside the target distance. That is
                 // reported, and the later pass still gets its burn.
                 assert_eq!(skipped.len(), 1, "only the start: {skipped:?}");

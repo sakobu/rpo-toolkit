@@ -1022,6 +1022,7 @@ mod tests {
                 cola: None,
                 secondary_conjunctions: None,
                 cola_skipped: None,
+                cola_unverified: None,
                 failures: Vec::new(),
             },
             formation_design: Some(formation_design),

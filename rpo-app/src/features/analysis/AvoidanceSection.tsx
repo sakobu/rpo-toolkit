@@ -115,6 +115,11 @@ function Assessment({ assessment, targetKm }: { assessment: ColaAssessment; targ
           {`No burn for leg ${s.leg_index + 1}: ${s.error_message}`}
         </Problem>
       ))}
+      {assessment.unverified.map((u) => (
+        <Problem key={`unverified-${u.original_leg_index}`}>
+          {`The leg ${u.original_leg_index + 1} burn is not checked from leg ${u.first_unchecked_leg_index + 1} on: ${u.error_message}`}
+        </Problem>
+      ))}
       {assessment.maneuvers.length > 0 ? (
         <Note>Suggestion only, not added to the plan. Flying it also shifts later waypoints.</Note>
       ) : null}

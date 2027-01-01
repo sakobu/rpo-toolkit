@@ -262,39 +262,39 @@ pub fn compute_safety_analysis(
         })
     });
 
-    let (cola_maneuvers, secondary_conjunctions, cola_skipped) = cola_config
+    let assessment = cola_config
         .zip(poca.as_ref())
-        .map_or((None, None, None), |(config, poca_data)| {
-            let decision =
-                assess_cola(wp_mission, poca_data, propagator, &config);
-            match decision {
-                ColaAssessment::Nominal => (None, None, None),
-                ColaAssessment::Avoidance { maneuvers, skipped } => {
-                    let skipped_opt =
-                        if skipped.is_empty() { None } else { Some(skipped) };
-                    (Some(maneuvers), None, skipped_opt)
-                }
-                ColaAssessment::SecondaryConjunction {
-                    maneuvers,
-                    secondary_violations,
-                    skipped,
-                } => {
-                    let skipped_opt =
-                        if skipped.is_empty() { None } else { Some(skipped) };
-                    (Some(maneuvers), Some(secondary_violations), skipped_opt)
-                }
-            }
+        .map_or(ColaAssessment::Nominal, |(config, poca_data)| {
+            assess_cola(wp_mission, poca_data, propagator, &config)
         });
+    let (cola, secondary_conjunctions, skipped, unverified) = match assessment {
+        ColaAssessment::Nominal => (None, None, Vec::new(), Vec::new()),
+        ColaAssessment::Avoidance { maneuvers, skipped, unverified } => {
+            (Some(maneuvers), None, skipped, unverified)
+        }
+        ColaAssessment::SecondaryConjunction {
+            maneuvers,
+            secondary_violations,
+            skipped,
+            unverified,
+        } => (Some(maneuvers), Some(secondary_violations), skipped, unverified),
+    };
 
     SafetyAnalysis {
         free_drift,
         poca,
         free_drift_poca,
-        cola: cola_maneuvers,
+        cola,
         secondary_conjunctions,
-        cola_skipped,
+        cola_skipped: some_if_any(skipped),
+        cola_unverified: some_if_any(unverified),
         failures,
     }
+}
+
+/// `None` for an empty list, which the output leaves out.
+fn some_if_any<T>(list: Vec<T>) -> Option<Vec<T>> {
+    (!list.is_empty()).then_some(list)
 }
 
 /// The result of a check, or `None` with the reason added to `failures`.

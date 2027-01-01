@@ -22,7 +22,7 @@ pub use avoidance::{
 };
 pub use closest_approach::{find_closest_approaches, ClosestApproach};
 pub use cola_assessment::{
-    assess_cola, ColaAssessment, SecondaryViolation, SkippedLeg,
+    assess_cola, ColaAssessment, SecondaryViolation, SkippedLeg, UnverifiedBurn,
 };
 pub use config::{MissionConfig, ProximityConfig, SafetyConfig, TargetingConfig, TofOptConfig};
 pub use covariance::propagate_mission_covariance;
