@@ -1,18 +1,10 @@
-import { useState } from 'react';
-import { Plus } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 
 import { EditConfigButton } from '@/chrome/sidebar/EditConfigButton';
-import {
-  ALIGNMENT_LABELS,
-  type AlignmentValue,
-  DEFAULT_SAFETY_REQUIREMENTS,
-} from '@/features/safety/safetyRequirements';
-import { SafetyRequirementsForm } from '@/features/safety/SafetyRequirementsForm';
+import { MissionSafetyCard } from '@/features/safety/MissionSafetyCard';
 import { useConfig } from '@/stores/configuration';
-import { selectIsEnriched, selectProximityConfig, usePlanner } from '@/stores/planner';
+import { selectProximityConfig, usePlanner } from '@/stores/planner';
 import { Caps } from '@/ui/Caps';
-import { InlineActionButton } from '@/ui/InlineActionButton';
 import { KV } from '@/ui/KV';
 import { RegimePill } from '@/ui/RegimePill';
 
@@ -23,24 +15,12 @@ export function MissionHeader() {
       deputyPreset: s.deputyConfig?.values.preset,
     })),
   );
-  const {
-    classification,
-    threshold,
-    safetyRequirements,
-    setSafetyRequirements,
-    perchStatus,
-    isEnriched,
-  } = usePlanner(
+  const { classification, threshold } = usePlanner(
     useShallow((s) => ({
       classification: s.classification,
       threshold: selectProximityConfig(s.proximityConfig).roe_threshold,
-      safetyRequirements: s.safetyRequirements,
-      setSafetyRequirements: s.setSafetyRequirements,
-      perchStatus: s.perchEnrichment.status,
-      isEnriched: selectIsEnriched(s),
     })),
   );
-  const [editingSafety, setEditingSafety] = useState(false);
 
   const phase = classification.status === 'ok' ? classification.phase : null;
   const phaseData = phase && ('proximity' in phase ? phase.proximity : phase.far_field);
@@ -50,9 +30,6 @@ export function MissionHeader() {
 
   const chiefName = chiefPreset ?? 'Chief vehicle';
   const deputyName = deputyPreset ?? 'Deputy vehicle';
-
-  const alignmentValue: AlignmentValue =
-    safetyRequirements?.alignment ?? DEFAULT_SAFETY_REQUIREMENTS.alignment;
 
   return (
     <div className="border-b border-border px-4 py-3">
@@ -74,63 +51,7 @@ export function MissionHeader() {
         <KV k="δr/r" v={deltaROverR !== null ? deltaROverR.toExponential(2) : '—'} />
         <KV k="δr/r threshold" v={String(threshold)} />
       </div>
-      <div className="mt-1.5 flex flex-col gap-1 rounded-xs border border-border bg-surface-2 px-2 py-1.5">
-        <div className="flex items-center justify-between">
-          <Caps>formation safety</Caps>
-          {safetyRequirements === null ? (
-            <InlineActionButton
-              icon={<Plus size={9} strokeWidth={1.75} />}
-              label="set"
-              onClick={() => setEditingSafety(true)}
-            />
-          ) : (
-            <div className="flex items-center gap-1">
-              <InlineActionButton
-                label="edit"
-                onClick={() => setEditingSafety(true)}
-                aria-label="edit formation safety"
-              />
-              <InlineActionButton
-                label="× clear"
-                tone="abort"
-                onClick={() => {
-                  setSafetyRequirements(null);
-                  setEditingSafety(false);
-                }}
-                aria-label="clear formation safety"
-              />
-            </div>
-          )}
-        </div>
-        {!editingSafety && safetyRequirements === null && (
-          <span className="font-mono text-[9px] tracking-wide text-text-dim">
-            not set · baseline only
-          </span>
-        )}
-        {!editingSafety && safetyRequirements !== null && (
-          <>
-            <KV k="min R/C" v={`${safetyRequirements.min_separation_km} km`} />
-            <KV k="alignment" v={ALIGNMENT_LABELS[alignmentValue].toLowerCase()} />
-            {perchStatus !== 'off' ? (
-              <KV
-                k="start perch"
-                v={isEnriched ? 'enriched' : 'baseline'}
-                color={isEnriched ? 'text-signal-go' : 'text-signal-hold'}
-              />
-            ) : null}
-          </>
-        )}
-        {editingSafety && (
-          <SafetyRequirementsForm
-            initial={safetyRequirements}
-            onApply={(r) => {
-              setSafetyRequirements(r);
-              setEditingSafety(false);
-            }}
-            onCancel={() => setEditingSafety(false)}
-          />
-        )}
-      </div>
+      <MissionSafetyCard />
     </div>
   );
 }

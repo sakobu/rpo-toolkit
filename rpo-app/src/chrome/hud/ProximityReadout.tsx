@@ -75,7 +75,7 @@ export function ProximityReadout({ frame, onFrameChange }: ProximityReadoutProps
       />
       <KV k="min r/c" v={orDash(operational?.min_rc_separation_km, formatDistanceKm)} />
       <KV
-        k="min e/i (advisory)"
+        k="min passive sep."
         v={orDash(verdict?.minEiKm, formatDistanceKm)}
         color={verdict?.passiveBelowThreshold ? 'text-signal-hold' : 'text-text'}
       />

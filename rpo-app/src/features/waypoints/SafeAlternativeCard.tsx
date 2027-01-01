@@ -4,7 +4,7 @@ import { match } from '@railway-ts/pipelines/result';
 
 import type { ManeuverLeg, SafetyRequirements } from 'rpo-wasm';
 
-import { ALIGNMENT_LABELS } from '@/features/safety/safetyRequirements';
+import { ALIGNMENT_LABELS } from '@/features/safety/missionSafety';
 import { InlineActionButton } from '@/ui/InlineActionButton';
 import { KV } from '@/ui/KV';
 import { formatDistanceKm } from '@/utils/format';
@@ -50,7 +50,7 @@ export function SafeAlternativeCard({ waypoint, name, leg, requirements, onChang
   const accepted = isSafeArrival(waypoint.arrival);
   const planned = (
     <KV
-      k="passive e/i"
+      k="passive separation"
       v={formatDistanceKm(plannedEiKm)}
       color={met ? 'text-signal-go' : 'text-signal-hold'}
     />
@@ -110,7 +110,7 @@ export function SafeAlternativeCard({ waypoint, name, leg, requirements, onChang
         safe alternative
       </span>
       {planned}
-      <KV k="safe e/i" v={formatDistanceKm(safeEiKm)} color="text-signal-go" />
+      <KV k="safe arrival" v={formatDistanceKm(safeEiKm)} color="text-signal-go" />
       <KV k="alignment" v={ALIGNMENT_LABELS[alignment].toLowerCase()} />
       <KV k="δroe norm" v={perturbationNorm.toExponential(1)} />
       <span className="font-mono text-[10px] leading-relaxed text-text-dim">

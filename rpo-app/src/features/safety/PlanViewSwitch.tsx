@@ -8,7 +8,7 @@ import { Chip } from '@/ui/Chip';
 import { SegControl } from '@/ui/SegControl';
 import { formatDistanceKm, formatDvKmS } from '@/utils/format';
 
-import { ALIGNMENT_LABELS } from './safetyRequirements';
+import { ALIGNMENT_LABELS } from './missionSafety';
 
 const PLAN_VIEWS: readonly PlanView[] = ['baseline', 'enriched'];
 

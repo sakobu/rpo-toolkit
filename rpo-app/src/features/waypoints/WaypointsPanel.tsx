@@ -24,7 +24,6 @@ import { formatDistanceKm, formatDurationShort, formatDvKmS } from '@/utils/form
 import { vectorMag } from '@/utils/math';
 import { relativePositionRicKm } from '@/wasm/ric';
 
-import { SafetyThresholds } from './SafetyThresholds';
 import type { WaypointDraft } from './waypoint';
 import { WaypointCard } from './WaypointCard';
 
@@ -106,7 +105,6 @@ export function WaypointsPanel() {
         </ol>
       )}
 
-      <SafetyThresholds />
       <PlanReadout plan={plan} verdict={verdict} />
       <RangeAdvisory waypoints={waypoints} chiefSmaKm={start?.departure.chief.a_km ?? null} />
       <AnalysisPanel />
@@ -143,7 +141,7 @@ function PlanReadout({ plan, verdict }: { plan: MissionPlan; verdict: SafetyVerd
               <div className="flex flex-col gap-1">
                 <span className="tracking-wider uppercase">keep-out violated</span>
                 <span className="text-[10px] lowercase">
-                  {`leg ${verdict.closest.legIndex + 1} passes ${formatDistanceKm(verdict.closest.distance_km)} from the chief. move a waypoint, change its flight time, or lower the threshold.`}
+                  {`leg ${verdict.closest.legIndex + 1} passes ${formatDistanceKm(verdict.closest.distance_km)} from the chief. move a waypoint, change its flight time, or lower the keep-out.`}
                 </span>
               </div>
             </Callout>

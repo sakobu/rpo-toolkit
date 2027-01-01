@@ -29,7 +29,11 @@ import {
   startFromTransfer,
 } from '@/domain/missionPlan';
 import {
+  type AlignmentValue,
   DEFAULT_SAFETY_CONFIG,
+  toSafetyRequirements,
+} from '@/features/safety/missionSafety';
+import {
   patchWaypoint,
   toWaypointInput,
   type WaypointDraft,
@@ -98,6 +102,8 @@ type MissionSlice = {
   // `selectProximityConfig`, which substitutes the engine default so consumers
   // never have to null-check.
   proximityConfig: ProximityConfig | null;
+  /// What the formation is designed for, `null` while it is only checked. Its
+  /// separation always equals `safetyConfig.min_ei_separation_km`.
   safetyRequirements: SafetyRequirements | null;
   transferSlot: TransferSlot | null;
   // Derived from the transfer and safety requirements by the subscription at
@@ -111,7 +117,8 @@ type MissionSlice = {
   setPropagatorModel: (model: PropagatorModel) => void;
   setDragRates: (rates: DragConfig | null) => void;
   setProximityConfig: (config: ProximityConfig) => void;
-  setSafetyRequirements: (r: SafetyRequirements | null) => void;
+  /// `null` turns formation design off and keeps the limits.
+  setFormationAlignment: (alignment: AlignmentValue | null) => void;
   setTransfer: (transfer: TransferResult, perch: PerchGeometry) => void;
   clearTransfer: () => void;
 };
@@ -280,15 +287,18 @@ const createMissionSlice: StateCreator<
     set({ dragRates }, false, 'setDragRates');
   },
   setProximityConfig: (config) => set({ proximityConfig: config }, false, 'setProximityConfig'),
-  setSafetyRequirements: (r) => {
+  setFormationAlignment: (alignment) => {
     // An enriched start moves with the requirements, so a plan accepted on it
     // has to be looked at again.
-    const { planView, phases, editPhase } = get();
+    const { safetyConfig, safetyRequirements, planView, phases, editPhase } = get();
+    if (alignment === (safetyRequirements?.alignment ?? null)) return;
     if (planView === 'enriched' && phases.px.state === 'done') editPhase('px');
     set(
-      { safetyRequirements: r, ...(r === null ? { planView: 'baseline' as const } : {}) },
+      alignment === null
+        ? { safetyRequirements: null, planView: 'baseline' }
+        : { safetyRequirements: toSafetyRequirements(safetyConfig, alignment) },
       false,
-      'setSafetyRequirements',
+      'setFormationAlignment',
     );
   },
   setTransfer: (transfer, perch) =>
@@ -388,7 +398,7 @@ const createWaypointSlice: StateCreator<
   [['zustand/subscribeWithSelector', never], ['zustand/devtools', never]],
   [],
   WaypointSlice
-> = (set) => ({
+> = (set, get) => ({
   waypoints: [],
   safetyConfig: DEFAULT_SAFETY_CONFIG,
   missionPlan: IDLE_PLAN,
@@ -418,8 +428,31 @@ const createWaypointSlice: StateCreator<
   removeWaypoint: (id) =>
     set((s) => ({ waypoints: s.waypoints.filter((w) => w.id !== id) }), false, 'removeWaypoint'),
   clearWaypoints: () => set({ waypoints: [] }, false, 'clearWaypoints'),
-  setSafetyConfig: (patch) =>
-    set((s) => ({ safetyConfig: { ...s.safetyConfig, ...patch } }), false, 'setSafetyConfig'),
+  setSafetyConfig: (patch) => {
+    const { safetyConfig: previous, safetyRequirements, phases, editPhase } = get();
+    const safetyConfig = { ...previous, ...patch };
+    if (shallow(previous, safetyConfig)) return;
+    // A plan accepted against the old limits has to be looked at again.
+    if (phases.px.state === 'done') editPhase('px');
+    const redesign =
+      safetyRequirements !== null &&
+      safetyConfig.min_ei_separation_km !== previous.min_ei_separation_km;
+    set(
+      {
+        safetyConfig,
+        ...(redesign
+          ? {
+              safetyRequirements: {
+                ...safetyRequirements,
+                min_separation_km: safetyConfig.min_ei_separation_km,
+              },
+            }
+          : {}),
+      },
+      false,
+      'setSafetyConfig',
+    );
+  },
 });
 
 // ─── Store ─────────────────────────────────────────────────────────────────

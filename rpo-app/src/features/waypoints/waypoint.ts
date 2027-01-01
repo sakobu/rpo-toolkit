@@ -1,6 +1,6 @@
-import * as S from '@railway-ts/pipelines/schema';
+import type { WaypointInput } from 'rpo-wasm';
 
-import type { SafetyConfig, WaypointInput } from 'rpo-wasm';
+import { boundedNumber } from '@/utils/schema';
 
 export const ARRIVAL_VALUES = ['transit', 'hold'] as const;
 export type ArrivalMode = (typeof ARRIVAL_VALUES)[number];
@@ -61,23 +61,6 @@ export const WAYPOINT_TOF_MAX_MIN = 48 * 60;
 /// Seed for a fixed time of flight when there is no solved leg to copy from.
 export const WAYPOINT_TOF_DEFAULT_S = 45 * 60;
 
-export const SAFETY_THRESHOLD_MAX_KM = 50;
-
-/// Initial thresholds for the operator to edit: 100 m keep-out sphere, 200 m
-/// passive e/i separation. Matches the engine's own `SafetyConfig` default.
-export const DEFAULT_SAFETY_CONFIG = {
-  min_distance_3d_km: 0.1,
-  min_ei_separation_km: 0.2,
-} as const satisfies SafetyConfig;
-
-function boundedNumber(min: number, max: number, message: string) {
-  return S.chain(
-    S.parseNumber('Must be a number'),
-    S.finite('Must be finite'),
-    S.between(min, max, message),
-  );
-}
-
 export const waypointPositionSchema = boundedNumber(
   -WAYPOINT_POSITION_MAX_KM,
   WAYPOINT_POSITION_MAX_KM,
@@ -88,12 +71,6 @@ export const waypointTofMinSchema = boundedNumber(
   WAYPOINT_TOF_MIN_MIN,
   WAYPOINT_TOF_MAX_MIN,
   `Must be ${WAYPOINT_TOF_MIN_MIN}–${WAYPOINT_TOF_MAX_MIN} min`,
-);
-
-export const safetyThresholdSchema = boundedNumber(
-  0,
-  SAFETY_THRESHOLD_MAX_KM,
-  `Must be 0–${SAFETY_THRESHOLD_MAX_KM} km`,
 );
 
 function arrivalVelocity(arrival: WaypointArrival): [number, number, number] | undefined {
