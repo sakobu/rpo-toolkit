@@ -12,7 +12,7 @@ use crate::output::io::print_json;
 
 /// Compute eclipse data for a planned mission and print summary JSON.
 ///
-/// Emits only the eclipse summary (intervals, durations, fractions) and
+/// Emits only the eclipse summaries (intervals, durations, fractions) and
 /// per-leg shadow counts — not the full per-sample celestial snapshots.
 pub fn run(input_path: &Path) -> Result<(), CliError> {
     let input: PipelineInput = load_json(
@@ -55,6 +55,7 @@ pub fn run(input_path: &Path) -> Result<(), CliError> {
         "mission_eclipse": output.mission.eclipse.as_ref().map(|me| {
             serde_json::json!({
                 "summary": me.summary,
+                "deputy_summary": me.deputy_summary,
                 "legs": per_leg,
             })
         }),

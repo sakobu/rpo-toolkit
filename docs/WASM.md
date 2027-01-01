@@ -346,12 +346,14 @@ Eclipse computation along transfer arcs and mission legs.
 
 ```typescript
 compute_transfer_eclipse(transfer: LambertTransfer, chief: StateVector, arc_steps: number): TransferEclipseData
-compute_mission_eclipse(mission: WaypointMission): MissionEclipseData
+compute_mission_eclipse(mission: WaypointMission, propagator: PropagatorChoice): MissionEclipseData
 ```
 
 `compute_transfer_eclipse` samples eclipse state (sunlit, penumbra, umbra) along a transfer arc, propagating both spacecraft with the gravity model the transfer was solved with.
 
-`compute_mission_eclipse` computes per-leg eclipse data for a planned mission.
+`compute_mission_eclipse` computes the same for a planned mission: `summary` for the chief, `deputy_summary` for the deputy, and the illumination at each trajectory point per leg. Pass the propagator the mission was planned with.
+
+Both find shadow entry and exit on the continuous path, so the intervals depend on neither `arc_steps` nor the trajectory sampling. Each interval covers the penumbra on both sides and lists its `umbra` parts.
 
 ```typescript
 // Transfer arc eclipse
@@ -363,7 +365,7 @@ try {
 
 // Mission eclipse
 try {
-  const missionEclipse = compute_mission_eclipse(mission);
+  const missionEclipse = compute_mission_eclipse(mission, propagator);
 } catch (e) {
   console.error("Mission eclipse failed:", e.message);
 }

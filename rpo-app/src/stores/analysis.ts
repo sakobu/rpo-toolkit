@@ -142,7 +142,7 @@ function deriveAnalysis(
       ),
     ),
     eclipse: toComputed(
-      map(computeMissionEclipse(mission), (data) => ({
+      map(computeMissionEclipse(mission, propagator), (data) => ({
         summary: data.summary,
         bands: shadowBands(mission, data),
       })),

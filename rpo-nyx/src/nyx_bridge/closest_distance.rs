@@ -24,7 +24,6 @@
 //! negligible while `w h <= MAX_SPAN_ARC_RAD`. [`sample_plan`]
 //! gives the sampling that keeps it there.
 
-use hifitime::Duration;
 use nalgebra::Vector3;
 
 use rpo_core::elements::eci_ric_dcm::{eci_to_ric_relative, DcmError};
@@ -32,6 +31,7 @@ use rpo_core::mission::distance_search::{find_minimum_distance, DistanceMinimum}
 use rpo_core::mission::types::OperationalSafety;
 use rpo_core::types::StateVector;
 
+use super::flown_path::interpolate;
 use super::propagate::ChiefDeputySnapshot;
 
 /// Geometry tolerance: farthest the chief may travel between two samples (rad).
@@ -84,29 +84,6 @@ pub(crate) fn sample_plan(chief: &StateVector, duration_s: f64, n_samples: u32) 
         reported: (0..=n_flown)
             .map(|i| i % multiple == 0 && (n_samples > 0 || i == n_flown))
             .collect(),
-    }
-}
-
-/// Position and velocity at `fraction` of the way between two states, from the
-/// cubic that matches both.
-fn interpolate(
-    from: &StateVector,
-    to: &StateVector,
-    span_s: f64,
-    fraction: f64,
-) -> StateVector {
-    let u = fraction;
-    let w = 1.0 - fraction;
-    let (r0, v0) = (from.position_eci_km, from.velocity_eci_km_s);
-    let (r1, v1) = (to.position_eci_km, to.velocity_eci_km_s);
-    StateVector {
-        epoch: from.epoch + Duration::from_seconds(u * span_s),
-        position_eci_km: w * w * (1.0 + 2.0 * u) * r0
-            + u * u * (1.0 + 2.0 * w) * r1
-            + u * w * span_s * (w * v0 - u * v1),
-        velocity_eci_km_s: 6.0 * u * w / span_s * (r1 - r0)
-            + w * (1.0 - 3.0 * u) * v0
-            + u * (3.0 * u - 2.0) * v1,
     }
 }
 

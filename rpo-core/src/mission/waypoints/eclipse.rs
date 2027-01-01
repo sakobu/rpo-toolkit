@@ -1,310 +1,136 @@
-//! Mission-level eclipse aggregation across waypoint legs.
+//! Mission-level eclipse data across waypoint legs.
 //!
-//! Computes chief celestial snapshots and deputy eclipse states for each leg,
-//! then merges eclipse intervals across leg boundaries (the chief does not
-//! maneuver, so shadow state is continuous).
+//! Finds the shadow intervals of both spacecraft on the continuous planned path
+//! of the whole mission, and the illumination at each trajectory point.
 
 use crate::elements::eclipse::{
-    build_celestial_snapshot, compute_eclipse_state, extract_eclipse_intervals, is_deeper_shadow,
+    build_celestial_snapshot, compute_eclipse_state, find_eclipse_intervals, sun_position_eci_km,
 };
-use crate::elements::{mean_to_state, ric_to_eci_position};
+use crate::elements::{mean_to_state, ric_to_eci_position, ric_to_eci_state};
 use crate::mission::types::ManeuverLeg;
-use crate::types::{EclipseInterval, EclipseSummary, LegEclipseData, MissionEclipseData};
+use crate::propagation::propagator::{PropagatedState, PropagationModel};
+use crate::types::{EclipseSummary, LegEclipseData, MissionEclipseData, StateVector};
 
 use super::errors::MissionEclipseError;
+use super::query::get_state_on_legs;
 
-/// Compute eclipse data across all mission legs (chief and deputy).
+/// Compute eclipse data of both spacecraft over a whole mission.
 ///
-/// Single-pass per leg: calls [`mean_to_state`] once per trajectory
-/// point, then reuses the chief ECI state for both the chief
-/// [`CelestialSnapshot`](crate::types::CelestialSnapshot) (via `build_celestial_snapshot`) and the deputy
-/// eclipse state (via [`ric_to_eci_position`] + [`compute_eclipse_state`]).
+/// Entry and exit times are searched on the closed-form propagation model, not
+/// read at trajectory points, so they depend neither on the sampling of the
+/// trajectories nor on where the path is split into legs. The data per leg is
+/// evaluated at the trajectory points, for display.
+///
+/// # Arguments
+/// * `legs`: consecutive legs of a mission
+/// * `propagator`: propagation model (must match the one used to plan)
 ///
 /// # Invariants
-///
-/// - Each leg's trajectory carries matching `chief_mean` and `ric` fields per
-///   point (structurally enforced by [`ManeuverLeg`]).
-/// - Per-point `chief_mean` must describe a bound orbit (`e < 1`, `a > 0`);
-///   degenerate elements surface as [`MissionEclipseError::Geometry`] wrapping
-///   a `Conversion` error.
-/// - Epochs within each leg must be monotonically increasing for meaningful
-///   interval extraction; non-monotonic input is not rejected but produces
-///   negative or incorrect interval durations.
-/// - Legs must be time-contiguous — the cross-leg `merge_intervals` step
-///   assumes the chief's shadow state is continuous across leg boundaries.
-/// - **The chief is assumed not to maneuver.** Passing leg data from a
-///   maneuvering chief produces incorrect cross-leg merged intervals because
-///   the merge step cannot detect chief discontinuities.
-/// - Deputy RIC reconstruction uses the chief-centered Sun-direction
-///   approximation, valid when `|δr| << 1 AU` (~1e-11 relative error at LEO
-///   km-scale separations).
+/// - Legs are contiguous in time and position, as `plan_waypoint_mission`
+///   makes them.
 ///
 /// # Errors
-///
-/// Returns [`MissionEclipseError::Geometry`] (wrapping `Conversion` or `Dcm`)
-/// if a per-point Keplerian-to-ECI or RIC-to-ECI conversion fails, or
-/// [`MissionEclipseError::EmptyTrajectory`] if all legs have empty trajectories.
-///
-/// # Cross-leg interval merging
-///
-/// Eclipse intervals are extracted per-leg, then merged across boundaries.
-/// If the last interval of leg N ends at the same epoch as (or later than)
-/// the first interval of leg N+1, they are merged into one contiguous
-/// interval. This relies on the chief-no-maneuver invariant above.
-///
-/// # Deputy eclipse
-///
-/// Deputy ECI position at each point is reconstructed via:
-/// 1. [`mean_to_state`]`(&chief_mean)` → chief [`StateVector`](crate::types::StateVector)
-/// 2. [`ric_to_eci_position`]`(&chief_sv, &ric.position_ric_km)` → deputy ECI
-/// 3. [`compute_eclipse_state`]`(&deputy_eci, &sun_eci)` → deputy shadow state
-///
-/// The Sun position for the deputy is obtained from the chief snapshot's
-/// direction and distance fields (already computed by `build_celestial_snapshot`),
-/// avoiding a redundant ephemeris call.
+/// - [`MissionEclipseError::NoLegs`] if `legs` is empty.
+/// - [`MissionEclipseError::Propagation`] if the plan cannot be evaluated.
+/// - [`MissionEclipseError::Geometry`] (wrapping `Conversion` or `Dcm`) if a
+///   conversion to ECI fails, as for an unbound chief orbit.
 pub fn compute_mission_eclipse(
     legs: &[ManeuverLeg],
+    propagator: &PropagationModel,
 ) -> Result<MissionEclipseData, MissionEclipseError> {
-    let mut leg_data = Vec::with_capacity(legs.len());
-    let mut merged_intervals: Vec<EclipseInterval> = Vec::new();
-
-    for leg in legs {
-        if leg.trajectory.is_empty() {
-            leg_data.push(LegEclipseData {
-                chief_celestial: Vec::new(),
-                deputy_eclipse: Vec::new(),
-            });
-            continue;
-        }
-
-        // Single pass: mean_to_state once per point, reuse for both
-        // chief snapshot and deputy RIC-to-ECI conversion.
-        let mut chief_snapshots = Vec::with_capacity(leg.trajectory.len());
-        let mut deputy_states = Vec::with_capacity(leg.trajectory.len());
-
-        for state in &leg.trajectory {
-            let chief_sv = mean_to_state(&state.chief_mean, state.epoch)?;
-
-            // Chief celestial snapshot (Sun + Moon ephemeris + shadow)
-            let snapshot = build_celestial_snapshot(state.epoch, &chief_sv.position_eci_km);
-
-            // Deputy eclipse: reconstruct deputy ECI from chief + RIC offset
-            let deputy_eci =
-                ric_to_eci_position(&chief_sv, &state.ric.position_ric_km)?;
-            // Reconstruct Sun ECI from chief snapshot (avoids redundant ephemeris call).
-            // Approximation: chief-centered Sun direction used for deputy eclipse.
-            // Deputy-chief separation (~km) << Sun distance (~AU) → ~1e-11 relative error.
-            let sun_eci = chief_sv.position_eci_km
-                + snapshot.sun_direction_eci * snapshot.sun_distance_km;
-            deputy_states.push(compute_eclipse_state(&deputy_eci, &sun_eci));
-
-            chief_snapshots.push(snapshot);
-        }
-
-        // Extract intervals for this leg, then merge across leg boundaries.
-        let leg_summary = extract_eclipse_intervals(&chief_snapshots);
-        merge_intervals(&mut merged_intervals, leg_summary.intervals);
-
-        leg_data.push(LegEclipseData {
-            chief_celestial: chief_snapshots,
-            deputy_eclipse: deputy_states,
-        });
-    }
-
-    if leg_data.iter().all(|d| d.chief_celestial.is_empty()) {
-        return Err(MissionEclipseError::EmptyTrajectory);
-    }
-
-    // Recompute aggregate metrics from merged intervals.
-    let total_shadow_duration_s: f64 = merged_intervals.iter().map(|i| i.duration_s).sum();
-    let max_shadow_duration_s = merged_intervals
-        .iter()
-        .map(|i| i.duration_s)
-        .fold(0.0_f64, f64::max);
-
-    // Total mission duration from first non-empty leg start to last non-empty leg end.
-    let (first_epoch, last_epoch) = leg_data.iter().fold(
-        (None, None),
-        |(first, prev_last), d| {
-            let f = d.chief_celestial.first().map(|s| s.epoch);
-            let l = d.chief_celestial.last().map(|s| s.epoch);
-            (first.or(f), l.or(prev_last))
-        },
-    );
-
-    let time_in_shadow_fraction = match (first_epoch, last_epoch) {
-        (Some(first), Some(last)) => {
-            let total_s = (last - first).to_seconds();
-            if total_s > 0.0 { total_shadow_duration_s / total_s } else { 0.0 }
-        }
-        _ => 0.0,
+    let first = legs.first().ok_or(MissionEclipseError::NoLegs)?;
+    let duration_s = legs.iter().map(|leg| leg.tof_s).sum();
+    let eclipses_of = |spacecraft: fn(&PropagatedState) -> Result<StateVector, MissionEclipseError>|
+     -> Result<EclipseSummary, MissionEclipseError> {
+        find_eclipse_intervals(
+            first.departure_maneuver.epoch,
+            duration_s,
+            |elapsed_s| {
+                let state = get_state_on_legs(legs, elapsed_s, propagator)?
+                    .ok_or(MissionEclipseError::NoLegs)?;
+                spacecraft(&state)
+            },
+            |epoch| Ok(sun_position_eci_km(epoch)),
+        )
     };
-
     Ok(MissionEclipseData {
-        summary: EclipseSummary {
-            intervals: merged_intervals,
-            total_shadow_duration_s,
-            time_in_shadow_fraction,
-            max_shadow_duration_s,
-        },
-        legs: leg_data,
+        summary: eclipses_of(chief_eci)?,
+        deputy_summary: eclipses_of(deputy_eci)?,
+        legs: legs.iter().map(leg_eclipse).collect::<Result<_, _>>()?,
     })
 }
 
-/// Merge per-leg intervals into a running merged list.
-///
-/// If the last interval in `merged` ends at or after the start of the first
-/// interval in `new`, they are joined into one contiguous interval (the chief
-/// does not maneuver, so shadow state is continuous across leg boundaries).
-fn merge_intervals(
-    merged: &mut Vec<EclipseInterval>,
-    new: Vec<EclipseInterval>,
-) {
-    for interval in new {
-        if let Some(last) = merged.last_mut()
-            && last.end >= interval.start
-        {
-            // Contiguous — extend the existing interval
-            last.end = interval.end;
-            last.duration_s = (last.end - last.start).to_seconds();
-            // Keep worst-case state
-            if is_deeper_shadow(&interval.state, &last.state) {
-                last.state = interval.state;
-            }
-            continue;
-        }
-        merged.push(interval);
+/// Chief ECI state.
+fn chief_eci(state: &PropagatedState) -> Result<StateVector, MissionEclipseError> {
+    Ok(mean_to_state(&state.chief_mean, state.epoch)?)
+}
+
+/// Deputy ECI state.
+fn deputy_eci(state: &PropagatedState) -> Result<StateVector, MissionEclipseError> {
+    Ok(ric_to_eci_state(&chief_eci(state)?, &state.ric)?)
+}
+
+/// Illumination of both spacecraft at the trajectory points of one leg.
+fn leg_eclipse(leg: &ManeuverLeg) -> Result<LegEclipseData, MissionEclipseError> {
+    let mut chief_celestial = Vec::with_capacity(leg.trajectory.len());
+    let mut deputy_eclipse = Vec::with_capacity(leg.trajectory.len());
+    for state in &leg.trajectory {
+        let chief = chief_eci(state)?;
+        let snapshot = build_celestial_snapshot(state.epoch, &chief.position_eci_km);
+        let sun_eci_km =
+            chief.position_eci_km + snapshot.sun_direction_eci * snapshot.sun_distance_km;
+        let deputy_eci_km = ric_to_eci_position(&chief, &state.ric.position_ric_km)?;
+        deputy_eclipse.push(compute_eclipse_state(&deputy_eci_km, &sun_eci_km));
+        chief_celestial.push(snapshot);
     }
+    Ok(LegEclipseData { chief_celestial, deputy_eclipse })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::types::EclipseState;
-    use hifitime::Epoch;
 
     /// Tolerance for f64 duration roundtrip through `hifitime::Epoch` subtraction.
     /// Epoch arithmetic is nanosecond-precise; f64 representation introduces ~1e-14.
     const DURATION_ROUNDTRIP_TOL: f64 = 1e-12;
 
-    fn make_interval(start_s: f64, end_s: f64, state: EclipseState) -> EclipseInterval {
-        let epoch_base = Epoch::from_gregorian_utc_at_midnight(2024, 1, 1);
-        let start = epoch_base + hifitime::Duration::from_seconds(start_s);
-        let end = epoch_base + hifitime::Duration::from_seconds(end_s);
-        EclipseInterval {
-            start,
-            end,
-            duration_s: end_s - start_s,
-            state,
+    #[test]
+    fn mission_without_legs_is_an_error() {
+        let result = compute_mission_eclipse(&[], &PropagationModel::J2Stm);
+        assert!(matches!(result, Err(MissionEclipseError::NoLegs)), "got {result:?}");
+    }
+
+    /// Entry and exit match a dense scan of the plan for both spacecraft, and
+    /// the deputy, 5 km ahead at most, is not simply given the chief's times.
+    #[test]
+    fn intervals_match_dense_scan_of_the_plan() {
+        let leg = make_test_leg();
+        let model = PropagationModel::J2Stm;
+        let data = compute_mission_eclipse(std::slice::from_ref(&leg), &model).unwrap();
+        for (summary, spacecraft) in [
+            (&data.summary, chief_eci as fn(&PropagatedState) -> _),
+            (&data.deputy_summary, deputy_eci),
+        ] {
+            assert!(!summary.intervals.is_empty());
+            for k in 0..=5_000 {
+                let t = leg.tof_s * f64::from(k) / 5_000.0;
+                let state = get_state_on_legs(std::slice::from_ref(&leg), t, &model)
+                    .unwrap()
+                    .unwrap();
+                let position = spacecraft(&state).unwrap().position_eci_km;
+                let sampled = compute_eclipse_state(&position, &sun_position_eci_km(state.epoch));
+                let in_shadow = summary
+                    .intervals
+                    .iter()
+                    .any(|i| i.start <= state.epoch && state.epoch <= i.end);
+                assert_eq!(in_shadow, sampled != EclipseState::Sunlit, "t = {t} s");
+            }
         }
-    }
-
-    // ===================================================================
-    // merge_intervals tests
-    // ===================================================================
-
-    /// Non-overlapping intervals from two legs remain separate.
-    #[test]
-    fn merge_disjoint_intervals() {
-        let mut merged = vec![make_interval(0.0, 100.0, EclipseState::Umbra)];
-        let new = vec![make_interval(200.0, 300.0, EclipseState::Umbra)];
-        merge_intervals(&mut merged, new);
-
-        assert_eq!(merged.len(), 2, "disjoint intervals should not merge");
-        assert!((merged[0].duration_s - 100.0).abs() < DURATION_ROUNDTRIP_TOL);
-        assert!((merged[1].duration_s - 100.0).abs() < DURATION_ROUNDTRIP_TOL);
-    }
-
-    /// Contiguous intervals (last.end == new.start) are merged into one.
-    #[test]
-    fn merge_contiguous_intervals() {
-        let mut merged = vec![make_interval(0.0, 100.0, EclipseState::Umbra)];
-        let new = vec![make_interval(100.0, 250.0, EclipseState::Umbra)];
-        merge_intervals(&mut merged, new);
-
-        assert_eq!(merged.len(), 1, "contiguous intervals should merge");
         assert!(
-            (merged[0].duration_s - 250.0).abs() < DURATION_ROUNDTRIP_TOL,
-            "merged duration should span both intervals"
-        );
-    }
-
-    /// Overlapping intervals are merged, and the deeper shadow state is kept.
-    #[test]
-    fn merge_overlapping_promotes_deeper_state() {
-        let mut merged = vec![make_interval(
-            0.0,
-            150.0,
-            EclipseState::Penumbra { shadow_fraction: 0.5 },
-        )];
-        let new = vec![make_interval(100.0, 300.0, EclipseState::Umbra)];
-        merge_intervals(&mut merged, new);
-
-        assert_eq!(merged.len(), 1, "overlapping intervals should merge");
-        assert!(
-            (merged[0].duration_s - 300.0).abs() < DURATION_ROUNDTRIP_TOL,
-            "merged duration should span full range"
-        );
-        assert!(
-            matches!(merged[0].state, EclipseState::Umbra),
-            "deeper shadow state (Umbra) should be kept"
-        );
-    }
-
-    /// Merging an empty `new` list leaves `merged` unchanged.
-    #[test]
-    fn merge_empty_new_is_noop() {
-        let mut merged = vec![make_interval(0.0, 100.0, EclipseState::Umbra)];
-        merge_intervals(&mut merged, Vec::new());
-
-        assert_eq!(merged.len(), 1);
-        assert!((merged[0].duration_s - 100.0).abs() < DURATION_ROUNDTRIP_TOL);
-    }
-
-    /// Merging into an empty `merged` list populates it with all `new` intervals.
-    #[test]
-    fn merge_into_empty_populates() {
-        let mut merged = Vec::new();
-        let new = vec![
-            make_interval(0.0, 100.0, EclipseState::Umbra),
-            make_interval(200.0, 300.0, EclipseState::Umbra),
-        ];
-        merge_intervals(&mut merged, new);
-
-        assert_eq!(merged.len(), 2);
-    }
-
-    /// Multiple new intervals: first merges with existing, second is disjoint.
-    #[test]
-    fn merge_mixed_contiguous_and_disjoint() {
-        let mut merged = vec![make_interval(0.0, 100.0, EclipseState::Umbra)];
-        let new = vec![
-            make_interval(100.0, 200.0, EclipseState::Umbra),  // contiguous
-            make_interval(500.0, 600.0, EclipseState::Umbra),  // disjoint
-        ];
-        merge_intervals(&mut merged, new);
-
-        assert_eq!(merged.len(), 2, "contiguous should merge, disjoint should not");
-        assert!((merged[0].duration_s - 200.0).abs() < DURATION_ROUNDTRIP_TOL);
-        assert!((merged[1].duration_s - 100.0).abs() < DURATION_ROUNDTRIP_TOL);
-    }
-
-    // ===================================================================
-    // compute_mission_eclipse tests
-    // ===================================================================
-
-    /// All legs with empty trajectories returns `EmptyTrajectory` error.
-    #[test]
-    fn all_empty_trajectories_returns_error() {
-        let legs = vec![ManeuverLeg {
-            trajectory: Vec::new(),
-            ..test_leg_stub()
-        }];
-
-        let result = compute_mission_eclipse(&legs);
-        assert!(
-            matches!(result, Err(MissionEclipseError::EmptyTrajectory)),
-            "all-empty trajectories should return EmptyTrajectory, got {result:?}"
+            (data.summary.total_shadow_duration_s - data.deputy_summary.total_shadow_duration_s)
+                .abs()
+                > 1.0e-3
         );
     }
 
@@ -339,7 +165,7 @@ mod tests {
             elapsed_s: 0.0,
         }];
 
-        let result = compute_mission_eclipse(std::slice::from_ref(&leg));
+        let result = compute_mission_eclipse(std::slice::from_ref(&leg), &PropagationModel::J2Stm);
         assert!(
             matches!(
                 result,
@@ -368,7 +194,7 @@ mod tests {
     fn single_leg_eclipse_structure() {
         let legs = vec![make_test_leg()];
 
-        let result = compute_mission_eclipse(&legs).expect("should succeed");
+        let result = compute_mission_eclipse(&legs, &PropagationModel::J2Stm).expect("should succeed");
 
         assert_eq!(result.legs.len(), 1, "should have 1 leg of eclipse data");
         assert_eq!(
@@ -388,7 +214,7 @@ mod tests {
     fn aggregate_metrics_consistency() {
         let legs = vec![make_test_leg()];
 
-        let result = compute_mission_eclipse(&legs).expect("should succeed");
+        let result = compute_mission_eclipse(&legs, &PropagationModel::J2Stm).expect("should succeed");
 
         // total_shadow_duration_s should equal sum of interval durations
         let sum: f64 = result.summary.intervals.iter().map(|i| i.duration_s).sum();

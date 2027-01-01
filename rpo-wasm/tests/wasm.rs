@@ -247,7 +247,7 @@ fn eclipse_error_maps_to_eclipse_code() {
     use rpo_core::mission::MissionEclipseError;
     use rpo_wasm::error::{WasmError, WasmErrorCode};
 
-    let err = MissionEclipseError::EmptyTrajectory;
+    let err = MissionEclipseError::NoLegs;
     let wasm_err = WasmError::from(err);
     assert!(matches!(wasm_err.code, WasmErrorCode::Eclipse));
 }
@@ -542,7 +542,7 @@ fn resample_leg_trajectory_zero_steps() {
 #[test]
 fn compute_mission_eclipse_nominal() {
     let mission = test_mission();
-    let result = rpo_wasm::eclipse::compute_mission_eclipse(mission);
+    let result = rpo_wasm::eclipse::compute_mission_eclipse(mission, PropagatorChoice::J2);
     assert!(result.is_ok(), "compute_mission_eclipse should succeed: {result:?}");
 }
 

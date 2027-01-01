@@ -22,7 +22,7 @@ pub use eci_ric_dcm::{
 };
 pub use eclipse::{
     compute_celestial_snapshots, compute_eclipse_from_states, compute_eclipse_state,
-    extract_eclipse_intervals, moon_position_eci_km, sun_position_eci_km, EclipseGeometryError,
+    find_eclipse_intervals, moon_position_eci_km, sun_position_eci_km, EclipseGeometryError,
 };
 pub use geodetic::{ecef_to_geodetic, geodetic_to_ecef_km, GeodeticError};
 pub use keplerian_conversions::{keplerian_to_state, state_to_keplerian, ConversionError};

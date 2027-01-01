@@ -286,7 +286,7 @@ fn bench_compute_mission_eclipse(c: &mut Criterion) {
     let mission = plan_waypoint_mission(&dep, &waypoints, &config, &propagator).unwrap();
 
     c.bench_function("compute_mission_eclipse", |b| {
-        b.iter(|| compute_mission_eclipse(&mission.legs));
+        b.iter(|| compute_mission_eclipse(&mission.legs, &propagator));
     });
 }
 

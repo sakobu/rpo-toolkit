@@ -11,58 +11,60 @@ use crate::types::{CelestialSnapshot, EclipseState};
 
 use super::ephemeris::{moon_position_eci_km, sun_position_eci_km};
 
-/// Shadow geometry intermediates reused by [`build_celestial_snapshot`].
-///
-/// Contains the eclipse state plus the spacecraft-to-Sun vector and distance
-/// so that callers needing both can avoid redundant computation.
-struct ShadowResult {
-    eclipse_state: EclipseState,
-    sc_to_sun: Vector3<f64>,
-    sc_to_sun_dist: f64,
+/// Sun and Earth as disks on the sky of a spacecraft (Montenbruck & Gill,
+/// Sec. 3.4).
+#[allow(clippy::struct_field_names)] // units are part of the names
+pub(super) struct ApparentDisks {
+    /// Angular radius of the Sun (rad).
+    sun_radius_rad: f64,
+    /// Angular radius of the Earth (rad).
+    earth_radius_rad: f64,
+    /// Angle between the centers of the two disks (rad).
+    separation_rad: f64,
 }
 
-/// Core conical shadow geometry (Montenbruck & Gill, Sec. 3.4).
-///
-/// Returns the eclipse state together with the spacecraft-to-Sun vector and
-/// distance so callers that need both can avoid recomputing them.
-fn shadow_geometry(
-    spacecraft_eci_km: &Vector3<f64>,
-    sun_eci_km: &Vector3<f64>,
-) -> ShadowResult {
-    let sc_to_sun = sun_eci_km - spacecraft_eci_km;
-    let sc_to_sun_dist = sc_to_sun.norm();
+impl ApparentDisks {
+    /// Disks seen from `spacecraft_eci_km`, with the Sun at `sun_eci_km`.
+    pub(super) fn new(spacecraft_eci_km: &Vector3<f64>, sun_eci_km: &Vector3<f64>) -> Self {
+        let sc_to_sun = sun_eci_km - spacecraft_eci_km;
+        let sc_to_sun_dist = sc_to_sun.norm();
+        let sc_to_earth_dist = spacecraft_eci_km.norm();
+        let cos_separation =
+            sc_to_sun.dot(&(-spacecraft_eci_km)) / (sc_to_sun_dist * sc_to_earth_dist);
+        // Clamp the asin arguments for robustness near Earth's surface
+        Self {
+            sun_radius_rad: (SUN_RADIUS_KM / sc_to_sun_dist).clamp(-1.0, 1.0).asin(),
+            earth_radius_rad: (R_EARTH / sc_to_earth_dist).clamp(-1.0, 1.0).asin(),
+            separation_rad: cos_separation.clamp(-1.0, 1.0).acos(),
+        }
+    }
 
-    let sc_to_earth_dist = spacecraft_eci_km.norm();
+    /// Angle left until the disks touch (rad). Negative in any shadow.
+    pub(super) fn penumbra_clearance_rad(&self) -> f64 {
+        self.separation_rad - (self.earth_radius_rad + self.sun_radius_rad)
+    }
 
-    // Apparent angular radii as seen from spacecraft (rad)
-    // Clamp asin arguments for robustness near Earth's surface
-    let theta_sun = (SUN_RADIUS_KM / sc_to_sun_dist).clamp(-1.0, 1.0).asin();
-    let theta_earth = (R_EARTH / sc_to_earth_dist).clamp(-1.0, 1.0).asin();
+    /// Angle left until the Earth covers the whole Sun (rad). Negative in umbra.
+    /// Always positive where the Earth looks smaller than the Sun.
+    pub(super) fn umbra_clearance_rad(&self) -> f64 {
+        self.separation_rad - (self.earth_radius_rad - self.sun_radius_rad)
+    }
 
-    // Angular separation between Sun center and Earth center as seen from spacecraft
-    let cos_theta_sep =
-        sc_to_sun.dot(&(-spacecraft_eci_km)) / (sc_to_sun_dist * sc_to_earth_dist);
-    let theta_sep = cos_theta_sep.clamp(-1.0, 1.0).acos();
+    /// Fraction of the Sun hidden while the disks overlap, by linear
+    /// interpolation over the width of the penumbra.
+    pub(super) fn shadow_fraction(&self) -> f64 {
+        (-self.penumbra_clearance_rad() / (2.0 * self.sun_radius_rad)).clamp(0.0, 1.0)
+    }
 
-    // Classification based on angular overlap geometry
-    let penumbra_boundary = theta_sun + theta_earth;
-    let umbra_boundary = theta_earth - theta_sun;
-
-    let eclipse_state = if theta_sep >= penumbra_boundary {
-        EclipseState::Sunlit
-    } else if theta_earth >= theta_sun && theta_sep <= umbra_boundary {
-        EclipseState::Umbra
-    } else {
-        // Linear interpolation for shadow fraction
-        let shadow_fraction =
-            ((penumbra_boundary - theta_sep) / (2.0 * theta_sun)).clamp(0.0, 1.0);
-        EclipseState::Penumbra { shadow_fraction }
-    };
-
-    ShadowResult {
-        eclipse_state,
-        sc_to_sun,
-        sc_to_sun_dist,
+    /// Illumination of the spacecraft.
+    fn eclipse_state(&self) -> EclipseState {
+        if self.penumbra_clearance_rad() >= 0.0 {
+            EclipseState::Sunlit
+        } else if self.umbra_clearance_rad() <= 0.0 {
+            EclipseState::Umbra
+        } else {
+            EclipseState::Penumbra { shadow_fraction: self.shadow_fraction() }
+        }
     }
 }
 
@@ -111,14 +113,13 @@ pub fn compute_eclipse_state(
     spacecraft_eci_km: &Vector3<f64>,
     sun_eci_km: &Vector3<f64>,
 ) -> EclipseState {
-    shadow_geometry(spacecraft_eci_km, sun_eci_km).eclipse_state
+    ApparentDisks::new(spacecraft_eci_km, sun_eci_km).eclipse_state()
 }
 
 /// Build a single [`CelestialSnapshot`] from a spacecraft ECI position and epoch.
 ///
 /// Computes Sun and Moon positions analytically, evaluates the conical shadow
-/// model, and produces direction/distance fields. Reuses the spacecraft-to-Sun
-/// vector from shadow geometry to avoid redundant computation.
+/// model, and produces direction/distance fields.
 ///
 /// Shared by both [`super::compute_celestial_snapshots`] and
 /// [`super::compute_eclipse_from_states`].
@@ -128,24 +129,24 @@ pub fn compute_eclipse_state(
 /// - `sc_eci_km` must be non-zero (an on-Earth-center position would produce
 ///   a zero-norm Sun direction).
 /// - Sun/Moon positions are sampled via the chief-centered ephemeris
-///   approximation inherited from [`shadow_geometry`]; accurate at LEO, see
+///   approximation inherited from [`compute_eclipse_state`]; accurate at LEO, see
 ///   the module-level accuracy budget.
 pub(crate) fn build_celestial_snapshot(epoch: Epoch, sc_eci_km: &Vector3<f64>) -> CelestialSnapshot {
     let sun_pos = sun_position_eci_km(epoch);
     let moon_pos = moon_position_eci_km(epoch);
 
-    let shadow = shadow_geometry(sc_eci_km, &sun_pos);
-
+    let sc_to_sun = sun_pos - sc_eci_km;
+    let sun_dist = sc_to_sun.norm();
     let sc_to_moon = moon_pos - sc_eci_km;
     let moon_dist = sc_to_moon.norm();
 
     CelestialSnapshot {
         epoch,
-        sun_direction_eci: shadow.sc_to_sun / shadow.sc_to_sun_dist,
+        sun_direction_eci: sc_to_sun / sun_dist,
         moon_direction_eci: sc_to_moon / moon_dist,
-        sun_distance_km: shadow.sc_to_sun_dist,
+        sun_distance_km: sun_dist,
         moon_distance_km: moon_dist,
-        eclipse_state: shadow.eclipse_state,
+        eclipse_state: compute_eclipse_state(sc_eci_km, &sun_pos),
     }
 }
 

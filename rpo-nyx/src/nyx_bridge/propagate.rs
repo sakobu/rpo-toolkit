@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use anise::constants::frames::{SUN_J2000, EARTH_J2000 as ANISE_EARTH_J2000};
 use anise::prelude::{Almanac, Frame, Orbit};
-use hifitime::Duration;
+use hifitime::{Duration, Epoch};
 use nalgebra::Vector3;
 use nyx_space::md::prelude::{Propagator, SpacecraftDynamics};
 use rayon::prelude::*;
@@ -78,19 +78,26 @@ pub fn query_anise_eclipse(
             source: Box::new(e),
         })?;
 
-    // Sun position in ECI J2000 via DE440s ephemeris
-    let sun_state = almanac
-        .translate(SUN_J2000, ANISE_EARTH_J2000, spacecraft_orbit.epoch, None)
+    Ok((occultation.percentage, query_anise_sun(spacecraft_orbit.epoch, almanac)?))
+}
+
+/// Query ANISE for the Sun's geocentric ECI J2000 position (km), from the
+/// DE440s ephemeris.
+///
+/// # Errors
+///
+/// Returns [`NyxBridgeError::EphemerisQuery`] if the almanac has no Sun position
+/// at `epoch`.
+pub(crate) fn query_anise_sun(
+    epoch: Epoch,
+    almanac: &Arc<Almanac>,
+) -> Result<Vector3<f64>, NyxBridgeError> {
+    let sun = almanac
+        .translate(SUN_J2000, ANISE_EARTH_J2000, epoch, None)
         .map_err(|e| NyxBridgeError::EphemerisQuery {
             source: Box::new(e),
         })?;
-    let sun_eci = Vector3::new(
-        sun_state.radius_km.x,
-        sun_state.radius_km.y,
-        sun_state.radius_km.z,
-    );
-
-    Ok((occultation.percentage, sun_eci))
+    Ok(Vector3::new(sun.radius_km.x, sun.radius_km.y, sun.radius_km.z))
 }
 
 /// Propagate a spacecraft through nyx for a given duration, returning

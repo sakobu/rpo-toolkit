@@ -1,35 +1,22 @@
-//! Analytical vs numerical eclipse validation: interval extraction, matching, and comparison.
+//! Analytical vs numerical eclipse validation: flown intervals, matching, and comparison.
 
+use std::sync::Arc;
+
+use anise::prelude::Almanac;
 use hifitime::Epoch;
 use nalgebra::Vector3;
 
-use rpo_core::constants::ECLIPSE_PERCENTAGE_AGREEMENT_TOL;
-use rpo_core::elements::eclipse::{compute_eclipse_state, sun_position_eci_km};
+use rpo_core::elements::eclipse::{
+    compute_eclipse_state, find_eclipse_intervals, sun_position_eci_km,
+};
 use rpo_core::types::{EclipseInterval, EclipseState, EclipseSummary};
 
 use rpo_core::mission::types::{
     EclipseIntervalComparison, EclipseValidation, EclipseValidationPoint,
 };
 
-/// Classify the worst-case shadow state from a maximum eclipse percentage.
-fn classify_shadow_state(max_pct: f64) -> EclipseState {
-    if max_pct >= UMBRA_PERCENTAGE_THRESHOLD {
-        EclipseState::Umbra
-    } else {
-        EclipseState::Penumbra {
-            shadow_fraction: max_pct / 100.0,
-        }
-    }
-}
-
-/// Guard threshold for flat eclipse percentage segments in [`interpolate_crossing`].
-/// When |pct1 - pct0| < machine epsilon, the segment is flat and interpolation
-/// is undefined; fall back to the current sample epoch to avoid division by zero.
-const ECLIPSE_INTERPOLATION_FLAT_GUARD: f64 = f64::EPSILON;
-
-/// Shadow percentage at or above which the eclipse state is classified as full umbra
-/// rather than penumbra. Based on physical convention: >99% shadow is effectively total.
-const UMBRA_PERCENTAGE_THRESHOLD: f64 = 99.0;
+use super::errors::ValidationError;
+use crate::nyx_bridge::{query_anise_sun, state_on_path, TimedState};
 
 /// Per-sample eclipse data collected during nyx propagation for later comparison.
 pub(super) struct EclipseSample {
@@ -45,126 +32,48 @@ pub(super) struct EclipseSample {
     pub(super) chief_eci_km: Vector3<f64>,
 }
 
-/// Compute eclipse intervals from per-sample ANISE eclipse data.
+/// Find when the chief is in shadow on its flown path, with the ANISE Sun.
 ///
-/// Walks the sample array with a sliding window, detects transitions between
-/// sunlit (<1% eclipse) and shadow (>=1% eclipse) states, and records
-/// contiguous shadow intervals with worst-case shadow state.
-///
-/// When a transition is detected between adjacent samples `(t0, pct0)` and
-/// `(t1, pct1)`, linear interpolation finds the crossing epoch:
-///
-/// ```text
-/// t_cross = t0 + (t1 - t0) * (threshold - pct0) / (pct1 - pct0)
-/// ```
-///
-/// This reduces eclipse boundary error from +(`sample_interval`/2) to the
-/// non-linearity of the shadow geometry between samples.
+/// Searches between samples, so the times do not depend on the sampling. ANISE
+/// uses the same conical shadow model as the plan (see
+/// [`compute_eclipse_state`]), which leaves the flown path and the Sun position
+/// as the differences that the validation measures.
 ///
 /// # Arguments
-/// * `samples` -- Time-ordered [`EclipseSample`] array. Uses `epoch` and
-///   `numerical_pct` fields (0.0 = fully sunlit, 100.0 = full umbra).
+/// * `chief_path` -- Every flown chief sample of the mission, in time order,
+///   timed from mission start.
+/// * `almanac` -- ANISE almanac with the Sun's ephemeris.
 ///
-/// # Returns
-/// A vector of [`EclipseInterval`] for each detected shadow interval.
-/// Returns an empty vector if fewer than 2 samples are provided.
-fn compute_numerical_eclipse_intervals(
-    samples: &[EclipseSample],
-) -> Vec<EclipseInterval> {
-    if samples.len() < 2 {
-        return Vec::new();
-    }
-
-    let threshold = ECLIPSE_PERCENTAGE_AGREEMENT_TOL;
-    let mut intervals = Vec::new();
-    let mut in_shadow = false;
-    let mut shadow_start = samples[0].epoch;
-    let mut max_pct = 0.0_f64;
-
-    // Check if first sample is already in shadow (no interpolation possible)
-    let first_pct = samples[0].numerical_pct;
-    if first_pct >= threshold {
-        in_shadow = true;
-        shadow_start = samples[0].epoch;
-        max_pct = first_pct;
-    }
-
-    for i in 1..samples.len() {
-        let prev_epoch = samples[i - 1].epoch;
-        let prev_pct = samples[i - 1].numerical_pct;
-        let curr_epoch = samples[i].epoch;
-        let curr_pct = samples[i].numerical_pct;
-
-        if curr_pct >= threshold {
-            if in_shadow {
-                max_pct = max_pct.max(curr_pct);
-            } else {
-                // Entering shadow: interpolate crossing epoch
-                in_shadow = true;
-                max_pct = curr_pct;
-                shadow_start = interpolate_crossing(
-                    prev_epoch, prev_pct, curr_epoch, curr_pct, threshold,
-                );
-            }
-        } else if in_shadow {
-            // Exiting shadow: interpolate crossing epoch
-            in_shadow = false;
-            let shadow_end = interpolate_crossing(
-                prev_epoch, prev_pct, curr_epoch, curr_pct, threshold,
-            );
-            let duration_s = (shadow_end - shadow_start).to_seconds();
-            intervals.push(EclipseInterval {
-                start: shadow_start,
-                end: shadow_end,
-                duration_s,
-                state: classify_shadow_state(max_pct),
-            });
-        }
-    }
-
-    // Close any open interval at end of samples
-    if in_shadow {
-        let last_epoch = samples[samples.len() - 1].epoch;
-        let duration_s = (last_epoch - shadow_start).to_seconds();
-        intervals.push(EclipseInterval {
-            start: shadow_start,
-            end: last_epoch,
-            duration_s,
-            state: classify_shadow_state(max_pct),
-        });
-    }
-
-    intervals
+/// # Errors
+/// - [`ValidationError::EmptyTrajectory`] without samples.
+/// - [`ValidationError::NyxBridge`] if the almanac has no Sun position.
+pub(super) fn find_flown_eclipses(
+    chief_path: &[TimedState],
+    almanac: &Arc<Almanac>,
+) -> Result<EclipseSummary, ValidationError> {
+    let (Some(first), Some(last)) = (chief_path.first(), chief_path.last()) else {
+        return Err(ValidationError::EmptyTrajectory);
+    };
+    find_eclipse_intervals(
+        first.state.epoch,
+        last.elapsed_s,
+        |elapsed_s| {
+            state_on_path(chief_path, elapsed_s).ok_or(ValidationError::EmptyTrajectory)
+        },
+        |epoch| Ok(query_anise_sun(epoch, almanac)?),
+    )
 }
 
-/// Linearly interpolate the epoch at which the eclipse percentage crosses a threshold.
-///
-/// Given two adjacent samples `(t0, pct0)` and `(t1, pct1)` that straddle
-/// `threshold`, returns the interpolated crossing epoch. Falls back to `t1`
-/// if `pct1 == pct0` (flat segment, avoids division by zero).
-fn interpolate_crossing(
-    t0: Epoch,
-    pct0: f64,
-    t1: Epoch,
-    pct1: f64,
-    threshold: f64,
-) -> Epoch {
-    let dpct = pct1 - pct0;
-    if dpct.abs() < ECLIPSE_INTERPOLATION_FLAT_GUARD {
-        return t1;
-    }
-    let dt_s = (t1 - t0).to_seconds();
-    let frac = (threshold - pct0) / dpct;
-    // Clamp to [0, 1] to stay within the sample interval
-    let frac = frac.clamp(0.0, 1.0);
-    t0 + hifitime::Duration::from_seconds(frac * dt_s)
+/// Time for which two intervals overlap (seconds), negative if they do not.
+fn overlap_s(a: &EclipseInterval, b: &EclipseInterval) -> f64 {
+    (a.end.min(b.end) - a.start.max(b.start)).to_seconds()
 }
 
-/// Match analytical and numerical eclipse intervals by closest start epoch.
+/// Match each analytical eclipse interval with the numerical one that overlaps
+/// it the longest.
 ///
-/// Greedy matching: for each analytical interval, find the numerical interval
-/// with the closest start epoch that has not already been matched. Unmatched
-/// intervals are counted separately.
+/// Intervals that overlap nothing are different eclipses, not one with a large
+/// timing error, so they are counted separately.
 ///
 /// # Arguments
 /// * `analytical` -- The analytical eclipse summary containing intervals to match.
@@ -178,51 +87,29 @@ fn match_eclipse_intervals(
     analytical: &EclipseSummary,
     numerical: &[EclipseInterval],
 ) -> (Vec<EclipseIntervalComparison>, usize) {
+    let mut unmatched: Vec<&EclipseInterval> = numerical.iter().collect();
     let mut comparisons = Vec::new();
-    let mut used = vec![false; numerical.len()];
-    let mut matched_analytical = 0_usize;
-
-    for a_interval in &analytical.intervals {
-        // Find the closest unused numerical interval by start epoch
-        let mut best_idx: Option<usize> = None;
-        let mut best_diff = f64::INFINITY;
-
-        for (j, n_interval) in numerical.iter().enumerate() {
-            if used[j] {
-                continue;
-            }
-            let diff = (a_interval.start - n_interval.start).to_seconds().abs();
-            if diff < best_diff {
-                best_diff = diff;
-                best_idx = Some(j);
-            }
-        }
-
-        if let Some(idx) = best_idx {
-            used[idx] = true;
-            matched_analytical += 1;
-
-            let n_interval = &numerical[idx];
-            let entry_error_s = (a_interval.start - n_interval.start).to_seconds();
-            let exit_error_s = (a_interval.end - n_interval.end).to_seconds();
-            let duration_error_s = a_interval.duration_s - n_interval.duration_s;
-
+    for planned in &analytical.intervals {
+        let best = unmatched
+            .iter()
+            .enumerate()
+            .map(|(i, flown)| (i, overlap_s(planned, flown)))
+            .filter(|(_, overlap)| *overlap > 0.0)
+            .max_by(|a, b| a.1.total_cmp(&b.1));
+        if let Some((i, _)) = best {
+            let flown = unmatched.remove(i);
             comparisons.push(EclipseIntervalComparison {
-                analytical_start: a_interval.start,
-                numerical_start: n_interval.start,
-                entry_error_s,
-                analytical_end: a_interval.end,
-                numerical_end: n_interval.end,
-                exit_error_s,
-                duration_error_s,
+                analytical_start: planned.start,
+                numerical_start: flown.start,
+                entry_error_s: (planned.start - flown.start).to_seconds(),
+                analytical_end: planned.end,
+                numerical_end: flown.end,
+                exit_error_s: (planned.end - flown.end).to_seconds(),
+                duration_error_s: planned.duration_s - flown.duration_s,
             });
         }
     }
-
-    let unmatched_analytical = analytical.intervals.len() - matched_analytical;
-    let unmatched_numerical = numerical.len() - used.iter().filter(|&&u| u).count();
-    let unmatched_count = unmatched_analytical + unmatched_numerical;
-
+    let unmatched_count = analytical.intervals.len() - comparisons.len() + unmatched.len();
     (comparisons, unmatched_count)
 }
 
@@ -235,6 +122,7 @@ fn match_eclipse_intervals(
 pub(super) fn build_eclipse_validation(
     eclipse_data: &rpo_core::types::MissionEclipseData,
     eclipse_samples: &[EclipseSample],
+    numerical_intervals: &[EclipseInterval],
 ) -> Option<EclipseValidation> {
     if eclipse_samples.is_empty() {
         return None;
@@ -276,11 +164,9 @@ pub(super) fn build_eclipse_validation(
         });
     }
 
-    let numerical_intervals = compute_numerical_eclipse_intervals(eclipse_samples);
-
     // Match analytical vs numerical intervals
     let (comparisons, unmatched) =
-        match_eclipse_intervals(&eclipse_data.summary, &numerical_intervals);
+        match_eclipse_intervals(&eclipse_data.summary, numerical_intervals);
 
     // Compute aggregate statistics
     let n = ev_points.len();
@@ -342,15 +228,13 @@ mod tests {
     /// exact-match test cases. 1e-10 s for identical intervals.
     const INTERVAL_EXACT_MATCH_TOL_S: f64 = 1e-10;
 
-    /// Eclipse numerical interval duration tolerance.
-    /// Sample-spaced intervals have +/-1 sample quantization;
-    /// at 1s spacing, 2s covers worst case.
-    const INTERVAL_DURATION_TOL_S: f64 = 2.0;
+    /// Shift of flown eclipse times with the sample spacing (s): interpolating
+    /// samples up to 0.1 rad apart moves the chief by less than 2 m, 0.3 ms.
+    const SAMPLING_SHIFT_TOL_S: f64 = 1.0e-3;
 
-    /// Interpolation accuracy tolerance for eclipse boundary tests.
-    /// Linear interpolation of a linear ramp should be exact to floating-point
-    /// precision; 1e-9 s provides margin for epoch arithmetic rounding.
-    const INTERPOLATION_ACCURACY_TOL_S: f64 = 1e-9;
+    /// Time within which ANISE's shadow model switches where ours does (s). Both
+    /// use the same cones, with slightly different radii for Sun and Earth.
+    const ANISE_SHADOW_AGREEMENT_S: f64 = 0.05;
 
     #[test]
     fn eclipse_validation_serde_roundtrip() {
@@ -388,6 +272,7 @@ mod tests {
             end: base + hifitime::Duration::from_seconds(end_s),
             duration_s: end_s - start_s,
             state: EclipseState::Umbra,
+            umbra: Vec::new(),
         }
     }
 
@@ -453,23 +338,27 @@ mod tests {
         );
     }
 
+    /// Eclipses on only one side are not paired with a different eclipse.
     #[test]
-    fn eclipse_interval_unmatched() {
-        let analytical = vec![
+    fn eclipse_intervals_without_overlap_stay_unmatched() {
+        let summary = make_eclipse_summary(vec![
+            make_eclipse_interval(0.0, 5.0),
             make_eclipse_interval(100.0, 200.0),
-            make_eclipse_interval(500.0, 600.0),
             make_eclipse_interval(900.0, 1000.0),
-        ];
+        ]);
         let numerical = vec![
-            make_eclipse_interval(100.0, 200.0),
+            make_eclipse_interval(101.0, 200.0),
             make_eclipse_interval(500.0, 600.0),
+            make_eclipse_interval(901.0, 1000.0),
         ];
-        let summary = make_eclipse_summary(analytical);
 
         let (comparisons, unmatched) = super::match_eclipse_intervals(&summary, &numerical);
 
-        assert_eq!(comparisons.len(), 2, "should match 2 of 3");
-        assert!(unmatched > 0, "should have unmatched intervals");
+        assert_eq!(comparisons.len(), 2);
+        assert_eq!(unmatched, 2, "one on each side");
+        for c in &comparisons {
+            assert!((c.entry_error_s + 1.0).abs() < INTERVAL_EXACT_MATCH_TOL_S);
+        }
     }
 
     #[test]
@@ -485,123 +374,6 @@ mod tests {
         };
         assert!((point.eclipse_pct_error - 50.0).abs() < SERDE_ROUNDTRIP_TOL);
         assert!((point.sun_direction_error_rad - 1e-4).abs() < SERDE_ROUNDTRIP_TOL);
-    }
-
-    /// Helper to build an `EclipseSample` for interval detection tests.
-    /// Only `epoch` and `numerical_pct` matter; other fields are zeroed.
-    fn make_interval_sample(epoch: hifitime::Epoch, pct: f64, elapsed_s: f64) -> super::EclipseSample {
-        super::EclipseSample {
-            elapsed_s,
-            epoch,
-            numerical_pct: pct,
-            anise_sun_eci_km: Vector3::zeros(),
-            chief_eci_km: Vector3::zeros(),
-        }
-    }
-
-    #[test]
-    fn compute_numerical_intervals_from_samples() {
-        let base = rpo_core::test_helpers::test_epoch();
-        let samples: Vec<super::EclipseSample> = (0..100)
-            .map(|i| {
-                let t = f64::from(i);
-                let epoch = base + hifitime::Duration::from_seconds(t);
-                // Eclipse from t=20 to t=40 and t=60 to t=80
-                let pct = if (20.0..=40.0).contains(&t) || (60.0..=80.0).contains(&t) {
-                    100.0
-                } else {
-                    0.0
-                };
-                make_interval_sample(epoch, pct, t)
-            })
-            .collect();
-
-        let intervals = super::compute_numerical_eclipse_intervals(&samples);
-
-        assert_eq!(
-            intervals.len(),
-            2,
-            "should detect 2 eclipse intervals, got {}",
-            intervals.len()
-        );
-        // First interval should be ~20s duration
-        assert!(
-            (intervals[0].duration_s - 20.0).abs() < INTERVAL_DURATION_TOL_S,
-            "first interval duration = {}, expected ~20",
-            intervals[0].duration_s
-        );
-    }
-
-    /// Verify that eclipse boundary interpolation accurately locates the
-    /// threshold crossing for a linear ramp in eclipse percentage.
-    ///
-    /// Constructs samples with known linear transitions:
-    /// - t=0..90: sunlit (0%)
-    /// - t=90..110: linear ramp 0% -> 100% (threshold 1% crossed at t~90.2)
-    /// - t=110..190: full umbra (100%)
-    /// - t=190..210: linear ramp 100% -> 0% (threshold 1% crossed at t~209.8)
-    /// - t=210..300: sunlit (0%)
-    ///
-    /// With linear interpolation, the entry/exit epochs should be accurate
-    /// to floating-point precision (not quantized to sample boundaries).
-    #[test]
-    fn eclipse_boundary_interpolation_accuracy() {
-        let base = rpo_core::test_helpers::test_epoch();
-
-        // 10s sample spacing, 31 samples from t=0 to t=300
-        let samples: Vec<super::EclipseSample> = (0..=30)
-            .map(|i| {
-                let t = f64::from(i) * 10.0;
-                let epoch = base + hifitime::Duration::from_seconds(t);
-                let pct = if t <= 90.0 {
-                    0.0
-                } else if t <= 110.0 {
-                    // Linear ramp: 0% at t=90, 100% at t=110
-                    (t - 90.0) / 20.0 * 100.0
-                } else if t <= 190.0 {
-                    100.0
-                } else if t <= 210.0 {
-                    // Linear ramp: 100% at t=190, 0% at t=210
-                    (210.0 - t) / 20.0 * 100.0
-                } else {
-                    0.0
-                };
-                make_interval_sample(epoch, pct, t)
-            })
-            .collect();
-
-        let intervals = super::compute_numerical_eclipse_intervals(&samples);
-
-        assert_eq!(intervals.len(), 1, "should detect 1 eclipse interval");
-
-        // Entry: threshold (1%) crossing on 0%->50% ramp between t=90 and t=100
-        // Interpolation: t_cross = 90 + 10 * (1 - 0) / (50 - 0) = 90.2
-        let expected_entry_s = 90.2;
-        let actual_entry_s = (intervals[0].start - base).to_seconds();
-        let entry_err = (actual_entry_s - expected_entry_s).abs();
-        assert!(
-            entry_err < INTERPOLATION_ACCURACY_TOL_S,
-            "entry at {actual_entry_s:.6}s, expected {expected_entry_s:.6}s, error {entry_err:.2e}s"
-        );
-
-        // Exit: threshold (1%) crossing on 50%->0% ramp between t=200 and t=210
-        // Interpolation: t_cross = 200 + 10 * (1 - 50) / (0 - 50) = 200 + 10 * 49/50 = 209.8
-        let expected_exit_s = 209.8;
-        let actual_exit_s = (intervals[0].end - base).to_seconds();
-        let exit_err = (actual_exit_s - expected_exit_s).abs();
-        assert!(
-            exit_err < INTERPOLATION_ACCURACY_TOL_S,
-            "exit at {actual_exit_s:.6}s, expected {expected_exit_s:.6}s, error {exit_err:.2e}s"
-        );
-
-        // Duration should match
-        let expected_duration = expected_exit_s - expected_entry_s;
-        let duration_err = (intervals[0].duration_s - expected_duration).abs();
-        assert!(
-            duration_err < INTERPOLATION_ACCURACY_TOL_S,
-            "duration {:.6}s, expected {expected_duration:.6}s, error {duration_err:.2e}s",
-            intervals[0].duration_s,
-        );
     }
 
     // =========================================================================
@@ -666,6 +438,68 @@ mod tests {
 
         let report = validate_planned(&ctx, &mission, &input);
         assert_eclipse_agreement(&report);
+        let eclipse = report.eclipse_validation.unwrap();
+        eprintln!(
+            "eclipse timing: max {:.3} s, mean {:.3} s",
+            eclipse.max_timing_error_s, eclipse.mean_timing_error_s
+        );
+        assert_eq!(eclipse.unmatched_interval_count, 0);
+
+        // The flown times do not depend on how many samples are reported.
+        let sparse = validate_planned(
+            &ctx,
+            &mission,
+            &PlanAndValidateInput { samples_per_leg: 3, ..input },
+        );
+        let sparse = sparse.eclipse_validation.unwrap();
+        assert_eq!(sparse.interval_comparisons.len(), eclipse.interval_comparisons.len());
+        for (a, b) in sparse.interval_comparisons.iter().zip(&eclipse.interval_comparisons) {
+            for (a, b) in [(a.numerical_start, b.numerical_start), (a.numerical_end, b.numerical_end)] {
+                let shift_s = (a - b).to_seconds().abs();
+                assert!(shift_s < SAMPLING_SHIFT_TOL_S, "shifted by {shift_s} s");
+            }
+        }
+    }
+
+    /// Flown entry and exit are where ANISE's own shadow model switches, for
+    /// penumbra and umbra.
+    #[test]
+    #[ignore = "requires MetaAlmanac (network on first run)"]
+    fn flown_eclipses_agree_with_anise_shadow_model() {
+        use anise::constants::frames::EARTH_J2000 as ANISE_EARTH_J2000;
+        use rpo_core::elements::mean_to_state;
+        use rpo_core::propagation::keplerian::propagate_keplerian;
+
+        let almanac = nyx_bridge::shared_almanac_for_tests();
+        let earth = almanac.frame_info(ANISE_EARTH_J2000).unwrap();
+        let chief = mean_to_state(&rpo_core::test_helpers::iss_like_elements(), test_epoch());
+        let path: Vec<nyx_bridge::TimedState> = propagate_keplerian(&chief.unwrap(), 11_200.0, 140)
+            .unwrap()
+            .into_iter()
+            .map(|state| nyx_bridge::TimedState {
+                elapsed_s: (state.epoch - test_epoch()).to_seconds(),
+                state,
+            })
+            .collect();
+
+        let eclipses = super::find_flown_eclipses(&path, &almanac).unwrap();
+        let percentage = |epoch: hifitime::Epoch, offset_s: f64| {
+            let elapsed_s = (epoch - test_epoch()).to_seconds() + offset_s;
+            let state = nyx_bridge::state_on_path(&path, elapsed_s).unwrap();
+            nyx_bridge::query_anise_eclipse(nyx_bridge::state_to_orbit(&state), earth, &almanac)
+                .unwrap()
+                .0
+        };
+        assert!(eclipses.intervals.len() >= 2);
+        // The first and last may be cut off by the ends of the path.
+        for interval in &eclipses.intervals[1..eclipses.intervals.len() - 1] {
+            let umbra = &interval.umbra[0];
+            let d = ANISE_SHADOW_AGREEMENT_S;
+            assert!(percentage(interval.start, -d) <= 0.0 && percentage(interval.start, d) > 0.0);
+            assert!(percentage(interval.end, -d) > 0.0 && percentage(interval.end, d) <= 0.0);
+            assert!(percentage(umbra.start, -d) < 100.0 && percentage(umbra.start, d) >= 100.0);
+            assert!(percentage(umbra.end, -d) >= 100.0 && percentage(umbra.end, d) < 100.0);
+        }
     }
 
     /// Meeus Sun position vs ANISE DE440s over 24 hours.
@@ -808,22 +642,12 @@ mod tests {
             "MOON_DIRECTION_VALIDATION_TOL_RAD ({MOON_DIRECTION_VALIDATION_TOL_RAD}) outside (1e-3, 1e-1) rad",
         );
 
-        // Physical band: between 10 s (tight enough to catch a botched
-        // Earth-shadow computation) and 600 s (loose enough to survive
-        // legitimate ephemeris-driven drift).
+        // Physical band: between 0.1 s (the Sun direction error alone) and 10 s
+        // (an along-track error of 75 km, far beyond any valid plan).
         assert!(
-            ECLIPSE_TIMING_VALIDATION_TOL_S > 10.0
-                && ECLIPSE_TIMING_VALIDATION_TOL_S < 600.0,
-            "ECLIPSE_TIMING_VALIDATION_TOL_S ({ECLIPSE_TIMING_VALIDATION_TOL_S}) outside (10, 600) s",
-        );
-
-        // Physical band: between 0.1% and 10% — tighter than any real
-        // edge case, looser than a complete shadow-model bug.
-        assert!(
-            rpo_core::constants::ECLIPSE_PERCENTAGE_AGREEMENT_TOL > 0.1
-                && rpo_core::constants::ECLIPSE_PERCENTAGE_AGREEMENT_TOL < 10.0,
-            "ECLIPSE_PERCENTAGE_AGREEMENT_TOL ({}) outside (0.1, 10.0) %",
-            rpo_core::constants::ECLIPSE_PERCENTAGE_AGREEMENT_TOL,
+            ECLIPSE_TIMING_VALIDATION_TOL_S > 0.1
+                && ECLIPSE_TIMING_VALIDATION_TOL_S < 10.0,
+            "ECLIPSE_TIMING_VALIDATION_TOL_S ({ECLIPSE_TIMING_VALIDATION_TOL_S}) outside (0.1, 10) s",
         );
     }
 }

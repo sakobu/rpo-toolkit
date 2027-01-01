@@ -147,11 +147,6 @@ pub const JD_J2000: f64 = 2_451_545.0;
 /// Days per Julian century.
 pub const DAYS_PER_JULIAN_CENTURY: f64 = 36_525.0;
 
-/// Eclipse percentage difference below which two samples agree on
-/// illumination state. Handles penumbra boundary: <1% difference is
-/// effectively the same illumination state.
-pub const ECLIPSE_PERCENTAGE_AGREEMENT_TOL: f64 = 1.0;
-
 /// Maximum expected Sun direction angular error (Meeus vs ANISE DE440s).
 ///
 /// Meeus Ch. 25 with precession correction gives ~0.005 deg at 2024 epoch;
@@ -168,10 +163,11 @@ pub const MOON_DIRECTION_VALIDATION_TOL_RAD: f64 = 0.0175;
 
 /// Maximum eclipse entry/exit timing error (seconds).
 ///
-/// With linear interpolation of eclipse boundaries between samples, the
-/// error is dominated by the non-linearity of the shadow geometry rather
-/// than sample-interval quantization.
-pub const ECLIPSE_TIMING_VALIDATION_TOL_S: f64 = 120.0;
+/// Both times are found on continuous paths with the same shadow cones, so the
+/// error is the chief's along-track error divided by its speed, plus the Sun
+/// direction error divided by the orbital rate: 0.005 deg is 0.08 s in LEO.
+/// 1 s allows for 7 km along track.
+pub const ECLIPSE_TIMING_VALIDATION_TOL_S: f64 = 1.0;
 
 // --- Earth rotation & reference ellipsoid constants ---
 //

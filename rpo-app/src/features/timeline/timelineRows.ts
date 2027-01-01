@@ -1,12 +1,8 @@
 import type { ManeuverLeg } from 'rpo-wasm';
 
-import {
-  avoidanceManeuvers,
-  legStartsS,
-  type ShadowBand,
-  type ShadowKind,
-} from '@/domain/missionAnalysis';
+import { avoidanceManeuvers, legStartsS } from '@/domain/missionAnalysis';
 import { legBurnsKmS } from '@/domain/missionPlan';
+import type { ShadowBand, ShadowKind } from '@/domain/shadowPass';
 import type { MissionAnalysis } from '@/stores/analysis';
 import { secondsBetween } from '@/utils/epoch';
 import { formatDistanceKm, formatDurationShort, formatDvKmS } from '@/utils/format';
@@ -142,7 +138,7 @@ const shadowRow = (id: string, label: string, bands: readonly ShadowBand[]): Tim
   label,
   kind: 'bars',
   bars: bands.map((b) => ({
-    key: `${b.legIndex}-${b.from}`,
+    key: `${b.kind}-${b.startS}`,
     startS: b.startS,
     endS: b.endS,
     color: SHADOW_COLORS[b.kind],

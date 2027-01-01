@@ -26,20 +26,6 @@ pub enum EclipseState {
     Umbra,
 }
 
-impl EclipseState {
-    /// Monotone shadow depth score: Sunlit = 0.0, Penumbra = `shadow_fraction` ∈ (0, 1),
-    /// Umbra = 1.0. Strictly ordered so `a.shadow_depth() > b.shadow_depth()` iff `a`
-    /// represents a deeper shadow than `b`.
-    #[must_use]
-    pub(crate) fn shadow_depth(&self) -> f64 {
-        match self {
-            Self::Sunlit => 0.0,
-            Self::Penumbra { shadow_fraction } => *shadow_fraction,
-            Self::Umbra => 1.0,
-        }
-    }
-}
-
 /// Sun and Moon directions at a single trajectory point.
 ///
 /// Directions are unit vectors from the chief spacecraft toward each body,
@@ -73,9 +59,9 @@ pub struct CelestialSnapshot {
 ///
 /// An interval begins when the spacecraft transitions from Sunlit to any
 /// shadow state (Penumbra or Umbra) and ends when it returns to Sunlit.
-/// The `state` field records the **worst-case** (deepest shadow) state
-/// observed during the interval: `Umbra` if any sample was in umbra,
-/// otherwise `Penumbra` with the maximum shadow fraction observed.
+/// The `state` field records the deepest shadow reached during the interval:
+/// `Umbra` if the spacecraft enters it, otherwise `Penumbra` with the largest
+/// shadow fraction.
 #[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
 #[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -90,8 +76,26 @@ pub struct EclipseInterval {
     pub end: Epoch,
     /// Duration of the shadow interval (seconds).
     pub duration_s: f64,
-    /// Worst-case shadow state during this interval.
+    /// Deepest shadow state during this interval.
     pub state: EclipseState,
+    /// Parts of the interval in full shadow, in time order. Empty if the
+    /// spacecraft only passes through penumbra.
+    pub umbra: Vec<UmbraInterval>,
+}
+
+/// A contiguous time interval in Earth's umbra, part of an [`EclipseInterval`].
+#[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
+#[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UmbraInterval {
+    /// Start epoch of the umbra.
+    #[serde(with = "epoch_serde")]
+    #[cfg_attr(feature = "wasm", tsify(type = "string"))]
+    pub start: Epoch,
+    /// End epoch of the umbra.
+    #[serde(with = "epoch_serde")]
+    #[cfg_attr(feature = "wasm", tsify(type = "string"))]
+    pub end: Epoch,
 }
 
 /// Summary of eclipse conditions across a mission or leg.
@@ -99,7 +103,7 @@ pub struct EclipseInterval {
 #[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EclipseSummary {
-    /// All shadow intervals detected in the trajectory.
+    /// All shadow intervals on the path, in time order.
     pub intervals: Vec<EclipseInterval>,
     /// Total time spent in shadow (seconds).
     pub total_shadow_duration_s: f64,
@@ -173,8 +177,10 @@ pub struct LegEclipseData {
 #[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MissionEclipseData {
-    /// Aggregate eclipse summary across all legs (merged intervals, chief-based).
+    /// Shadow intervals of the chief over the whole mission.
     pub summary: EclipseSummary,
+    /// Shadow intervals of the deputy over the whole mission.
+    pub deputy_summary: EclipseSummary,
     /// Per-leg eclipse data, indexed parallel to `WaypointMission.legs`.
     pub legs: Vec<LegEclipseData>,
 }
@@ -184,33 +190,6 @@ mod tests {
     use super::*;
     use hifitime::Epoch;
     use nalgebra::Vector3;
-
-    #[test]
-    fn shadow_depth_orders_states_monotonically() {
-        let sunlit = EclipseState::Sunlit;
-        let light_penumbra = EclipseState::Penumbra {
-            shadow_fraction: 0.1,
-        };
-        let deep_penumbra = EclipseState::Penumbra {
-            shadow_fraction: 0.9,
-        };
-        let umbra = EclipseState::Umbra;
-
-        assert!(sunlit.shadow_depth() < light_penumbra.shadow_depth());
-        assert!(light_penumbra.shadow_depth() < deep_penumbra.shadow_depth());
-        assert!(deep_penumbra.shadow_depth() < umbra.shadow_depth());
-        assert!(sunlit.shadow_depth() < umbra.shadow_depth());
-    }
-
-    #[test]
-    fn shadow_depth_boundary_values() {
-        assert!((EclipseState::Sunlit.shadow_depth() - 0.0).abs() < f64::EPSILON);
-        assert!((EclipseState::Umbra.shadow_depth() - 1.0).abs() < f64::EPSILON);
-        let penumbra = EclipseState::Penumbra {
-            shadow_fraction: 0.42,
-        };
-        assert!((penumbra.shadow_depth() - 0.42).abs() < f64::EPSILON);
-    }
 
     #[test]
     fn serde_roundtrip_eclipse_state() {
@@ -257,11 +236,18 @@ mod tests {
             end: Epoch::from_gregorian_utc_hms(2024, 3, 20, 12, 36, 0),
             duration_s: 2160.0,
             state: EclipseState::Umbra,
+            umbra: vec![UmbraInterval {
+                start: Epoch::from_gregorian_utc_hms(2024, 3, 20, 12, 0, 10),
+                end: Epoch::from_gregorian_utc_hms(2024, 3, 20, 12, 35, 50),
+            }],
         };
         let json = serde_json::to_string(&interval).expect("serialize");
         let deserialized: EclipseInterval =
             serde_json::from_str(&json).expect("deserialize");
         assert!((deserialized.duration_s - 2160.0).abs() < f64::EPSILON);
+        assert_eq!(deserialized.umbra.len(), 1);
+        assert_eq!(deserialized.umbra[0].start, interval.umbra[0].start);
+        assert_eq!(deserialized.umbra[0].end, interval.umbra[0].end);
     }
 
     #[test]
@@ -300,10 +286,17 @@ mod tests {
                     end: Epoch::from_gregorian_utc_hms(2024, 3, 20, 12, 36, 0),
                     duration_s: 2160.0,
                     state: EclipseState::Umbra,
+                    umbra: Vec::new(),
                 }],
                 total_shadow_duration_s: 2160.0,
                 time_in_shadow_fraction: 0.342,
                 max_shadow_duration_s: 2160.0,
+            },
+            deputy_summary: EclipseSummary {
+                intervals: Vec::new(),
+                total_shadow_duration_s: 0.0,
+                time_in_shadow_fraction: 0.0,
+                max_shadow_duration_s: 0.0,
             },
             legs: vec![LegEclipseData {
                 chief_celestial: vec![CelestialSnapshot {

@@ -164,6 +164,14 @@ impl LegPropOutput {
     pub(super) fn snapshots(&self, leg_start_s: f64) -> Vec<ChiefDeputySnapshot> {
         pair_samples(&self.chief_results, &self.deputy_results, leg_start_s)
     }
+
+    /// All chief samples, timed from mission start.
+    pub(super) fn chief_path(&self, leg_start_s: f64) -> impl Iterator<Item = TimedState> + '_ {
+        self.chief_results.iter().map(move |sample| TimedState {
+            elapsed_s: leg_start_s + sample.elapsed_s,
+            state: sample.state,
+        })
+    }
 }
 
 /// One coast without burns, flown by both spacecraft.

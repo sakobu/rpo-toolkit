@@ -28,7 +28,7 @@ fn build_mission(
         Some(_) => analyze_mission_safety(&legs, propagator)?,
         None => None,
     };
-    let eclipse = super::eclipse::compute_mission_eclipse(&legs).ok();
+    let eclipse = super::eclipse::compute_mission_eclipse(&legs, propagator).ok();
     Ok(WaypointMission {
         legs,
         total_dv_km_s,
@@ -228,6 +228,10 @@ mod tests {
     use crate::test_helpers::{iss_like_elements, test_epoch};
     use crate::types::{DepartureState, QuasiNonsingularROE};
     use nalgebra::Vector3;
+
+    /// Eclipse times of the same path found with different scan points (s). The
+    /// search stops at 1 us, and each leg starts from elements rounded anew.
+    const ECLIPSE_TIME_TOL_S: f64 = 1.0e-5;
 
     /// Tolerance for f64 scalar/vector roundtrips where both values come from
     /// the same computation path (serde, kept-leg identity, Δv sums).
@@ -1140,73 +1144,66 @@ mod tests {
         );
     }
 
-    /// Eclipse that spans a maneuver boundary (leg N end → leg N+1 start)
-    /// is merged into one contiguous interval, not two.
-    ///
-    /// Strategy: use a 2-leg mission with TOF chosen so that the maneuver
-    /// epoch falls mid-eclipse. The ISS-like orbit at 51.6° inclination
-    /// spends ~35% of each orbit in shadow. By choosing an epoch and TOF
-    /// that place the leg boundary during an eclipse, we can verify merging.
-    ///
-    /// We verify by checking that the total interval count is less than or
-    /// equal to what we'd get from independent per-leg extraction (which
-    /// would split eclipses at the boundary).
+    /// An eclipse that spans a maneuver is one interval: the same path split
+    /// into more legs has the same intervals.
     #[test]
-    fn cross_leg_eclipse_merging() {
+    fn eclipse_intervals_ignore_leg_boundaries() {
         let departure = zero_departure();
         let propagator = PropagationModel::J2Stm;
-        let config = default_config();
         let period = std::f64::consts::TAU / departure.chief.mean_motion().unwrap();
-        // Use 0.75-period legs: ~4,100s each. Two legs cover ~1.5 orbits.
-        let tof = period * 0.75;
+        let eclipses = |n_legs: u32| {
+            let waypoints: Vec<Waypoint> = (0..n_legs)
+                .map(|_| Waypoint {
+                    position_ric_km: Vector3::new(0.0, 5.0, 0.0),
+                    velocity_ric_km_s: Some(Vector3::zeros()),
+                    tof_s: Some(1.5 * period / f64::from(n_legs)),
+                })
+                .collect();
+            plan_waypoint_mission(&departure, &waypoints, &default_config(), &propagator)
+                .expect("should succeed")
+                .eclipse
+                .expect("eclipse should be Some")
+                .summary
+                .intervals
+        };
 
-        let waypoints = vec![
-            Waypoint {
-                position_ric_km: Vector3::new(0.0, 5.0, 0.0),
-                velocity_ric_km_s: Some(Vector3::zeros()),
-                tof_s: Some(tof),
-            },
-            Waypoint {
-                position_ric_km: Vector3::new(2.0, 3.0, 0.0),
-                velocity_ric_km_s: Some(Vector3::zeros()),
-                tof_s: Some(tof),
-            },
-        ];
-
-        let mission =
-            plan_waypoint_mission(&departure, &waypoints, &config, &propagator)
-                .expect("should succeed");
-
-        let eclipse = mission.eclipse.as_ref().expect("eclipse should be Some");
-
-        // Count intervals from independent per-leg extraction
-        let mut independent_count = 0;
-        for leg in &eclipse.legs {
-            let summary = crate::elements::extract_eclipse_intervals(&leg.chief_celestial);
-            independent_count += summary.intervals.len();
+        let whole = eclipses(1);
+        assert!(!whole.is_empty(), "1.5 ISS orbits have an eclipse");
+        for n_legs in [2, 7] {
+            let split = eclipses(n_legs);
+            assert_eq!(split.len(), whole.len(), "{n_legs} legs");
+            for (a, b) in split.iter().zip(&whole) {
+                assert!((a.start - b.start).to_seconds().abs() < ECLIPSE_TIME_TOL_S);
+                assert!((a.end - b.end).to_seconds().abs() < ECLIPSE_TIME_TOL_S);
+            }
         }
+    }
 
-        // Merged count should be <= independent count (equal if no boundary eclipse,
-        // strictly less if merging occurred)
-        assert!(
-            eclipse.summary.intervals.len() <= independent_count,
-            "merged count ({}) should be <= independent count ({independent_count})",
-            eclipse.summary.intervals.len()
-        );
+    /// The times do not depend on how densely the trajectory is sampled.
+    #[test]
+    fn eclipse_intervals_ignore_trajectory_sampling() {
+        let departure = zero_departure();
+        let propagator = PropagationModel::J2Stm;
+        let period = std::f64::consts::TAU / departure.chief.mean_motion().unwrap();
+        let waypoints = [Waypoint {
+            position_ric_km: Vector3::new(0.0, 5.0, 0.0),
+            velocity_ric_km_s: Some(Vector3::zeros()),
+            tof_s: Some(1.5 * period),
+        }];
+        let mission =
+            plan_waypoint_mission(&departure, &waypoints, &default_config(), &propagator)
+                .expect("should succeed");
+        let planned = mission.eclipse.as_ref().expect("eclipse should be Some");
 
-        // At ~1.5 orbits for ISS-like orbit, expect at least 1 eclipse
-        assert!(
-            !eclipse.summary.intervals.is_empty(),
-            "ISS-like orbit over ~1.5 periods should have at least 1 eclipse"
-        );
-
-        // Intervals should be non-overlapping and sorted
-        for window in eclipse.summary.intervals.windows(2) {
-            assert!(
-                window[0].end <= window[1].start,
-                "intervals should be non-overlapping and sorted: {:?} overlaps {:?}",
-                window[0], window[1]
-            );
+        let mut coarse = mission.legs.clone();
+        coarse[0].trajectory.truncate(1);
+        let found = crate::mission::compute_mission_eclipse(&coarse, &propagator).unwrap();
+        for (a, b) in [
+            (&found.summary, &planned.summary),
+            (&found.deputy_summary, &planned.deputy_summary),
+        ] {
+            assert_eq!(a.intervals.len(), b.intervals.len());
+            assert!((a.total_shadow_duration_s - b.total_shadow_duration_s).abs() < 1.0e-9);
         }
     }
 }
