@@ -1,8 +1,9 @@
 import type { MissedBurn } from '@/domain/missionAnalysis';
 import { useUI } from '@/stores/ui';
+import { OverlayToggle } from '@/ui/OverlayToggle';
 import { formatDistanceKm } from '@/utils/format';
 
-import { AnalysisSection, Note, OverlayToggle } from './AnalysisSection';
+import { AnalysisSection, Note } from './AnalysisSection';
 import { LegTable } from './LegTable';
 
 type Props = { missedBurns: readonly MissedBurn[]; keepOutKm: number };

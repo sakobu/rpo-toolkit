@@ -118,6 +118,10 @@ jobs:
         working-directory: ${{ env.APP_DIR }}
         run: npm run lint
 
+      - name: Test
+        working-directory: ${{ env.APP_DIR }}
+        run: npm test
+
       - name: Format
         working-directory: ${{ env.APP_DIR }}
         run: npm run format:check

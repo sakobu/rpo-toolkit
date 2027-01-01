@@ -76,6 +76,7 @@ export const CELESTIAL_INDICATOR = {
 //   KEEP_OUT → --color-signal-abort
 //   AVOIDANCE → --color-signal-go
 //   SHADOW   → --color-viz-shadow
+//   FLOWN    → --color-viz-flown
 export const PLAN_COLORS = {
   path: '#60a5fa',
   abort: '#f43f5e',
@@ -86,9 +87,14 @@ export const PLAN_COLORS = {
   keepOut: '#f43f5e',
   avoidance: '#4ade80',
   shadow: '#8b5cf6',
+  flown: '#ffffff',
 } as const;
 
 export const PLAN_LINE_WIDTH_PX = 2;
+// Dashed, so the plan stays visible where the two lines coincide.
+export const FLOWN_LINE_WIDTH_PX = 2;
+export const FLOWN_SEGMENTS_PER_LEG = 200;
+
 export const ABORT_LINE_WIDTH_PX = 1;
 export const ABORT_LINE_OPACITY = 0.7;
 export const KEEP_OUT_OPACITY = 0.12;
@@ -110,6 +116,8 @@ export const PLAN_MARKER_RATIOS = {
   waypointGrabRadius: 0.14,
   closestRadius: 0.045,
   legClosestRadius: 0.03,
+  flownRadius: 0.03,
+  flownDash: 0.06,
   burnLength: 0.6,
   burnHeadLength: 0.14,
   burnHeadWidth: 0.08,

@@ -57,6 +57,10 @@ export const selectIsAnyRunning = (s: Runs): boolean =>
 /// or a spacecraft changes, so a report never outlives the plan it describes.
 export const selectIsValidated = (s: Runs): boolean => s.val.status === 'done';
 
+/// The legs as full physics flew them, or `null` before a validation.
+export const selectFlownLegs = (s: Runs): ValidationReport['leg_points'] | null =>
+  s.val.status === 'done' ? s.val.report.leg_points : null;
+
 // ─── Transitions ───────────────────────────────────────────────────────────
 
 function isCurrent(key: RunKey, requestId: number): boolean {

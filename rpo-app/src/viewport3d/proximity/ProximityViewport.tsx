@@ -10,6 +10,7 @@ import { useUI } from '@/stores/ui';
 
 import AnalysisOverlay from './AnalysisOverlay';
 import { ORBIT_CONTROLS } from './constants';
+import FlownTrajectory from './FlownTrajectory';
 import Grid from './Grid';
 import KeepOutSphere from './KeepOutSphere';
 import MissionScene from './MissionScene';
@@ -118,6 +119,7 @@ export default function ProximityViewport() {
             closest={verdict?.closest ?? null}
             sectionM={scale.sectionM}
           />
+          <FlownTrajectory sectionM={scale.sectionM} />
           <AnalysisOverlay sectionM={scale.sectionM} />
           <WaypointMarkers
             plane={plane}

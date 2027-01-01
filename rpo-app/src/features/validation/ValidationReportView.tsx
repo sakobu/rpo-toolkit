@@ -1,9 +1,15 @@
+import { useMemo } from 'react';
+
 import type { SafetyMetrics, TransferValidation, ValidationReport } from 'rpo-wasm';
 
+import { missingSampleDensity } from '@/domain/flownPath';
+import { selectMissionSlot, usePlanner } from '@/stores/planner';
+import { useUI } from '@/stores/ui';
 import { Callout } from '@/ui/Callout';
 import { KV } from '@/ui/KV';
 import { Label } from '@/ui/Label';
 import { LineChart, type LinePoint } from '@/ui/LineChart';
+import { OverlayToggle } from '@/ui/OverlayToggle';
 import { StatTable } from '@/ui/StatTable';
 import {
   formatDistanceKm,
@@ -42,6 +48,7 @@ export function ValidationReportView({
         <KV k="Max velocity error" v={formatVelocityErrorKmS(report.max_velocity_error_km_s)} />
         <KV k="Run time" v={formatDurationShort(elapsedMs / 1000)} />
       </div>
+      <FlownPathControls legs={report.leg_points} />
       {report.transfer ? <TransferArrival result={report.transfer} /> : null}
       <LineChart
         title="Position error"
@@ -87,6 +94,32 @@ export function ValidationReportView({
           />
         </div>
       ) : null}
+    </div>
+  );
+}
+
+function FlownPathControls({ legs }: { legs: ValidationReport['leg_points'] }) {
+  const shown = useUI((s) => s.showFlownPath);
+  const toggle = useUI((s) => s.toggleFlownPath);
+  const chief = usePlanner((s) => selectMissionSlot(s)?.chief ?? null);
+  const samplesNeeded = useMemo(
+    () => (chief === null ? null : missingSampleDensity(legs, chief)),
+    [legs, chief],
+  );
+  return (
+    <div className="flex flex-col gap-1">
+      <OverlayToggle label="Flown path" shown={shown} onToggle={toggle} />
+      <span className="text-xs text-text-dim">
+        Dashed white line in the 3D view. Move the playhead to see how far it is off the plan.
+      </span>
+      {samplesNeeded === null ? null : (
+        <Callout tone="hold">
+          <span className="text-xs">
+            The samples are too far apart to follow the flown path between them. Validate again with
+            at least {samplesNeeded} samples per leg.
+          </span>
+        </Callout>
+      )}
     </div>
   );
 }
