@@ -16,9 +16,11 @@ pub(crate) const EARTH_J2000: anise::prelude::Frame = anise::prelude::Frame {
 };
 
 mod almanac;
+mod closest_distance;
 mod conversions;
 mod dynamics;
 mod errors;
+mod flown_safety;
 mod propagate;
 
 // External surface — consumed by rpo-cli, rpo-api, rpo-wasm, or integration tests.
@@ -30,7 +32,7 @@ pub use errors::NyxBridgeError;
 pub use propagate::nyx_propagate_segment;
 
 // Internal surface — only used inside rpo-nyx.
+pub(crate) use closest_distance::{min_distance_3d_km, sample_plan, SamplePlan};
 pub(crate) use conversions::state_to_orbit;
-pub(crate) use propagate::{
-    ChiefDeputySnapshot, TimedState, apply_impulse, build_nyx_safety_states, query_anise_eclipse,
-};
+pub(crate) use flown_safety::{FlownSafetySamples, pair_samples};
+pub(crate) use propagate::{ChiefDeputySnapshot, TimedState, apply_impulse, query_anise_eclipse};

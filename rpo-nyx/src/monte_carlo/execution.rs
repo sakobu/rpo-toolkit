@@ -16,7 +16,6 @@ use rpo_core::mission::monte_carlo::{
     EnsembleStatistics, MonteCarloMode, SampleResult, SpacecraftDispersion, StateDispersion,
 };
 use rpo_core::mission::monte_carlo::MonteCarloError as CoreMonteCarloError;
-use rpo_core::mission::safety::analyze_trajectory_safety;
 use rpo_core::mission::types::{Waypoint, WaypointMission};
 use rpo_core::mission::waypoints::plan_waypoint_mission;
 use rpo_core::propagation::propagator::PropagationModel;
@@ -25,8 +24,7 @@ use rpo_core::types::{DepartureState, SpacecraftConfig, StateVector};
 use nyx_space::md::prelude::SpacecraftDynamics;
 
 use crate::nyx_bridge::{
-    apply_impulse, build_nyx_safety_states, nyx_propagate_segment,
-    ChiefDeputySnapshot,
+    apply_impulse, nyx_propagate_segment, pair_samples, sample_plan, FlownSafetySamples, SamplePlan,
 };
 
 use super::sampling::{disperse_maneuver, sample_distribution};
@@ -48,8 +46,8 @@ struct LegPropagationResult {
     total_dv_km_s: f64,
     /// Per-waypoint RIC miss distance (km).
     waypoint_miss_km: Vec<f64>,
-    /// Chief/deputy snapshot pairs for safety analysis.
-    safety_pairs: Vec<ChiefDeputySnapshot>,
+    /// Flown samples for safety analysis.
+    safety_samples: FlownSafetySamples,
 }
 
 /// Disperse the deputy initial state in RIC and validate the result.
@@ -155,8 +153,8 @@ fn disperse_spacecraft<R: Rng>(
 /// Propagate chief and deputy through all mission legs with dispersed maneuvers.
 ///
 /// For each leg: applies dispersed departure Δv, propagates both vehicles through
-/// nyx full-physics dynamics, collects chief/deputy snapshots for safety analysis
-/// (skipping t=0), applies dispersed arrival Δv, and computes waypoint miss distance.
+/// nyx full-physics dynamics, collects chief/deputy snapshots for safety analysis,
+/// applies dispersed arrival Δv, and computes waypoint miss distance.
 ///
 /// # Invariants
 /// - `active_mission.legs` must be non-empty (caller responsibility).
@@ -182,9 +180,7 @@ fn propagate_dispersed_legs<R: Rng>(
     let mut total_dv = 0.0_f64;
     let mut waypoint_miss_km = Vec::with_capacity(active_mission.legs.len());
     let mut elapsed_total_s = 0.0_f64;
-    let mut safety_pairs: Vec<ChiefDeputySnapshot> = Vec::with_capacity(
-        traj_steps as usize * active_mission.legs.len(), // u32 → usize: always safe (usize ≥ 32 bits)
-    );
+    let mut safety_samples = FlownSafetySamples::default();
 
     for leg in &active_mission.legs {
         // Apply dispersed departure Δv
@@ -197,10 +193,11 @@ fn propagate_dispersed_legs<R: Rng>(
         total_dv += dep_dv.norm();
 
         // Propagate chief + deputy through this leg
+        let SamplePlan { n_flown, reported } = sample_plan(&chief_state, leg.tof_s, traj_steps);
         let chief_traj = nyx_propagate_segment(
             &chief_state,
             leg.tof_s,
-            traj_steps,
+            n_flown,
             input.chief_config,
             dynamics.clone(),
             input.almanac,
@@ -208,13 +205,14 @@ fn propagate_dispersed_legs<R: Rng>(
         let deputy_traj = nyx_propagate_segment(
             &deputy_state,
             leg.tof_s,
-            traj_steps,
+            n_flown,
             sample_deputy_config,
             dynamics.clone(),
             input.almanac,
         )?;
 
-        // Extract final states before consuming trajectories into safety pairs.
+        safety_samples.push_leg(pair_samples(&chief_traj, &deputy_traj, elapsed_total_s), &reported);
+
         chief_state = chief_traj
             .last()
             .map(|ts| ts.state)
@@ -223,19 +221,6 @@ fn propagate_dispersed_legs<R: Rng>(
             .last()
             .map(|ts| ts.state)
             .ok_or(CoreMonteCarloError::EmptyEnsemble)?;
-
-        // Skip t=0 sample from each leg's safety analysis: at the maneuver
-        // instant, positions haven't separated yet — distance is physically
-        // meaningless (consistent with validation.rs build_leg_comparison_points).
-        for (idx, (c_entry, d_entry)) in chief_traj.into_iter().zip(deputy_traj).enumerate() {
-            if idx > 0 {
-                safety_pairs.push(ChiefDeputySnapshot {
-                    elapsed_s: elapsed_total_s + c_entry.elapsed_s,
-                    chief: c_entry.state,
-                    deputy: d_entry.state,
-                });
-            }
-        }
 
         // Apply dispersed arrival Δv
         let arr_dv = if let Some(disp) = maneuver_disp {
@@ -257,7 +242,7 @@ fn propagate_dispersed_legs<R: Rng>(
     Ok(LegPropagationResult {
         total_dv_km_s: total_dv,
         waypoint_miss_km,
-        safety_pairs,
+        safety_samples,
     })
 }
 
@@ -335,8 +320,8 @@ pub(crate) fn run_single_sample(
     )?;
 
     // Phase 5: Safety analysis + result packaging
-    let safety_states = build_nyx_safety_states(&prop_result.safety_pairs)?;
-    let safety = analyze_trajectory_safety(&safety_states).ok();
+    let safety_states = prop_result.safety_samples.reported_states()?;
+    let safety = prop_result.safety_samples.metrics(&safety_states).ok();
 
     Ok(SampleOutput {
         result: SampleResult {

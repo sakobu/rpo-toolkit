@@ -240,6 +240,7 @@ async fn handle_text_message(
         ClientMessage::Validate {
             request_id,
             mission,
+            propagator,
             transfer,
             chief_eci,
             deputy_eci,
@@ -259,6 +260,7 @@ async fn handle_text_message(
 
             let job_input = ValidateJobInput {
                 mission,
+                propagator,
                 transfer,
                 chief_eci,
                 deputy_eci,

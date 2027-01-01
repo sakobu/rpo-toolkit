@@ -48,6 +48,7 @@ export function buildValidateMsg(
     type: 'validate',
     request_id: requestId,
     ...missionFields(inputs),
+    propagator: inputs.slot.propagator,
     ...(inputs.slot.transfer ? { transfer: inputs.slot.transfer } : {}),
     samples_per_leg: form.samples_per_leg,
   };

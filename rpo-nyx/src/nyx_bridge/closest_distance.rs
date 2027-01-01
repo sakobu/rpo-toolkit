@@ -1,0 +1,469 @@
+//! Closest chief-deputy distances along a flown trajectory, between samples as
+//! well as at them.
+//!
+//! Propagation returns states at discrete times. A deputy moving at 1 m/s
+//! covers 84 m between two samples of a 4200 s leg flown with 50 samples, so
+//! the smallest sampled distance can hide a pass much closer to the chief.
+//!
+//! # Method
+//!
+//! Between two samples each ECI position follows the cubic Hermite polynomial
+//! that matches the flown position and velocity at both of them. The distance
+//! is scanned on a fixed number of points per span, and every local minimum of
+//! the scan is refined by golden-section search.
+//!
+//! ECI states are used because their velocity is the exact time derivative of
+//! their position. In RIC the frame also turns with the perturbed orbit plane,
+//! which the relative velocity does not carry.
+//!
+//! # Validity
+//!
+//! The interpolation error of the relative position is at most
+//! `(w h)^4 / 384` times its size, for samples `h` seconds apart and motion at
+//! the angular rate `w` (de Boor, *A Practical Guide to Splines*, Ch. IV). It is
+//! negligible while `w h <= MAX_SPAN_ARC_RAD`. [`sample_plan`]
+//! gives the sampling that keeps it there.
+
+use hifitime::Duration;
+use nalgebra::Vector3;
+
+use rpo_core::elements::eci_ric_dcm::{eci_to_ric_relative, DcmError};
+use rpo_core::mission::types::OperationalSafety;
+use rpo_core::types::StateVector;
+
+use super::propagate::ChiefDeputySnapshot;
+
+/// Geometry tolerance: farthest the chief may travel between two samples (rad).
+/// Bounds the interpolation error to `0.1^4 / 384 = 2.6e-7` of the separation,
+/// about 1 mm at 5 km.
+const MAX_SPAN_ARC_RAD: f64 = 0.1;
+
+/// Most samples added per requested sample. Only reached by requests that leave
+/// the chief circling for more than a hundred orbits between samples.
+const MAX_SAMPLE_MULTIPLE: u32 = 10_000;
+
+/// Scan points per span. At `MAX_SPAN_ARC_RAD` they are 0.01 rad apart, far
+/// below the scale on which relative motion can turn twice.
+const SCAN_STEPS_PER_SPAN: u32 = 10;
+
+/// Convergence tolerance of the time of a minimum, as a fraction of its span.
+/// A span is at most about 90 s in low orbit, so this is 0.1 ms. The distance
+/// error is of second order in it.
+const SPAN_FRACTION_TOL: f64 = 1.0e-6;
+
+/// Golden-section steps to shrink a whole span below [`SPAN_FRACTION_TOL`]:
+/// `ln(1e6) / ln(1.618) = 28.7`.
+const MAX_GOLDEN_STEPS: u32 = 30;
+
+/// Inverse golden ratio, `(sqrt(5) - 1) / 2`.
+const INV_GOLDEN_RATIO: f64 = 0.618_033_988_749_894_9;
+
+/// Smallest value of a distance along a trajectory and the states where it
+/// happens.
+#[derive(Debug, Clone)]
+struct Minimum {
+    distance_km: f64,
+    at: ChiefDeputySnapshot,
+}
+
+/// How densely to sample one coast.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SamplePlan {
+    /// Number of samples to fly, a multiple of the requested number.
+    pub(crate) n_flown: u32,
+    /// Whether each sample, the start included, is one of the requested ones.
+    pub(crate) reported: Vec<bool>,
+}
+
+/// Plan the sampling of a coast so that the closest distance between samples
+/// can be found. Flies extra samples between the `n_samples` requested ones
+/// when those are too far apart. With `n_samples = 0` only the end of the coast
+/// is reported.
+///
+/// # Invariants
+/// - `chief` has a non-zero position
+/// - assumes a near-circular chief orbit, whose angular rate stays close to the
+///   rate at `chief`
+pub(crate) fn sample_plan(chief: &StateVector, duration_s: f64, n_samples: u32) -> SamplePlan {
+    let r_km = chief.position_eci_km;
+    let rate_rad_s = r_km.cross(&chief.velocity_eci_km_s).norm() / r_km.norm_squared();
+    let arc_rad = rate_rad_s * duration_s;
+    let n_requested = n_samples.max(1);
+    let multiple = (1..MAX_SAMPLE_MULTIPLE)
+        .find(|&k| f64::from(k) * f64::from(n_requested) * MAX_SPAN_ARC_RAD >= arc_rad)
+        .unwrap_or(MAX_SAMPLE_MULTIPLE);
+    let n_flown = n_requested.saturating_mul(multiple);
+    SamplePlan {
+        n_flown,
+        reported: (0..=n_flown)
+            .map(|i| i % multiple == 0 && (n_samples > 0 || i == n_flown))
+            .collect(),
+    }
+}
+
+/// Position and velocity at `fraction` of the way between two states, from the
+/// cubic that matches both.
+fn interpolate(
+    from: &StateVector,
+    to: &StateVector,
+    span_s: f64,
+    fraction: f64,
+) -> StateVector {
+    let u = fraction;
+    let w = 1.0 - fraction;
+    let (r0, v0) = (from.position_eci_km, from.velocity_eci_km_s);
+    let (r1, v1) = (to.position_eci_km, to.velocity_eci_km_s);
+    StateVector {
+        epoch: from.epoch + Duration::from_seconds(u * span_s),
+        position_eci_km: w * w * (1.0 + 2.0 * u) * r0
+            + u * u * (1.0 + 2.0 * w) * r1
+            + u * w * span_s * (w * v0 - u * v1),
+        velocity_eci_km_s: 6.0 * u * w / span_s * (r1 - r0)
+            + w * (1.0 - 3.0 * u) * v0
+            + u * (3.0 * u - 2.0) * v1,
+    }
+}
+
+/// Chief and deputy at `fraction` of the way between two samples. Returns the
+/// samples themselves at 0 and 1.
+fn snapshot_between(
+    from: &ChiefDeputySnapshot,
+    to: &ChiefDeputySnapshot,
+    fraction: f64,
+) -> ChiefDeputySnapshot {
+    if fraction <= 0.0 {
+        return from.clone();
+    }
+    if fraction >= 1.0 {
+        return to.clone();
+    }
+    let span_s = to.elapsed_s - from.elapsed_s;
+    ChiefDeputySnapshot {
+        elapsed_s: from.elapsed_s + fraction * span_s,
+        chief: interpolate(&from.chief, &to.chief, span_s, fraction),
+        deputy: interpolate(&from.deputy, &to.deputy, span_s, fraction),
+    }
+}
+
+/// Refine a minimum of `distance` inside `[lo, hi]`, given as fractions of the
+/// span between two samples, by golden-section search.
+fn golden_section<E>(
+    distance: &impl Fn(&ChiefDeputySnapshot) -> Result<f64, E>,
+    from: &ChiefDeputySnapshot,
+    to: &ChiefDeputySnapshot,
+    (mut lo, mut hi): (f64, f64),
+) -> Result<Minimum, E> {
+    let evaluate = |fraction: f64| -> Result<Minimum, E> {
+        let at = snapshot_between(from, to, fraction);
+        Ok(Minimum { distance_km: distance(&at)?, at })
+    };
+    let mut x1 = hi - INV_GOLDEN_RATIO * (hi - lo);
+    let mut x2 = lo + INV_GOLDEN_RATIO * (hi - lo);
+    let mut m1 = evaluate(x1)?;
+    let mut m2 = evaluate(x2)?;
+    for _ in 0..MAX_GOLDEN_STEPS {
+        if hi - lo < SPAN_FRACTION_TOL {
+            break;
+        }
+        if m1.distance_km < m2.distance_km {
+            hi = x2;
+            x2 = x1;
+            m2 = m1;
+            x1 = hi - INV_GOLDEN_RATIO * (hi - lo);
+            m1 = evaluate(x1)?;
+        } else {
+            lo = x1;
+            x1 = x2;
+            m1 = m2;
+            x2 = lo + INV_GOLDEN_RATIO * (hi - lo);
+            m2 = evaluate(x2)?;
+        }
+    }
+    Ok(if m1.distance_km < m2.distance_km { m1 } else { m2 })
+}
+
+/// Smallest `distance` over one coast, ends included. `None` without samples.
+///
+/// `samples` must be time-ordered. Two samples at the same time, as on both
+/// sides of a burn, are allowed: nothing is interpolated between them.
+fn minimize<E>(
+    samples: &[ChiefDeputySnapshot],
+    distance: impl Fn(&ChiefDeputySnapshot) -> Result<f64, E>,
+) -> Result<Option<Minimum>, E> {
+    let mut best: Option<Minimum> = None;
+    let mut keep = |candidate: Minimum| {
+        if best.as_ref().is_none_or(|b| candidate.distance_km < b.distance_km) {
+            best = Some(candidate);
+        }
+    };
+
+    for at in samples {
+        keep(Minimum { distance_km: distance(at)?, at: at.clone() });
+    }
+
+    let step = 1.0 / f64::from(SCAN_STEPS_PER_SPAN);
+    for pair in samples.windows(2) {
+        let (from, to) = (&pair[0], &pair[1]);
+        if to.elapsed_s <= from.elapsed_s {
+            continue;
+        }
+        let mut scan = Vec::with_capacity(SCAN_STEPS_PER_SPAN as usize + 1); // u32 → usize: always safe (usize ≥ 32 bits)
+        for i in 0..=SCAN_STEPS_PER_SPAN {
+            let fraction = f64::from(i) * step;
+            scan.push((fraction, distance(&snapshot_between(from, to, fraction))?));
+        }
+        for (i, &(fraction, value)) in scan.iter().enumerate() {
+            let below_previous = i == 0 || value <= scan[i - 1].1;
+            let below_next = scan.get(i + 1).is_none_or(|next| value <= next.1);
+            if below_previous && below_next {
+                let bracket = ((fraction - step).max(0.0), (fraction + step).min(1.0));
+                keep(golden_section(&distance, from, to, bracket)?);
+            }
+        }
+    }
+    Ok(best)
+}
+
+/// Smallest 3D distance over one coast (km). `None` without samples.
+///
+/// The norm is the same in every frame, so no frame conversion is needed.
+pub(crate) fn min_distance_3d_km(samples: &[ChiefDeputySnapshot]) -> Option<f64> {
+    minimize(samples, |s| Ok::<_, std::convert::Infallible>(separation_km(s)))
+        .unwrap_or_else(|never| match never {})
+        .map(|m| m.distance_km)
+}
+
+fn separation_km(s: &ChiefDeputySnapshot) -> f64 {
+    (s.deputy.position_eci_km - s.chief.position_eci_km).norm()
+}
+
+/// RIC position of the deputy (km).
+fn position_ric_km(s: &ChiefDeputySnapshot) -> Result<Vector3<f64>, DcmError> {
+    Ok(eci_to_ric_relative(&s.chief, &s.deputy)?.position_ric_km)
+}
+
+/// Closest distances over a whole mission, one slice of samples per leg.
+///
+/// The start of the mission counts: the deputy is there, and leaving it out
+/// would overstate the distance of a deputy that starts close and moves away.
+///
+/// Returns `None` when no leg has samples.
+///
+/// # Invariants
+/// - each leg is time-ordered, in seconds from mission start
+/// - samples are close enough together, see [`sample_plan`]
+///
+/// # Errors
+/// Returns [`DcmError`] if a chief state cannot define a RIC frame.
+pub(crate) fn closest_distances(
+    legs: &[Vec<ChiefDeputySnapshot>],
+) -> Result<Option<OperationalSafety>, DcmError> {
+    let mut closest_3d: Option<(usize, Minimum)> = None;
+    let mut closest_rc: Option<(usize, Minimum)> = None;
+    let replace_if_closer =
+        |best: &mut Option<(usize, Minimum)>, leg_index: usize, found: Option<Minimum>| {
+            if let Some(m) = found {
+                if best.as_ref().is_none_or(|(_, b)| m.distance_km < b.distance_km) {
+                    *best = Some((leg_index, m));
+                }
+            }
+        };
+
+    for (leg_index, samples) in legs.iter().enumerate() {
+        let in_3d = minimize(samples, |s| Ok::<_, DcmError>(separation_km(s)))?;
+        let in_rc = minimize(samples, |s| {
+            let ric = position_ric_km(s)?;
+            Ok::<_, DcmError>(ric.x.hypot(ric.z))
+        })?;
+        replace_if_closer(&mut closest_3d, leg_index, in_3d);
+        replace_if_closer(&mut closest_rc, leg_index, in_rc);
+    }
+
+    let (Some((leg_3d, m3d)), Some((leg_rc, rc))) = (closest_3d, closest_rc) else {
+        return Ok(None);
+    };
+    Ok(Some(OperationalSafety {
+        min_rc_separation_km: rc.distance_km,
+        min_distance_3d_km: m3d.distance_km,
+        min_rc_leg_index: leg_rc,
+        min_rc_elapsed_s: rc.at.elapsed_s,
+        min_rc_ric_position_km: position_ric_km(&rc.at)?,
+        min_3d_leg_index: leg_3d,
+        min_3d_elapsed_s: m3d.at.elapsed_s,
+        min_3d_ric_position_km: position_ric_km(&m3d.at)?,
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rpo_core::propagation::keplerian::propagate_keplerian;
+    use rpo_core::test_helpers::test_epoch;
+
+    /// Agreement with a 1 s brute-force scan of the exact two-body motion.
+    /// At the tested spacing the interpolation error is about 1 mm, and the
+    /// scan itself is at most 0.1 m off a pass at 0.5 m/s and 100 m.
+    const BRUTE_FORCE_TOL_KM: f64 = 2.0e-4;
+    /// Same states evaluated twice: f64 noise on 7000 km positions.
+    const SAME_STATE_TOL_KM: f64 = 1.0e-9;
+    /// Length of the test coast (s), about 0.75 orbits.
+    const COAST_S: f64 = 4200.0;
+
+    fn chief() -> StateVector {
+        StateVector {
+            epoch: test_epoch(),
+            position_eci_km: Vector3::new(5876.261, 3392.661, 0.0),
+            velocity_eci_km_s: Vector3::new(-2.380_512, 4.123_167, 6.006_917),
+        }
+    }
+
+    /// Deputy offset from the chief, along its velocity and its orbit normal
+    /// (km), moving at the given relative velocity in ECI directions (km/s).
+    fn deputy(along_km: f64, normal_km: f64, along_km_s: f64, normal_km_s: f64) -> StateVector {
+        let c = chief();
+        let along = c.velocity_eci_km_s.normalize();
+        let normal = c.position_eci_km.cross(&c.velocity_eci_km_s).normalize();
+        StateVector {
+            epoch: c.epoch,
+            position_eci_km: c.position_eci_km + along * along_km + normal * normal_km,
+            velocity_eci_km_s: c.velocity_eci_km_s + along * along_km_s + normal * normal_km_s,
+        }
+    }
+
+    fn coast(deputy: &StateVector, n_samples: u32) -> Vec<ChiefDeputySnapshot> {
+        let chief_states = propagate_keplerian(&chief(), COAST_S, n_samples).unwrap();
+        let deputy_states = propagate_keplerian(deputy, COAST_S, n_samples).unwrap();
+        chief_states
+            .into_iter()
+            .zip(deputy_states)
+            .zip(0..=n_samples)
+            .map(|((chief, deputy), i)| ChiefDeputySnapshot {
+                elapsed_s: COAST_S * f64::from(i) / f64::from(n_samples),
+                chief,
+                deputy,
+            })
+            .collect()
+    }
+
+    fn sampled_minima_km(samples: &[ChiefDeputySnapshot]) -> (f64, f64) {
+        samples.iter().fold((f64::INFINITY, f64::INFINITY), |(d3, rc), s| {
+            let ric = position_ric_km(s).unwrap();
+            (d3.min(separation_km(s)), rc.min(ric.x.hypot(ric.z)))
+        })
+    }
+
+    /// Passes that fall between samples are found, at the spacing that
+    /// `sample_plan` asks for and for both distances.
+    #[test]
+    fn finds_passes_between_samples() {
+        for deputy in [
+            deputy(1.0, 0.1, -0.0005, 0.0),
+            deputy(5.0, 0.05, -0.001, 0.0001),
+            deputy(-2.0, -0.3, 0.0007, 0.0003),
+        ] {
+            let n_flown = sample_plan(&chief(), COAST_S, 2).n_flown;
+            let found = closest_distances(&[coast(&deputy, n_flown)]).unwrap().unwrap();
+            let (d3, rc) = sampled_minima_km(&coast(&deputy, 4200));
+            assert!(
+                (found.min_distance_3d_km - d3).abs() < BRUTE_FORCE_TOL_KM,
+                "3D: found {}, brute force {d3}", found.min_distance_3d_km,
+            );
+            assert!(
+                (found.min_rc_separation_km - rc).abs() < BRUTE_FORCE_TOL_KM,
+                "R/C: found {}, brute force {rc}", found.min_rc_separation_km,
+            );
+            assert!(
+                (found.min_3d_ric_position_km.norm() - found.min_distance_3d_km).abs()
+                    < SAME_STATE_TOL_KM,
+                "the reported position is where the distance was found",
+            );
+        }
+    }
+
+    /// The result does not depend on how many samples were requested.
+    #[test]
+    fn independent_of_requested_samples() {
+        let deputy = deputy(5.0, 0.05, -0.001, 0.0001);
+        let minimum = |n_samples| {
+            let plan = sample_plan(&chief(), COAST_S, n_samples);
+            min_distance_3d_km(&coast(&deputy, plan.n_flown)).unwrap()
+        };
+        let reference = minimum(500);
+        for n_samples in [0, 1, 2, 7, 50] {
+            assert!((minimum(n_samples) - reference).abs() < BRUTE_FORCE_TOL_KM);
+        }
+    }
+
+    #[test]
+    fn interpolation_matches_both_samples() {
+        let samples = coast(&deputy(1.0, 0.1, -0.0005, 0.0), 50);
+        let (from, to) = (&samples[3], &samples[4]);
+        let span_s = to.elapsed_s - from.elapsed_s;
+        for (fraction, expected) in [(0.0, &from.deputy), (1.0, &to.deputy)] {
+            let state = interpolate(&from.deputy, &to.deputy, span_s, fraction);
+            assert!((state.position_eci_km - expected.position_eci_km).norm() < SAME_STATE_TOL_KM);
+            assert!(
+                (state.velocity_eci_km_s - expected.velocity_eci_km_s).norm() < SAME_STATE_TOL_KM
+            );
+        }
+    }
+
+    /// A deputy that starts close and leaves is closest at the start. Only the
+    /// first 756 s, because cross-track motion returns after half an orbit.
+    #[test]
+    fn counts_the_start_of_the_mission() {
+        let samples = coast(&deputy(0.0, 0.2, 0.0, 0.001), 50)[..10].to_vec();
+        let found = closest_distances(&[samples]).unwrap().unwrap();
+        assert!((found.min_distance_3d_km - 0.2).abs() < SAME_STATE_TOL_KM);
+        assert!(found.min_3d_elapsed_s.abs() < f64::EPSILON);
+    }
+
+    /// Two samples at the same time, as around a burn, are both considered and
+    /// nothing is interpolated between them.
+    #[test]
+    fn handles_a_burn_between_samples() {
+        let mut samples = coast(&deputy(1.0, 0.1, -0.0005, 0.0), 50);
+        let plain = min_distance_3d_km(&samples).unwrap();
+        let repeated = samples[20].clone();
+        samples.insert(20, repeated);
+        assert!((min_distance_3d_km(&samples).unwrap() - plain).abs() < SAME_STATE_TOL_KM);
+    }
+
+    /// Times are from mission start and the leg of each minimum is reported.
+    #[test]
+    fn reports_the_leg_of_the_minimum() {
+        let far = coast(&deputy(5.0, 0.0, 0.0, 0.0), 50);
+        let near: Vec<_> = coast(&deputy(1.0, 0.1, -0.0005, 0.0), 50)
+            .into_iter()
+            .map(|s| ChiefDeputySnapshot { elapsed_s: s.elapsed_s + COAST_S, ..s })
+            .collect();
+        let found = closest_distances(&[far, near]).unwrap().unwrap();
+        assert_eq!(found.min_3d_leg_index, 1);
+        assert!(found.min_3d_elapsed_s >= COAST_S);
+    }
+
+    #[test]
+    fn no_samples_no_distance() {
+        assert!(min_distance_3d_km(&[]).is_none());
+        assert!(closest_distances(&[vec![]]).unwrap().is_none());
+    }
+
+    #[test]
+    fn sample_plan_reports_the_requested_samples() {
+        // 4200 s is 4.75 rad of orbit, so 50 samples are close enough and 2
+        // need 24 times as many.
+        let dense = sample_plan(&chief(), COAST_S, 50);
+        assert_eq!(dense.n_flown, 50);
+        assert!(dense.reported.iter().all(|r| *r));
+
+        let sparse = sample_plan(&chief(), COAST_S, 2);
+        assert_eq!(sparse.n_flown, 48);
+        let reported: Vec<usize> =
+            (0..sparse.reported.len()).filter(|&i| sparse.reported[i]).collect();
+        assert_eq!(reported, [0, 24, 48]);
+
+        let end_only = sample_plan(&chief(), COAST_S, 0);
+        assert_eq!(end_only.reported.iter().filter(|r| **r).count(), 1);
+        assert_eq!(end_only.reported.last(), Some(&true));
+    }
+}

@@ -51,6 +51,6 @@ pub use types::{
     WaypointMission,
 };
 pub use waypoints::{
-    compute_mission_eclipse, get_mission_state_at_time, plan_waypoint_mission,
+    compute_mission_eclipse, get_leg_state_at_time, get_mission_state_at_time, plan_waypoint_mission,
     replan_from_waypoint, resample_leg_trajectory, MissionEclipseError,
 };

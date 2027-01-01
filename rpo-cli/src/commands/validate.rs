@@ -75,6 +75,7 @@ pub fn run(
     });
     let pipeline = ValidationPipelineCtx {
         mission: &plan.wp_mission,
+        propagator: &plan.propagator,
         transfer: transfer_leg.as_ref(),
         chief_initial: &plan.transfer.perch_chief,
         deputy_initial: &plan.transfer.perch_deputy,
