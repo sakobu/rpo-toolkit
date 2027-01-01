@@ -54,7 +54,6 @@ export type PhaseState = 'active' | 'done' | 'skipped' | 'idle' | 'locked';
 
 export type PhaseRecord = {
   state: PhaseState;
-  dimmedBy: PhaseKey[];
   resets?: string;
 };
 
@@ -146,17 +145,17 @@ const NO_ENRICHMENT: PerchEnrichment = { status: 'off' };
 export const IDLE_CLASSIFICATION: Classification = { status: 'idle' };
 
 const INITIAL_FAR_FIELD: Record<PhaseKey, PhaseRecord> = {
-  xfr: { state: 'active', dimmedBy: [] },
-  px: { state: 'locked', dimmedBy: ['xfr'] },
-  val: { state: 'locked', dimmedBy: ['xfr', 'px'] },
-  mc: { state: 'locked', dimmedBy: ['xfr', 'px'] },
+  xfr: { state: 'active' },
+  px: { state: 'locked' },
+  val: { state: 'locked' },
+  mc: { state: 'locked' },
 };
 
 const INITIAL_PROXIMITY: Record<PhaseKey, PhaseRecord> = {
-  xfr: { state: 'skipped', dimmedBy: [] },
-  px: { state: 'active', dimmedBy: [] },
-  val: { state: 'idle', dimmedBy: ['px'] },
-  mc: { state: 'idle', dimmedBy: ['px'] },
+  xfr: { state: 'skipped' },
+  px: { state: 'active' },
+  val: { state: 'idle' },
+  mc: { state: 'idle' },
 };
 
 /// Derive the effective proximity config, substituting the engine-recommended
@@ -247,6 +246,11 @@ export function resolveMissionStart(
   }
 }
 
+/// The view that matches the current phase. Once a transfer is accepted, the
+/// work happens around the chief, not around the Earth.
+export const selectViewPath = (s: Pick<PlannerState, 'phases'>): '/far-field' | '/proximity' =>
+  s.phases.xfr.state === 'active' ? '/far-field' : '/proximity';
+
 /// Judge a plan against the thresholds it was planned with. Builds a new
 /// object, so call it inside `useMemo` rather than as a store selector.
 export function planVerdict(plan: MissionPlan): SafetyVerdict | null {
@@ -324,10 +328,9 @@ const createPhaseSlice: StateCreator<
           ...s.phases,
           xfr: {
             state: 'done',
-            dimmedBy: [],
-            resets: 'all waypoints, propagation',
+            resets: 'all waypoints',
           },
-          px: { state: 'active', dimmedBy: ['xfr'] },
+          px: { state: 'active' },
         },
       }),
       false,
@@ -339,8 +342,8 @@ const createPhaseSlice: StateCreator<
         phases: {
           ...s.phases,
           px: { ...s.phases.px, state: 'done' },
-          val: { state: 'idle', dimmedBy: ['xfr', 'px'] },
-          mc: { state: 'idle', dimmedBy: ['xfr', 'px'] },
+          val: { state: 'idle' },
+          mc: { state: 'idle' },
         },
       }),
       false,
@@ -362,9 +365,9 @@ const createPhaseSlice: StateCreator<
           (s) => ({
             phases: {
               ...s.phases,
-              px: { state: 'active', dimmedBy: ['xfr'] },
-              val: { state: 'idle', dimmedBy: ['xfr', 'px'] },
-              mc: { state: 'idle', dimmedBy: ['xfr', 'px'] },
+              px: { state: 'active' },
+              val: { state: 'idle' },
+              mc: { state: 'idle' },
             },
           }),
           false,

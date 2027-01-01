@@ -15,7 +15,7 @@ export default function PlaneSwitch() {
       role="group"
       aria-label="view plane"
       style={{ bottom: dockOffsetPx + GIZMO_CLEARANCE_PX }}
-      className="absolute right-4 z-30 flex w-32 justify-center gap-0.5 text-[10px]"
+      className="absolute right-4 z-30 flex w-32 justify-center gap-0.5 text-xs"
     >
       {PROXIMITY_PLANES.map((p) => (
         <SegControl key={p} active={p === plane} onClick={() => setPlane(p)}>

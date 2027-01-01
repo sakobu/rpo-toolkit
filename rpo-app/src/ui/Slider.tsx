@@ -27,7 +27,7 @@ export function Slider({ label, readout, min, max, value, className, ...rest }: 
     <div className={`flex flex-col gap-1 ${className ?? ''}`}>
       <div className="flex items-center justify-between">
         <Caps>{label}</Caps>
-        <span className={`font-mono text-[11px] tabular-nums ${readoutColor}`}>{readout}</span>
+        <span className={`font-mono text-xs tabular-nums ${readoutColor}`}>{readout}</span>
       </div>
       <div className="relative flex h-4 items-center">
         <div className="absolute inset-x-0 inset-y-1.5 h-1 rounded-xs bg-surface-2" />

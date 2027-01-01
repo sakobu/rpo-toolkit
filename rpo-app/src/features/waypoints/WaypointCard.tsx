@@ -88,7 +88,7 @@ export function WaypointCard({
 
       <div className="flex items-center justify-between">
         <Caps>arrival</Caps>
-        <div className="flex gap-0.5 text-[9px]">
+        <div className="flex gap-0.5 text-xs">
           {ARRIVAL_VALUES.map((mode) => (
             <SegControl
               key={mode}
@@ -104,7 +104,7 @@ export function WaypointCard({
 
       <div className="flex items-center justify-between">
         <Caps>flight time</Caps>
-        <div className="flex gap-0.5 text-[9px]">
+        <div className="flex gap-0.5 text-xs">
           <SegControl active={tof === null} onClick={() => onChange({ tof_s: null })}>
             Auto
           </SegControl>

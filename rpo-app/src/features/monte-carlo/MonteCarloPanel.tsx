@@ -62,7 +62,7 @@ export function MonteCarloPanel() {
     <div className="flex flex-col gap-2.5">
       <StartOffsetWarning />
       <form onSubmit={(e) => void form.handleSubmit(e)} className="flex flex-col gap-2">
-        <div role="group" aria-label="Monte Carlo mode" className="flex gap-0.5 text-[10px]">
+        <div role="group" aria-label="Monte Carlo mode" className="flex gap-0.5 text-xs">
           {MC_MODE_VALUES.map((mode) => (
             <SegControl
               key={mode}

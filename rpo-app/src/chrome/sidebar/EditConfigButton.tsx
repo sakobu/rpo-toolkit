@@ -47,7 +47,7 @@ export function EditConfigButton({ variant = 'inline' }: EditConfigButtonProps) 
       title={tooltip}
       aria-label="edit configuration"
       onClick={onClick}
-      className="flex shrink-0 cursor-pointer items-center gap-1 rounded-xs border border-border-strong bg-surface-2 px-1.5 py-1 font-mono text-[9px] tracking-wider text-text-muted uppercase hover:text-text"
+      className="flex shrink-0 cursor-pointer items-center gap-1 rounded-xs border border-border-strong bg-surface-2 px-1.5 py-1 font-mono text-xs tracking-wider text-text-muted uppercase hover:text-text"
     >
       <Icon size={10} strokeWidth={1.75} className={iconClass} />
       edit

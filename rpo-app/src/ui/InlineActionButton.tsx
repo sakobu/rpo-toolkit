@@ -29,7 +29,7 @@ export function InlineActionButton({
       type="button"
       onClick={withBlur(onClick)}
       aria-label={ariaLabel}
-      className={`flex cursor-pointer items-center rounded-xs border border-border-strong bg-surface-1 px-1.5 py-px font-mono text-[9px] tracking-wider text-text-muted uppercase ${icon ? 'gap-1' : ''} ${TONE_HOVER[tone]}`}
+      className={`flex cursor-pointer items-center rounded-xs border border-border-strong bg-surface-1 px-1.5 py-px font-mono text-xs tracking-wider text-text-muted uppercase ${icon ? 'gap-1' : ''} ${TONE_HOVER[tone]}`}
     >
       {icon}
       {label}

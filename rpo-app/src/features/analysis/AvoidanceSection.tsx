@@ -127,7 +127,7 @@ function Assessment({ assessment, targetKm }: { assessment: ColaAssessment; targ
 }
 
 function Problem({ children }: { children: string }) {
-  return <p className="font-mono text-[10px] text-signal-abort">{children}</p>;
+  return <p className="font-mono text-xs text-signal-abort">{children}</p>;
 }
 
 function Burn({ burn, targetKm }: { burn: AvoidanceManeuver; targetKm: number }) {

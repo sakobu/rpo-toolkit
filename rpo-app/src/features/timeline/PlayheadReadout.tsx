@@ -6,7 +6,7 @@ import { vectorMag } from '@/utils/math';
 export function PlayheadReadout() {
   const moment = useMissionMoment();
   return (
-    <span className="ml-1 font-mono text-[10px] text-text-dim">
+    <span className="ml-1 font-mono text-xs text-text-dim">
       T+ {formatClock(moment?.atS ?? 0)}
       {moment
         ? `, leg ${moment.legIndex + 1}, range ${formatDistanceKm(vectorMag(moment.deputyRicKm))}`

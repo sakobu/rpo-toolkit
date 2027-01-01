@@ -49,7 +49,7 @@ export function ProximityReadout({ frame, onFrameChange }: ProximityReadoutProps
   const operational = mission?.safety?.operational;
 
   return (
-    <div className="flex flex-col gap-2 font-mono text-[11px] text-text-dim">
+    <div className="flex flex-col gap-2 font-mono text-xs text-text-dim">
       <KV k="start range" v={orDash(startRangeKm, formatDistanceKm)} />
       <KV k="duration" v={orDash(mission?.total_duration_s, formatDurationShort)} />
       <KV k="Δv waypoints" v={orDash(mission?.total_dv_km_s, formatDvKmS)} />
@@ -97,7 +97,7 @@ export function ProximityReadout({ frame, onFrameChange }: ProximityReadoutProps
 
       <div className="flex items-center justify-between border-t border-border pt-2">
         <Caps>end state</Caps>
-        <div className="flex gap-0.5 text-[9px]">
+        <div className="flex gap-0.5 text-xs">
           <SegControl active={frame === 'ric'} onClick={() => onFrameChange('ric')}>
             RIC
           </SegControl>

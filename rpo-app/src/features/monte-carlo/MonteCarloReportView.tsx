@@ -87,7 +87,7 @@ export function MonteCarloReportView({ report, limits, missionDurationS }: Props
         formatY={formatDistanceKm}
       />
       {spreadEndS < missionDurationS * FULL_COVERAGE ? (
-        <span className="font-mono text-[10px] text-signal-hold">
+        <span className="font-mono text-xs text-signal-hold">
           The server reported spread for the first {formatDurationShort(spreadEndS)} of{' '}
           {formatDurationShort(missionDurationS)}.
         </span>

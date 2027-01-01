@@ -39,7 +39,7 @@ export function SafeAlternativeCard({ waypoint, name, leg, requirements, onChang
 
   if (typeof alternative === 'string') {
     return (
-      <span className="font-mono text-[10px] text-text-dim lowercase">
+      <span className="font-mono text-xs text-text-dim lowercase">
         {`no safe alternative here. ${alternative}`}
       </span>
     );
@@ -62,7 +62,7 @@ export function SafeAlternativeCard({ waypoint, name, leg, requirements, onChang
         {planned}
         {accepted ? (
           <div className="flex items-center justify-between">
-            <span className="font-mono text-[10px] text-text-dim">safe arrival accepted</span>
+            <span className="font-mono text-xs text-text-dim">safe arrival accepted</span>
             <InlineActionButton
               label="undo"
               onClick={() => onChange({ arrival: 'transit' })}
@@ -79,7 +79,7 @@ export function SafeAlternativeCard({ waypoint, name, leg, requirements, onChang
     return (
       <div className="flex flex-col gap-1 border-t border-border pt-1.5">
         {planned}
-        <span className="font-mono text-[10px] leading-relaxed text-text-dim">
+        <span className="font-mono text-xs leading-relaxed text-text-dim">
           a hold fixes the arrival velocity. switch to transit for a safe alternative.
         </span>
       </div>
@@ -106,14 +106,14 @@ export function SafeAlternativeCard({ waypoint, name, leg, requirements, onChang
       aria-label={`safe alternative for ${name}`}
       className="flex flex-col gap-1 rounded-xs border border-signal-hold/40 px-2 py-1.5"
     >
-      <span className="font-mono text-[9px] tracking-wider text-signal-hold uppercase">
+      <span className="font-mono text-xs tracking-wider text-signal-hold uppercase">
         safe alternative
       </span>
       {planned}
       <KV k="safe e/i" v={formatDistanceKm(safeEiKm)} color="text-signal-go" />
       <KV k="alignment" v={ALIGNMENT_LABELS[alignment].toLowerCase()} />
       <KV k="δroe norm" v={perturbationNorm.toExponential(1)} />
-      <span className="font-mono text-[10px] leading-relaxed text-text-dim">
+      <span className="font-mono text-xs leading-relaxed text-text-dim">
         same position, different arrival velocity. later legs replan.
       </span>
       <div className="flex justify-end gap-1">

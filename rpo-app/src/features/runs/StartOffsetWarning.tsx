@@ -12,7 +12,7 @@ export function StartOffsetWarning() {
   if (offsetKm === null) return null;
   return (
     <Callout tone="hold">
-      <span className="text-[10px]">
+      <span className="text-xs">
         The plan starts {formatDistanceKm(offsetKm)} from the deputy&apos;s actual state. The server
         flies from the actual state, so results will include that offset.
       </span>

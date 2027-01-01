@@ -20,6 +20,7 @@ import {
   PHASE_KEYS,
   type PhaseKey,
   type PhaseState,
+  selectViewPath,
   usePlanner,
 } from '@/stores/planner';
 import { useUI } from '@/stores/ui';
@@ -64,7 +65,7 @@ export function Sidebar() {
 
   const handleEdit = (key: PhaseKey) => {
     editPhase(key);
-    if (key === 'xfr') void navigate('/far-field');
+    void navigate(selectViewPath(usePlanner.getState()));
   };
 
   if (sidebar === 'hidden') return null;
@@ -97,7 +98,6 @@ export function Sidebar() {
               key={key}
               phaseKey={key}
               state={state}
-              dimmedBy={record.dimmedBy}
               resets={record.resets}
               onEdit={isRunPhase(key) ? undefined : () => handleEdit(key)}
               summary={renderers.renderSummary?.(state)}

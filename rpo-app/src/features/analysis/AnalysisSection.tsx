@@ -22,7 +22,7 @@ export function AnalysisSection({
       <summary className="cursor-pointer">
         <span className="inline-flex w-[calc(100%-1rem)] items-baseline justify-between gap-2 align-baseline">
           <Caps>{title}</Caps>
-          <span className={`font-mono text-[11px] ${headlineColor}`}>{headline}</span>
+          <span className={`font-mono text-xs ${headlineColor}`}>{headline}</span>
         </span>
       </summary>
       <div className="mt-2 flex flex-col gap-2 border-t border-border pt-2">{children}</div>
@@ -42,7 +42,7 @@ export function OverlayToggle({
   return (
     <div className="flex items-center justify-between">
       <Caps>{label}</Caps>
-      <div className="text-[9px]">
+      <div className="text-xs">
         <SegControl active={shown} onClick={onToggle}>
           {shown ? 'shown' : 'hidden'}
         </SegControl>
@@ -52,5 +52,5 @@ export function OverlayToggle({
 }
 
 export function Note({ children }: { children: ReactNode }) {
-  return <p className="font-mono text-[10px] leading-relaxed text-text-dim">{children}</p>;
+  return <p className="font-mono text-xs leading-relaxed text-text-dim">{children}</p>;
 }

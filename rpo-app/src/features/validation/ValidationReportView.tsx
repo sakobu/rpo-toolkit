@@ -99,7 +99,7 @@ function TransferArrival({ result }: { result: TransferValidation }) {
   if (result.status === 'not_flown') {
     return (
       <Callout tone="hold">
-        <span className="text-[10px]">
+        <span className="text-xs">
           The transfer was not flown: its lowest altitude is {result.min_altitude_km.toFixed(0)} km.
         </span>
       </Callout>
@@ -123,7 +123,7 @@ function TransferArrival({ result }: { result: TransferValidation }) {
           ],
         }))}
       />
-      <span className="text-[10px] text-text-dim">
+      <span className="text-xs text-text-dim">
         Waypoint legs start from the planned perch and do not include this error.
       </span>
     </div>

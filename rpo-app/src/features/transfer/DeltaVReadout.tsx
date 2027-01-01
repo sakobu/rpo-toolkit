@@ -43,7 +43,7 @@ export function DeltaVReadout() {
         <Callout tone="abort">
           <div className="flex flex-col gap-1">
             <span className="tracking-wider uppercase">transfer below 200 km altitude floor</span>
-            <span className="text-[10px] lowercase">
+            <span className="text-xs lowercase">
               periapsis {subSurface.periapsis_altitude_km.toFixed(0)} km — atmospheric drag
               invalidates the arc below this floor. adjust tof, revolutions, or direction to lift
               the transfer ellipse above 200 km.

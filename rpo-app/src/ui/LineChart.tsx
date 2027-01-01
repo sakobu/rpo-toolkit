@@ -51,7 +51,7 @@ export function LineChart({ title, series, markers = [], formatX, formatY }: Pro
     <figure className="flex flex-col gap-1">
       <figcaption className="flex items-baseline justify-between">
         <Caps>{title}</Caps>
-        <span className="font-mono text-[9px] text-text-dim">
+        <span className="font-mono text-xs text-text-dim">
           {hoverX === null ? `max ${formatY(yMax)}` : `T+ ${formatX(hoverX)}`}
         </span>
       </figcaption>
@@ -113,17 +113,14 @@ export function LineChart({ title, series, markers = [], formatX, formatY }: Pro
           </>
         ) : null}
       </svg>
-      <div className="flex justify-between font-mono text-[9px] text-text-dim">
+      <div className="flex justify-between font-mono text-xs text-text-dim">
         <span>T+ {formatX(xMin)}</span>
         <span>{formatX(xMax)}</span>
       </div>
       {series.length > 1 || hoverIndex !== null ? (
         <ul className="flex flex-wrap gap-x-3 gap-y-0.5">
           {series.map(({ label, color, points }) => (
-            <li
-              key={label}
-              className="flex items-center gap-1 font-mono text-[10px] text-text-muted"
-            >
+            <li key={label} className="flex items-center gap-1 font-mono text-xs text-text-muted">
               <span aria-hidden className="h-0.5 w-2.5" style={{ background: color }} />
               {label}
               {hoverIndex !== null ? (

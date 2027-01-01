@@ -33,6 +33,7 @@ import { Caps } from '@/ui/Caps';
 import { FieldErrorContext } from '@/ui/FieldErrorContext';
 import { FormField } from '@/ui/FormField';
 import { Input } from '@/ui/Input';
+import { Notation } from '@/ui/Notation';
 import { SegControl } from '@/ui/SegControl';
 import { Slider } from '@/ui/Slider';
 import { withBlur } from '@/utils/blur';
@@ -142,7 +143,7 @@ export function TransferPanel() {
       <Caps>lambert transfer</Caps>
 
       <FormField label="Perch reference" name="perch_mode" form={form} idPrefix="lambert">
-        <div className="flex gap-0.5 text-[10px]">
+        <div className="flex gap-0.5 text-xs">
           {PERCH_MODE_VALUES.map((v) => (
             <SegControl
               key={v}
@@ -161,13 +162,15 @@ export function TransferPanel() {
       {form.values.perch_mode === 'custom' ? (
         <div className="flex flex-col gap-1.5">
           <div className="flex items-center justify-between">
-            <Caps>custom roe (δα · dimensionless)</Caps>
+            <Caps>
+              <Notation>custom roe (δα · dimensionless)</Notation>
+            </Caps>
           </div>
           <div className="grid grid-cols-3 gap-1.5">
             {QNS_COMPONENTS.map((c) => (
               <FormField
                 key={c}
-                label={QNS_LABELS[c]}
+                label={<Notation>{QNS_LABELS[c]}</Notation>}
                 name={`perch_${c}` as const}
                 form={form}
                 idPrefix="lambert"
@@ -207,7 +210,7 @@ export function TransferPanel() {
       </FieldErrorContext>
 
       <FormField label="Direction" name="direction" form={form} idPrefix="lambert">
-        <div className="flex gap-0.5 text-[10px]">
+        <div className="flex gap-0.5 text-xs">
           {DIRECTION_VALUES.map((v) => (
             <SegControl
               key={v}
@@ -243,7 +246,7 @@ export function TransferPanel() {
         disabled={!canAccept}
         aria-label={acceptDisabledReason}
         title={acceptDisabledReason}
-        className="mt-1 flex cursor-pointer items-center justify-center gap-1.5 rounded-xs border border-accent bg-accent-dim px-2 py-1.5 font-mono text-[10px] tracking-wider text-accent uppercase transition-colors hover:bg-accent/10 disabled:cursor-not-allowed disabled:border-border disabled:bg-surface-2 disabled:text-text-dim disabled:hover:bg-surface-2"
+        className="mt-1 flex cursor-pointer items-center justify-center gap-1.5 rounded-xs border border-accent bg-accent-dim px-2 py-1.5 font-mono text-xs tracking-wider text-accent uppercase transition-colors hover:bg-accent/10 disabled:cursor-not-allowed disabled:border-border disabled:bg-surface-2 disabled:text-text-dim disabled:hover:bg-surface-2"
       >
         accept transfer
         <ArrowRight size={11} strokeWidth={1.75} />
@@ -253,7 +256,7 @@ export function TransferPanel() {
         <Callout tone="abort">
           <div className="flex flex-col gap-1">
             <span className="tracking-wider uppercase">transfer unavailable</span>
-            <span className="text-[10px] lowercase">{lambertError}</span>
+            <span className="text-xs lowercase">{lambertError}</span>
           </div>
         </Callout>
       ) : null}

@@ -7,6 +7,7 @@ import { proximityConfigSchema, ROE_THRESHOLD_MIN } from '@/features/setup/proxi
 import { selectProximityConfig, usePlanner } from '@/stores/planner';
 import { FieldErrorContext } from '@/ui/FieldErrorContext';
 import { Input } from '@/ui/Input';
+import { Notation } from '@/ui/Notation';
 import { getEngineConstants } from '@/wasm/constants';
 
 export function ThresholdInput() {
@@ -49,7 +50,7 @@ export function ThresholdInput() {
           htmlFor="roe-threshold"
           className="text-xs font-medium tracking-wide text-text-muted uppercase"
         >
-          δr/r threshold
+          <Notation>δr/r threshold</Notation>
         </label>
         <FieldErrorContext value={error}>
           <Input
