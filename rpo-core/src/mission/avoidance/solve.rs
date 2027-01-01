@@ -17,8 +17,8 @@ use crate::types::{KeplerianElements, QuasiNonsingularROE};
 
 use super::classify::classify_correction;
 use super::types::{
-    AvoidanceError, AvoidanceManeuver, ColaConfig, CorrectionType, COLA_LOCATION_TOL_RAD,
-    COLA_MAX_ITERATIONS, COLA_MIN_ROE_MAGNITUDE, COLA_NEWTON_TOL_KM, COLA_VERIFICATION_STEPS,
+    AvoidanceError, AvoidanceManeuver, ColaConfig, CorrectionType, COLA_AIM_FACTOR,
+    COLA_LOCATION_TOL_RAD, COLA_MAX_ITERATIONS, COLA_MIN_ROE_MAGNITUDE, COLA_NEWTON_TOL_KM, COLA_VERIFICATION_STEPS,
 };
 use super::verify::verify_avoidance;
 
@@ -220,7 +220,10 @@ fn burn_opportunities(
 
 /// Scale a burn until the re-propagated leg clears the target.
 ///
-/// Distance-ratio scaling is linear, so a single pass is only approximate.
+/// Distance-ratio scaling is linear, so a single pass is only approximate. The
+/// deputy keeps coming back to where it fired, so past some size a larger burn
+/// gains nothing and a target beyond that is out of reach.
+///
 /// Returns the burn with the closest distance after it (km).
 fn refine_burn(
     burn: Burn,
@@ -249,7 +252,7 @@ fn refine_burn(
         if distance_km >= config.target_distance_km - COLA_NEWTON_TOL_KM {
             return Ok((burn, distance_km));
         }
-        burn.dv_ric *= config.target_distance_km / distance_km;
+        burn.dv_ric *= COLA_AIM_FACTOR * config.target_distance_km / distance_km;
     }
     Err(AvoidanceError::NoConvergence {
         iterations: COLA_MAX_ITERATIONS,
