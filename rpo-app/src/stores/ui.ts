@@ -9,6 +9,9 @@ export type ChromeState = 'expanded' | 'collapsed' | 'hidden';
 export type ChromeRegion = 'sidebar' | 'hud' | 'dock';
 export type HudReadoutFrame = 'ric' | 'roe';
 
+export const PROXIMITY_PLANES = ['RI', 'IC', 'RC'] as const;
+export type ProximityPlane = (typeof PROXIMITY_PLANES)[number];
+
 type ChromeSnapshot = {
   sidebar: ChromeState;
   hud: ChromeState;
@@ -22,6 +25,9 @@ type UIState = {
   previousChrome: ChromeSnapshot | null;
   dockHeight: number;
   hudReadoutFrame: HudReadoutFrame;
+  /// The plane facing the camera in the proximity view. Replaced on every pick,
+  /// even of the same plane, so that picking it again squares the camera.
+  proximityView: { plane: ProximityPlane };
   showAbortPaths: boolean;
   showUncertainty: boolean;
   showShadow: boolean;
@@ -33,6 +39,7 @@ type UIState = {
   toggleHideAll: () => void;
   setDockHeight: (height: number) => void;
   setHudReadoutFrame: (frame: HudReadoutFrame) => void;
+  setProximityPlane: (plane: ProximityPlane) => void;
   toggleAbortPaths: () => void;
   toggleUncertainty: () => void;
   toggleShadow: () => void;
@@ -59,6 +66,7 @@ export const useUI = create<UIState>()(
       previousChrome: null,
       dockHeight: DOCK_DEFAULT_HEIGHT_PX,
       hudReadoutFrame: 'ric',
+      proximityView: { plane: 'RI' },
       showAbortPaths: false,
       showUncertainty: false,
       showShadow: true,
@@ -102,6 +110,7 @@ export const useUI = create<UIState>()(
       setDockHeight: (height) =>
         set((s) => (s.dockHeight === height ? s : { dockHeight: height }), false, 'setDockHeight'),
       setHudReadoutFrame: (frame) => set({ hudReadoutFrame: frame }, false, 'setHudReadoutFrame'),
+      setProximityPlane: (plane) => set({ proximityView: { plane } }, false, 'setProximityPlane'),
       toggleAbortPaths: () =>
         set((s) => ({ showAbortPaths: !s.showAbortPaths }), false, 'toggleAbortPaths'),
       toggleUncertainty: () =>

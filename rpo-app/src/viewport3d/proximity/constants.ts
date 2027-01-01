@@ -19,11 +19,14 @@ export const AXES_GIZMO = {
   lineLength: 0.8,
   lineWidth: 3,
   sphereRadius: 0.15,
+  hitRadius: 0.24,
+  hoverScale: 1.25,
   sphereSegments: 16,
   labelFontSize: 0.15,
   labelColor: '#000000',
   scale: 55,
-  margin: [80, 80],
+  // Room below for a head that points down, above the hotkey legend.
+  margin: [80, 112],
 } as const;
 
 export const ORBIT_CONTROLS = {
