@@ -15,6 +15,7 @@ use crate::propagation::propagator::PropagationModel;
 use crate::types::{Matrix6, QuasiNonsingularROE};
 
 use super::coast_covariance::{CoastCovariance, CovarianceExtremes};
+use super::config::SafetyConfig;
 use super::types::WaypointMission;
 
 /// Propagate covariance across a complete waypoint mission.
@@ -28,8 +29,9 @@ use super::types::WaypointMission;
 ///    samples of the leg. A burn inside the leg has two samples, just before and
 ///    just after it
 /// 3. At each sample: project to RIC, compute 3σ bounds and Mahalanobis distance
-/// 4. Search every coast for the largest 3σ bound and the smallest
-///    Mahalanobis distance, which do not depend on `n_steps`
+/// 4. Search every coast for the largest 3σ bound, the smallest Mahalanobis
+///    distance and the largest probability of being inside the keep-out sphere,
+///    which do not depend on `n_steps`
 ///
 /// The burn at the last waypoint moves no position inside the mission, so its
 /// error does not enter the report.
@@ -49,6 +51,7 @@ use super::types::WaypointMission;
 /// * `navigation_accuracy` - Navigation accuracy used to derive `initial_covariance` (recorded in report)
 /// * `maneuver_uncertainty` - Optional maneuver execution uncertainty
 /// * `propagator` - Propagation model (J2 or J2+Drag, determines which STM to use)
+/// * `safety` - Safety limits. Their keep-out radius asks for the probability of being inside it
 /// * `n_steps` - Number of covariance sample points per leg
 ///
 /// # Errors
@@ -59,6 +62,7 @@ pub fn propagate_mission_covariance(
     navigation_accuracy: &NavigationAccuracy,
     maneuver_uncertainty: Option<&ManeuverUncertainty>,
     propagator: &PropagationModel,
+    safety: Option<&SafetyConfig>,
     n_steps: usize,
 ) -> Result<MissionCovarianceReport, CovarianceError> {
     // Convert to u32 for lossless f64 conversion (n_steps is typically 50-200).
@@ -75,6 +79,7 @@ pub fn propagate_mission_covariance(
         let mut states = Vec::with_capacity(n as usize + 1); // u32 to usize: always safe (usize >= 32 bits)
         let mut leg_max_sigma3 = 0.0_f64;
         let mut leg_min_mahal = f64::INFINITY;
+        let mut leg_max_keep_out: Option<f64> = None;
 
         for segment in leg.segments() {
             // 1. Error of the burn that starts the coast. Only the departure burn is
@@ -98,6 +103,7 @@ pub fn propagate_mission_covariance(
                 duration_s: segment.duration_s,
                 propagator,
                 departure_covariance_roe: current_p,
+                keep_out_radius_km: safety.map(|limits| limits.min_distance_3d_km),
             };
 
             // 2. and 3. Samples of the coast
@@ -122,10 +128,15 @@ pub fn propagate_mission_covariance(
             }
 
             // 4. Extremes of the whole coast, not of the samples
-            let CovarianceExtremes { max_sigma3_position_km, min_mahalanobis_distance } =
-                coast.extremes()?;
+            let CovarianceExtremes {
+                max_sigma3_position_km,
+                min_mahalanobis_distance,
+                max_keep_out_probability,
+            } = coast.extremes()?;
             leg_max_sigma3 = leg_max_sigma3.max(max_sigma3_position_km);
             leg_min_mahal = leg_min_mahal.min(min_mahalanobis_distance);
+            leg_max_keep_out =
+                leg_max_keep_out.into_iter().chain(max_keep_out_probability).reduce(f64::max);
         }
         arrival = Some((leg.arrival_maneuver.dv_ric_km_s, leg.pre_arrival_roe));
 
@@ -133,6 +144,7 @@ pub fn propagate_mission_covariance(
             states,
             max_sigma3_position_km: leg_max_sigma3,
             min_mahalanobis_distance: leg_min_mahal,
+            max_keep_out_probability: leg_max_keep_out,
         });
     }
 
@@ -147,6 +159,10 @@ pub fn propagate_mission_covariance(
             .iter()
             .map(|leg| leg.min_mahalanobis_distance)
             .fold(f64::INFINITY, f64::min),
+        max_keep_out_probability: leg_reports
+            .iter()
+            .filter_map(|leg| leg.max_keep_out_probability)
+            .reduce(f64::max),
         legs: leg_reports,
         terminal_position_ric_km: terminal_ric_position,
         terminal_sigma3_position_ric_km: terminal_sigma3,
@@ -163,7 +179,8 @@ mod tests {
     use crate::test_helpers::{iss_like_elements, test_epoch};
     use crate::mission::avoidance::ColaConfig;
     use crate::mission::config::MissionConfig;
-    use crate::mission::types::Waypoint;
+    use crate::mission::types::{ManeuverLeg, Waypoint};
+    use crate::propagation::covariance::sphere_probability::probability_inside_sphere;
     use crate::types::{DepartureState, QuasiNonsingularROE};
 
     /// Monotonicity margin: trace differences below this are numerical
@@ -262,7 +279,7 @@ mod tests {
         let nav = default_nav();
 
         let report =
-            propagate_mission_covariance(&mission, &p0, &nav, None, &propagator, 50).unwrap();
+            propagate_mission_covariance(&mission, &p0, &nav, None, &propagator, None, 50).unwrap();
 
         assert_eq!(report.legs.len(), 1);
         assert_eq!(report.legs[0].states.len(), 51); // 0..=50
@@ -291,7 +308,7 @@ mod tests {
 
         // Without maneuver uncertainty: covariance should be continuous at leg boundary
         let report =
-            propagate_mission_covariance(&mission, &p0, &nav, None, &propagator, 20).unwrap();
+            propagate_mission_covariance(&mission, &p0, &nav, None, &propagator, None, 20).unwrap();
 
         assert_eq!(report.legs.len(), 2);
 
@@ -320,6 +337,7 @@ mod tests {
             &nav,
             Some(&unc),
             &propagator,
+            None,
             20,
         )
         .unwrap();
@@ -345,6 +363,7 @@ mod tests {
             &default_nav(),
             Some(&ManeuverUncertainty::default()),
             &propagator,
+            None,
             20,
         )
         .unwrap();
@@ -361,7 +380,7 @@ mod tests {
         let initial_trace = p0.trace();
 
         let report =
-            propagate_mission_covariance(&mission, &p0, &nav, None, &propagator, 20).unwrap();
+            propagate_mission_covariance(&mission, &p0, &nav, None, &propagator, None, 20).unwrap();
 
         // Without maneuver uncertainty, first sample (tau=0) should match initial covariance
         let first_trace = report.legs[0].states[0].covariance_roe.trace();
@@ -384,6 +403,7 @@ mod tests {
             &nav,
             None,
             &PropagationModel::J2Stm,
+            None,
             20,
         )
         .unwrap();
@@ -395,6 +415,7 @@ mod tests {
             &nav,
             None,
             &PropagationModel::J2DragStm { drag },
+            None,
             20,
         )
         .unwrap();
@@ -429,7 +450,7 @@ mod tests {
         let nav = default_nav();
 
         let report =
-            propagate_mission_covariance(&mission, &p0, &nav, None, &propagator, 20).unwrap();
+            propagate_mission_covariance(&mission, &p0, &nav, None, &propagator, None, 20).unwrap();
 
         let last_state = report.legs.last().unwrap().states.last().unwrap();
         let diff = (report.terminal_sigma3_position_ric_km - last_state.sigma3_position_ric_km).norm();
@@ -454,6 +475,12 @@ mod tests {
     /// [`DENSE_STEPS`] samples. A minimum `d(t) = hypot(d0, rate * t)` half a
     /// sample away is off by `(rate * t / d0)^2 / 2`, measured below 1e-4 here.
     const DENSE_SAMPLE_TOL: f64 = 1.0e-3;
+
+    /// Above the error of the probability itself, 1e-6.
+    const PROBABILITY_TOL: f64 = 1.0e-4;
+
+    /// Keep-out sphere of 100 m, which the deputy passes at a few hundred meters.
+    const KEEP_OUT: SafetyConfig = SafetyConfig { min_ei_separation_km: 0.1, min_distance_3d_km: 0.1 };
 
     /// Relative rounding of an extreme that is also a sample.
     const EXTREME_ROUNDING_TOL: f64 = 1.0e-9;
@@ -493,12 +520,24 @@ mod tests {
         let leg = &mission.legs[0];
         let p0 = ric_accuracy_to_roe_covariance(&nav, &leg.pre_departure_roe, &leg.departure_chief_mean)
             .unwrap();
-        propagate_mission_covariance(mission, &p0, &nav, None, &PropagationModel::J2Stm, n_steps).unwrap()
+        propagate_mission_covariance(mission, &p0, &nav, None, &PropagationModel::J2Stm, Some(&KEEP_OUT), n_steps).unwrap()
+    }
+
+    fn planned_position(leg: &ManeuverLeg, elapsed_s: f64) -> Vector3<f64> {
+        let segments = leg.segments();
+        let segment = segments.iter().rfind(|s| s.start_s <= elapsed_s).unwrap();
+        let DepartureState { roe, chief, epoch } = &segment.coast;
+        PropagationModel::J2Stm
+            .propagate(roe, chief, *epoch, elapsed_s - segment.start_s)
+            .unwrap()
+            .ric
+            .position_ric_km
     }
 
     /// Few samples give the same extremes as thousands. The second accuracy, 1 mm and
     /// 1 cm/s, shrinks the ellipsoid to a sliver for moments far shorter than
-    /// the scan limit on the chief's motion.
+    /// the scan limit on the chief's motion. With the first, the COLA leg is likeliest
+    /// to be inside the keep-out sphere after the COLA. With the third it is before.
     #[test]
     fn extremes_do_not_depend_on_the_samples() {
         check_extremes(&flyby_mission(None));
@@ -513,7 +552,7 @@ mod tests {
     }
 
     fn check_extremes(mission: &WaypointMission) {
-        for (position_sigma_km, velocity_sigma_km_s) in [(1e-3, 1e-6), (1e-6, 1e-5)] {
+        for (position_sigma_km, velocity_sigma_km_s) in [(1e-3, 1e-6), (1e-6, 1e-5), (5e-2, 5e-5)] {
             let sparse = flyby_report(mission, position_sigma_km, velocity_sigma_km_s, 7);
             let dense = flyby_report(mission, position_sigma_km, velocity_sigma_km_s, DENSE_STEPS);
             for (i, (few, many)) in sparse.legs.iter().zip(&dense.legs).enumerate() {
@@ -532,6 +571,23 @@ mod tests {
                         && max <= sampled_max * (1.0 + DENSE_SAMPLE_TOL),
                     "leg {i}: maximum {max} km, densely sampled {sampled_max}"
                 );
+                let inside = many
+                    .states
+                    .iter()
+                    .map(|s| {
+                        let position = planned_position(&mission.legs[i], s.elapsed_s);
+                        probability_inside_sphere(
+                            &position,
+                            &s.covariance_ric_position_km2,
+                            KEEP_OUT.min_distance_3d_km,
+                        )
+                    })
+                    .fold(0.0, f64::max);
+                let found = few.max_keep_out_probability.unwrap();
+                assert!(
+                    found > inside - EXTREME_ROUNDING_TOL && found < inside + PROBABILITY_TOL,
+                    "leg {i}: probability {found}, densely sampled {inside}"
+                );
             }
         }
     }
@@ -544,6 +600,9 @@ mod tests {
         let max = report.legs.iter().map(|l| l.max_sigma3_position_km).fold(0.0, f64::max);
         assert!((report.min_mahalanobis_distance - min).abs() < f64::EPSILON);
         assert!((report.max_sigma3_position_km - max).abs() < f64::EPSILON);
+        let inside = report.legs.iter().filter_map(|l| l.max_keep_out_probability).fold(0.0, f64::max);
+        assert!(inside > 0.0);
+        assert!((report.max_keep_out_probability.unwrap() - inside).abs() < f64::EPSILON);
     }
 
     const COLA: ColaConfig = ColaConfig { target_distance_km: 0.25, max_dv_km_s: 0.002 };
@@ -558,6 +617,7 @@ mod tests {
             &default_nav(),
             uncertainty,
             &PropagationModel::J2Stm,
+            None,
             100,
         )
         .unwrap()

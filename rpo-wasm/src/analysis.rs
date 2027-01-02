@@ -5,6 +5,7 @@ use tsify_next::Tsify;
 use wasm_bindgen::prelude::*;
 
 use rpo_core::mission::closest_approach::ClosestApproach;
+use rpo_core::mission::config::SafetyConfig;
 use rpo_core::mission::formation::transit::assess_transit_safety;
 use rpo_core::mission::formation::{
     FormationDesignError, SafetyRequirements, TransitSafetyReport,
@@ -118,6 +119,8 @@ fn assess_leg_transit(
 /// * `maneuver_uncertainty` — Per-burn execution error model. `None` assumes
 ///   perfect maneuver execution (no covariance injection at burn epochs).
 /// * `propagator` — Propagation model choice (J2 or J2+drag).
+/// * `safety` — Safety limits. With them, the report has the largest
+///   probability of being inside the keep-out sphere.
 ///
 /// # Errors
 ///
@@ -129,6 +132,7 @@ pub fn compute_mission_covariance(
     navigation_accuracy: NavigationAccuracy,
     maneuver_uncertainty: Option<ManeuverUncertainty>,
     propagator: PropagatorChoice,
+    safety: Option<SafetyConfig>,
 ) -> Result<MissionCovarianceReport, WasmError> {
     let model = to_propagation_model(&propagator);
     rpo_core::pipeline::compute_mission_covariance(
@@ -137,6 +141,7 @@ pub fn compute_mission_covariance(
         &navigation_accuracy,
         maneuver_uncertainty.as_ref(),
         &model,
+        safety.as_ref(),
     )
     .map_err(WasmError::from)
 }

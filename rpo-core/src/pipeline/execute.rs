@@ -199,6 +199,7 @@ pub fn build_output(
                 nav,
                 ctx.input.maneuver_uncertainty.as_ref(),
                 ctx.propagator,
+                ctx.input.config.safety.as_ref(),
             )
             .ok()
         })
@@ -304,6 +305,7 @@ pub fn compute_mission_covariance(
     navigation_accuracy: &NavigationAccuracy,
     maneuver_uncertainty: Option<&ManeuverUncertainty>,
     propagator: &PropagationModel,
+    safety: Option<&SafetyConfig>,
 ) -> Result<MissionCovarianceReport, CovarianceError> {
     let perch_roe =
         mission.legs.first().map_or_else(QuasiNonsingularROE::default, |leg| leg.pre_departure_roe);
@@ -315,6 +317,7 @@ pub fn compute_mission_covariance(
         navigation_accuracy,
         maneuver_uncertainty,
         propagator,
+        safety,
         DEFAULT_COVARIANCE_SAMPLES_PER_LEG,
     )
 }

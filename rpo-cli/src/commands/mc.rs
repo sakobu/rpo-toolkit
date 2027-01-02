@@ -62,6 +62,7 @@ pub fn run(
             nav,
             input.base.maneuver_uncertainty.as_ref(),
             &plan.propagator,
+            input.base.config.safety.as_ref(),
         )?)
     } else {
         None

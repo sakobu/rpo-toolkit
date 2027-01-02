@@ -1,12 +1,13 @@
 //! Position uncertainty along a coast as a continuous path.
 //!
-//! The smallest Mahalanobis distance and the largest 3-sigma bound of a leg are
-//! searched on the propagation model, not read at the reported samples, for the
-//! reason given in [`super::coast`]: samples only bound them from one side.
+//! The smallest Mahalanobis distance, the largest 3-sigma bound and the largest
+//! chance of being inside the keep-out sphere of a leg are searched on the
+//! propagation model, not read at the reported samples, for the reason given in
+//! [`super::coast`]: samples only bound them from one side.
 //!
 //! # Method
 //!
-//! Both are scanned, and every local extreme of the scan is refined by
+//! All are scanned, and every local extreme of the scan is refined by
 //! golden-section search ([`crate::bracket_search`]).
 //!
 //! The scan step follows the covariance. The Mahalanobis distance can dip for a
@@ -26,6 +27,11 @@
 //! fraction of its inverse keeps the ellipsoid nearly constant between two scan
 //! points.
 //!
+//! The chance of being inside the keep-out sphere also changes as the deputy moves
+//! through the sphere. A uniform sphere of radius `R` has a variance of `R^2 / 5`
+//! on each axis, so the distance moved is measured against `P_rr + R^2 / 5`
+//! ([`UncertainState::keep_out_step_s`]).
+//!
 //! # Validity
 //! - Linear covariance: small errors about the planned path.
 //! - Where the position covariance is singular to rounding
@@ -37,6 +43,7 @@ use crate::bracket_search::minimum_along_scan;
 use crate::propagation::covariance::propagate::{
     compute_mahalanobis_distance, propagate_covariance, roe_covariance_to_ric,
 };
+use crate::propagation::covariance::sphere_probability::probability_inside_sphere;
 use crate::propagation::covariance::types::CovarianceState;
 use crate::propagation::covariance::CovarianceError;
 use crate::propagation::propagator::{PropagatedState, PropagationModel};
@@ -53,6 +60,16 @@ const MAX_COVARIANCE_SCAN_ARC_RAD: f64 = 0.05;
 /// between two scan points.
 const MAX_SPREAD_CHANGE: f64 = 0.1;
 
+/// Largest motion between two scan points near the keep-out sphere, in standard
+/// deviations of the position and the sphere combined. A probability that rises
+/// and falls with a unit standard deviation cannot hide between two such points.
+const MAX_KEEP_OUT_MOTION: f64 = 0.5;
+
+/// Distance from the chief beyond which the keep-out sphere holds no probability,
+/// in the same standard deviations. At most `R + 6.5 s`, which is at most
+/// `sqrt(5 + 6.5^2) = 6.9` times `sqrt(R^2 / 5 + s^2)` (Cauchy-Schwarz).
+const KEEP_OUT_REACH: f64 = 7.0;
+
 /// Share of a position variance not explained by the other axes below which the
 /// covariance counts as singular. It is the squared Cholesky pivot over the
 /// variance. Rounding leaves about 1e-15, so 1e-12 keeps three digits.
@@ -68,6 +85,8 @@ pub(crate) struct CoastCovariance<'a> {
     pub(crate) propagator: &'a PropagationModel,
     /// ROE covariance at the start of the coast, after any burn there.
     pub(crate) departure_covariance_roe: Matrix6,
+    /// Radius of the keep-out sphere around the chief (km), if there is one.
+    pub(crate) keep_out_radius_km: Option<f64>,
 }
 
 /// Planned state and its uncertainty at one instant.
@@ -86,6 +105,9 @@ pub(crate) struct CovarianceExtremes {
     pub(crate) max_sigma3_position_km: f64,
     /// Smallest Mahalanobis distance to the chief.
     pub(crate) min_mahalanobis_distance: f64,
+    /// Largest probability, at any one moment, of being inside the keep-out
+    /// sphere. `None` without a sphere.
+    pub(crate) max_keep_out_probability: Option<f64>,
 }
 
 impl UncertainState {
@@ -117,6 +139,27 @@ impl UncertainState {
             .zip(position.diagonal().iter())
             .all(|(pivot, variance)| pivot * pivot > SINGULAR_PIVOT_TOL * variance);
         resolved.then(|| cholesky.solve(&velocity).trace().max(0.0).sqrt())
+    }
+
+    fn probability_inside(&self, radius_km: f64) -> f64 {
+        probability_inside_sphere(
+            &self.nominal.ric.position_ric_km,
+            &self.covariance_position_km2(),
+            radius_km,
+        )
+    }
+
+    /// Time the deputy may coast to the next scan point without skipping a rise
+    /// and fall of [`Self::probability_inside`] (s), or `None` if that cannot
+    /// change. Away from the sphere this is the time to come near it.
+    fn keep_out_step_s(&self, radius_km: f64) -> Option<f64> {
+        let sphere_variance = Matrix3::from_diagonal_element(radius_km * radius_km / 5.0);
+        let root = (self.covariance_position_km2() + sphere_variance).cholesky()?.l();
+        let in_sigmas = |v: &Vector3<f64>| root.solve_lower_triangular(v).map(|w| w.norm());
+        let distance = in_sigmas(&self.nominal.ric.position_ric_km)?;
+        let rate_per_s = in_sigmas(&self.nominal.ric.velocity_ric_km_s)?;
+        let motion = MAX_KEEP_OUT_MOTION * (distance - KEEP_OUT_REACH).max(1.0);
+        (rate_per_s > 0.0).then(|| motion / rate_per_s)
     }
 
     /// The values reported for a sample.
@@ -167,7 +210,23 @@ impl CoastCovariance<'_> {
             max_sigma3_position_km = max_sigma3_position_km.max(-lowest);
         }
 
-        Ok(CovarianceExtremes { max_sigma3_position_km, min_mahalanobis_distance })
+        let max_keep_out_probability = self
+            .keep_out_radius_km
+            .map(|radius_km| {
+                let negated: Vec<f64> =
+                    states.iter().map(|s| -s.probability_inside(radius_km)).collect();
+                minimum_along_scan(&times_s, &negated, |t| {
+                    Ok::<_, CovarianceError>(-self.state_at(t)?.probability_inside(radius_km))
+                })
+                .map(|lowest| -lowest)
+            })
+            .transpose()?;
+
+        Ok(CovarianceExtremes {
+            max_sigma3_position_km,
+            min_mahalanobis_distance,
+            max_keep_out_probability,
+        })
     }
 
     /// States close enough together to search between them, both ends included,
@@ -179,17 +238,21 @@ impl CoastCovariance<'_> {
         let longest_step_s = duration_s / f64::from(fewest_steps);
 
         let mut times_s = vec![0.0];
-        let mut states = vec![self.state_at(0.0)?];
+        let mut states = Vec::new();
+        let mut state = self.state_at(0.0)?;
         let mut elapsed_s = 0.0;
         while elapsed_s < duration_s {
-            let step_s = states
-                .last()
-                .and_then(UncertainState::spread_rate_per_s)
-                .map_or(longest_step_s, |rate| longest_step_s.min(MAX_SPREAD_CHANGE / rate));
+            let spread_step_s = state.spread_rate_per_s().map(|rate| MAX_SPREAD_CHANGE / rate);
+            let keep_out_step_s =
+                self.keep_out_radius_km.and_then(|radius_km| state.keep_out_step_s(radius_km));
+            let step_s =
+                [spread_step_s, keep_out_step_s].into_iter().flatten().fold(longest_step_s, f64::min);
             elapsed_s = (elapsed_s + step_s).min(duration_s);
+            let next = self.state_at(elapsed_s)?;
             times_s.push(elapsed_s);
-            states.push(self.state_at(elapsed_s)?);
+            states.push(std::mem::replace(&mut state, next));
         }
+        states.push(state);
         Ok((times_s, states))
     }
 }
@@ -207,17 +270,24 @@ mod tests {
     /// Three quarters of an orbit that starts in the orbital plane of the chief,
     /// 5 m ahead, and leaves it at 1 m/s.
     fn plane_crossing(nav: &NavigationAccuracy) -> CoastCovariance<'static> {
+        coast_from(Vector3::new(0.0, 0.005, 0.0), Vector3::new(0.0, 0.0, 1.0e-3), nav)
+    }
+
+    /// Three quarters of an orbit from a RIC state known to `nav`.
+    fn coast_from(
+        position_ric_km: Vector3<f64>,
+        velocity_ric_km_s: Vector3<f64>,
+        nav: &NavigationAccuracy,
+    ) -> CoastCovariance<'static> {
         let chief = iss_like_elements();
-        let ric = RICState {
-            position_ric_km: Vector3::new(0.0, 0.005, 0.0),
-            velocity_ric_km_s: Vector3::new(0.0, 0.0, 1.0e-3),
-        };
+        let ric = RICState { position_ric_km, velocity_ric_km_s };
         let roe = ric_to_roe(&ric, &chief).unwrap();
         CoastCovariance {
             departure: DepartureState { roe, chief, epoch: test_epoch() },
             duration_s: 0.75 * chief.period().unwrap(),
             propagator: &PropagationModel::J2Stm,
             departure_covariance_roe: ric_accuracy_to_roe_covariance(nav, &roe, &chief).unwrap(),
+            keep_out_radius_km: None,
         }
     }
 
@@ -287,5 +357,30 @@ mod tests {
         let extremes = path.extremes().unwrap();
         assert!((extremes.min_mahalanobis_distance - start.mahalanobis_distance()).abs() < f64::EPSILON);
         assert!((extremes.max_sigma3_position_km - start.sigma3_position_km().max()).abs() < f64::EPSILON);
+    }
+
+    /// The deputy flies past at 3 m/s, 5 m from the chief and known to about 2 m.
+    /// It is inside a keep-out sphere of 10 m for 6 s, and scan points at the limit
+    /// on the motion of the chief are 44 s apart.
+    #[test]
+    fn finds_a_short_pass_through_a_small_keep_out_sphere() {
+        let radius_km = 0.01;
+        let path = CoastCovariance {
+            keep_out_radius_km: Some(radius_km),
+            ..coast_from(
+                Vector3::new(0.005, 0.0, -0.9),
+                Vector3::new(0.0, 0.0, 3.0e-3),
+                &accuracy(1.0e-3, 1.0e-6),
+            )
+        };
+        // The pass is after 0.9 km / 3 m/s = 300 s. 0.02 s apart is 6 cm.
+        let sampled = (0..=4000)
+            .map(|k| path.state_at(260.0 + 0.02 * f64::from(k)).unwrap().probability_inside(radius_km))
+            .fold(0.0, f64::max);
+        assert!(sampled > 0.1, "{sampled}");
+        let found = path.extremes().unwrap().max_keep_out_probability.unwrap();
+        // The probability changes by 1 over no less than 1 sigma, 1 m, so half
+        // a sample off its peak costs less than (0.03 / 1)^2 / 2.
+        assert!(found > sampled - 1.0e-6 && found < sampled + 5.0e-4, "{found}, sampled {sampled}");
     }
 }

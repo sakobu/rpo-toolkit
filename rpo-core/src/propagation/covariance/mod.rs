@@ -9,6 +9,7 @@
 //! waypoint mission.
 
 pub mod propagate;
+pub(crate) mod sphere_probability;
 pub mod types;
 
 use crate::elements::keplerian_conversions::ConversionError;

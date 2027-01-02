@@ -65,6 +65,13 @@ pub(crate) fn write_covariance_section(out: &mut String, report: &MissionCovaria
         report.min_mahalanobis_distance,
         mahalanobis_interpretation(report.min_mahalanobis_distance),
     );
+    if let Some(probability) = report.max_keep_out_probability {
+        let _ = writeln!(
+            out,
+            "| Peak probability inside keep-out sphere (open loop) | {:.2}% |",
+            probability * 100.0
+        );
+    }
     let _ = writeln!(out);
 
     // Per-leg growth table
@@ -225,16 +232,19 @@ mod tests {
                     states: vec![stub_state()],
                     max_sigma3_position_km: 5.2,
                     min_mahalanobis_distance: 1.2,
+                    max_keep_out_probability: None,
                 },
                 LegCovarianceReport {
                     states: vec![stub_state()],
                     max_sigma3_position_km: 12.8,
                     min_mahalanobis_distance: 0.9,
+                    max_keep_out_probability: None,
                 },
                 LegCovarianceReport {
                     states: vec![stub_state()],
                     max_sigma3_position_km: 26.08,
                     min_mahalanobis_distance: 0.73,
+                    max_keep_out_probability: None,
                 },
             ],
             navigation_accuracy: NavigationAccuracy {
@@ -247,6 +257,7 @@ mod tests {
             }),
             max_sigma3_position_km: 26.08,
             min_mahalanobis_distance: 0.73,
+            max_keep_out_probability: None,
             terminal_position_ric_km: Vector3::new(0.51, 4.98, 0.50),
             terminal_sigma3_position_ric_km: Vector3::new(1.47, 26.08, 0.31),
         }

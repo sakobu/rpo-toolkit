@@ -5,6 +5,7 @@ import type {
   MissionCovarianceReport,
   NavigationAccuracy,
   PropagatorChoice,
+  SafetyConfig,
   StateVector,
   WasmError,
   WaypointMission,
@@ -20,6 +21,7 @@ export type MissionCovarianceInput = {
   navigation: NavigationAccuracy;
   maneuver: ManeuverUncertainty;
   propagator: PropagatorChoice;
+  safety: SafetyConfig | undefined;
 };
 
 export function computeMissionCovariance({
@@ -28,10 +30,11 @@ export function computeMissionCovariance({
   navigation,
   maneuver,
   propagator,
+  safety,
 }: MissionCovarianceInput): Result<MissionCovarianceReport, WasmError> {
   return flatMap(stateToMean(chief), (chiefMean) =>
     callWasm(() =>
-      compute_mission_covariance(mission, chiefMean, navigation, maneuver, propagator),
+      compute_mission_covariance(mission, chiefMean, navigation, maneuver, propagator, safety),
     ),
   );
 }

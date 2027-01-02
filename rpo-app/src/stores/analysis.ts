@@ -120,10 +120,11 @@ function deriveAnalysis(
           navigation: toNavigationAccuracy(settings),
           maneuver: toManeuverUncertainty(settings),
           propagator,
+          safety: slot.config.safety,
         }),
         (report) => ({
           report,
-          summary: summarizeUncertainty(mission, report, unwrapOr(approaches, []), keepOutKm),
+          summary: summarizeUncertainty(report, unwrapOr(approaches, [])),
         }),
       ),
     ),

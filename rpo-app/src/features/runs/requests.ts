@@ -126,11 +126,11 @@ function toMonteCarloConfig(
 /// from the same uncertainty. Without a prediction the run still works and the
 /// report omits the cross-check.
 const covarianceFields = (
-  { mission, chief, propagator }: MissionSlot,
+  { mission, chief, propagator, config: { safety } }: MissionSlot,
   navigation: NavigationAccuracy,
   maneuver: ManeuverUncertainty,
 ): Pick<RunMcMsg, 'covariance_report'> =>
-  match(computeMissionCovariance({ mission, chief, navigation, maneuver, propagator }), {
+  match(computeMissionCovariance({ mission, chief, navigation, maneuver, propagator, safety }), {
     ok: (report) => ({ covariance_report: report }),
     err: () => ({}),
   });
