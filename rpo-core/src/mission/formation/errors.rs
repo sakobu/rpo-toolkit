@@ -51,6 +51,10 @@ pub enum FormationDesignError {
         /// Length of the coast (s).
         coast_s: f64,
     },
+    /// A perch was given to a mission that starts in proximity. Only a transfer
+    /// can take the deputy to a perch.
+    #[error("the deputy starts in proximity, so there is no transfer to aim at a perch")]
+    NoTransferToPerch,
     /// The coast to hold the separation over is negative or not finite.
     #[error("coast duration must be finite and not negative, got {coast_s} s")]
     InvalidCoastDuration {

@@ -67,7 +67,7 @@ pub(crate) fn write_transfer_section(
         let _ = writeln!(out);
     }
 
-    write_perch_roe(out, &output.perch_roe, output.formation_design.is_some());
+    write_start_roe(out, output);
 }
 
 /// Write the Lambert solution sub-section.
@@ -114,18 +114,13 @@ pub(crate) fn write_lambert_solution(
     let _ = writeln!(out);
 }
 
-/// Render the perch ROE table.
-///
-/// `is_enriched` should be `true` when the caller knows the pipeline has
-/// overwritten `output.perch_roe` with an enriched state (i.e.,
-/// `output.formation_design.is_some()`), so the heading matches the
-/// rendered values.
-pub(crate) fn write_perch_roe(
-    out: &mut String,
-    roe: &rpo_core::types::QuasiNonsingularROE,
-    is_enriched: bool,
-) {
-    let heading = if is_enriched {
+/// Render the ROE that waypoint planning starts from: the perch of a transfer,
+/// or the deputy's own state if it starts in proximity.
+fn write_start_roe(out: &mut String, output: &PipelineOutput) {
+    let roe = &output.perch_roe;
+    let heading = if output.transfer.is_none() {
+        "### Deputy Start ROE\n"
+    } else if output.starts_at_enriched_perch() {
         "### Enriched Perch ROE\n"
     } else {
         "### Perch ROE\n"

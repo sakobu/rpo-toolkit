@@ -168,7 +168,7 @@ These three functions solve the two-body problem. In LEO, J2 moves the real arri
 
 `solve_lambert_branches` returns every feasible Lambert branch (short-way + long-way, 0..=max_revs revolutions) sorted by Δv ascending. Designed for "browse transfer options" UX where the operator picks a branch.
 
-`compute_transfer_with_enrichment` is the higher-level pipeline: classify → Lambert → J2 correction → perch geometry → arc densification, with optional perch enrichment. The two-body Lambert solution is the first guess; the burns are then corrected so that the deputy reaches the perch with J2 acting on both spacecraft. `transfer.plan.transfer.dynamics` is `"j2"` for a corrected transfer. A transfer that passes below the surface and cannot be corrected is returned uncorrected, with `dynamics: "two_body"` and `feasibility.kind: "sub_surface"`. Output bundles a `TransferResult` and an `EnrichmentSuggestion` (`Baseline` when no requirements supplied, `Enriched` on success). The perch is designed for the dynamics in `propagator`. Lambert-stage failures, including a J2 correction that does not converge, throw `WasmError` with code `lambert`; enrichment failures throw with code `formation`.
+`compute_transfer_with_enrichment` is the higher-level pipeline: classify → Lambert → J2 correction → perch geometry → arc densification, with optional perch enrichment. The two-body Lambert solution is the first guess; the burns are then corrected so that the deputy reaches the perch with J2 acting on both spacecraft. `transfer.plan.transfer.dynamics` is `"j2"` for a corrected transfer. A transfer that passes below the surface and cannot be corrected is returned uncorrected, with `dynamics: "two_body"` and `feasibility.kind: "sub_surface"`. Output bundles a `TransferResult` and an `EnrichmentSuggestion` (`status` is `"proximity_start"` when the deputy is already in proximity, else `"baseline"` when no requirements are supplied and `"enriched"` on success). The perch is designed for the dynamics in `propagator`. Lambert-stage failures, including a J2 correction that does not converge, throw `WasmError` with code `lambert`; enrichment failures throw with code `formation`.
 
 ```typescript
 // Single-rev, auto direction
@@ -426,9 +426,9 @@ enrich_waypoint(position_ric_km: [number, number, number], velocity_ric_km_s: [n
 roe_to_ric(roe: QuasiNonsingularROE, chief_mean: MeanElements): RICState
 ```
 
-`suggest_enrichment` checks whether perch enrichment is available for a given transfer and pipeline input, designed for the dynamics in `input.propagator`. Returns `undefined` if safety requirements are not configured or enrichment is not applicable.
+`suggest_enrichment` checks whether perch enrichment is available for a given transfer and pipeline input, designed for the dynamics in `input.propagator`. Returns `undefined` if safety requirements are not configured. For a deputy already in proximity the status is `"proximity_start"`: no transfer ends at a perch, so there is none to design, and the mission starts from the deputy's own state.
 
-`apply_perch_enrichment` re-solves the Lambert transfer so it arrives at the enriched safe perch, keeping the time of flight, direction and revolutions. It returns the updated transfer, including its new Δv and perch states. Throws if no transfer on that branch reaches the enriched perch.
+`apply_perch_enrichment` re-solves the Lambert transfer so it arrives at the enriched safe perch, keeping the time of flight, direction and revolutions. It returns the updated transfer, including its new Δv and perch states. Other suggestions change nothing. Throws if no transfer on that branch reaches the enriched perch, or if an enriched perch is applied to a mission that starts in proximity.
 
 `accept_waypoint_enrichment` updates a waypoint's ROE target to enriched values, then re-runs the full mission pipeline. Returns both the new pipeline output and the mutated input/transfer.
 

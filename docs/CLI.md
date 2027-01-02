@@ -45,7 +45,7 @@ Free-drift (abort-case) analysis and the closest approaches of every leg, its st
 
 A suggestion is not part of the plan. `--apply-cola`, or `cola` on a waypoint in the input, puts it there: the Δv, schedule, closest approaches, free drift, covariance and eclipse results then include both burns, and `validate` and `mc` fly them. The COLA is solved again on every run, and nothing is flown on a leg that is clear. With `cola` set on a leg that cannot be cleared, planning fails.
 
-**Formation design:** When `--auto-enrich` is set, the pipeline replaces the perch by one that keeps the separation for a day without burns (see [formation-design.md](formation-design.md)) before waypoint targeting. The design uses the propagator of the plan, with the measured drag when `--auto-drag` is set. `safety_requirements.coast_s` in the input sets another duration. Per-waypoint safe arrivals and per-leg transit e/i separation profiles are computed and displayed alongside the standard mission output.
+**Formation design:** When `--auto-enrich` is set, the pipeline replaces the perch by one that keeps the separation for a day without burns (see [formation-design.md](formation-design.md)) before waypoint targeting. The design uses the propagator of the plan, with the measured drag when `--auto-drag` is set. `safety_requirements.coast_s` in the input sets another duration. A mission that starts in proximity has no perch: it is planned from the deputy's own state, and only the advisory results are added. Per-waypoint safe arrivals and per-leg transit e/i separation profiles are computed and displayed alongside the standard mission output.
 
 ```bash
 cargo run -p rpo-cli -- mission -i examples/mission.json

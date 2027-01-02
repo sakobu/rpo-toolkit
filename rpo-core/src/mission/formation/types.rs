@@ -187,13 +187,15 @@ pub struct SafePerch {
 
 /// Outcome of perch enrichment — what the engine suggests to the caller.
 ///
-/// Two states only:
+/// One of three:
 /// - [`Self::Enriched`]: requirements were supplied and the projection
 ///   succeeded; carries the safe perch and the requirements that produced
 ///   it (with `EiAlignment::Auto` already resolved to a concrete alignment).
 /// - [`Self::Baseline`]: no requirements were supplied; carries the
 ///   geometric perch ROE so callers can render the "no enrichment" state
 ///   without nullable plumbing.
+/// - [`Self::ProximityStart`]: the deputy is already in proximity, so no
+///   transfer ends at a perch and there is none to design.
 ///
 /// Enrichment-time errors propagate as [`super::FormationDesignError`] up
 /// the call chain rather than being smuggled into a third "fallback"
@@ -217,6 +219,8 @@ pub enum EnrichmentSuggestion {
         /// Geometric perch ROE (unchanged from `transfer.plan.perch_roe`).
         perch_roe: QuasiNonsingularROE,
     },
+    /// The mission starts at the deputy's own state, which no design can change.
+    ProximityStart,
 }
 
 impl EnrichmentSuggestion {
@@ -225,14 +229,14 @@ impl EnrichmentSuggestion {
     /// Returns `Some` only for [`Self::Enriched`]; the requirements'
     /// `alignment` is the concrete choice made during projection (so a
     /// caller that requested `Auto` sees `Parallel` / `AntiParallel`
-    /// here). Returns `None` for [`Self::Baseline`] — callers that need
-    /// requirements at the baseline must source them elsewhere
+    /// here). Returns `None` otherwise — callers that need
+    /// requirements then must source them elsewhere
     /// (e.g., `MissionInput::safety_requirements`).
     #[must_use]
     pub const fn resolved_requirements(&self) -> Option<&SafetyRequirements> {
         match self {
             Self::Enriched { requirements, .. } => Some(requirements),
-            Self::Baseline { .. } => None,
+            Self::Baseline { .. } | Self::ProximityStart => None,
         }
     }
 }
@@ -285,7 +289,7 @@ pub struct TransitSafetyReport {
 #[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FormationDesignReport {
-    /// Perch enrichment outcome — either enriched or baseline.
+    /// Perch enrichment outcome.
     pub perch: EnrichmentSuggestion,
     /// Per-waypoint enrichment results (advisory), indexed by leg.
     pub waypoints: Vec<WaypointEnrichment>,

@@ -152,7 +152,7 @@ pub fn determine_verdict(
     config: &SafetyConfig,
     validation: Option<&rpo_core::mission::ValidationReport>,
 ) -> VerdictResult {
-    let enrichment_active = output.formation_design.is_some();
+    let enrichment_active = output.starts_at_enriched_perch();
 
     let mut verdict = if let Some(report) = validation {
         let assessment = assess_safety(&report.numerical_safety, config);
@@ -683,10 +683,12 @@ mod tests {
     use super::*;
     use nalgebra::Vector3;
     use rpo_core::mission::{
-        EnrichmentSuggestion, FormationDesignReport, FreeDriftAnalysis, MonteCarloConfig,
-        MonteCarloMode, MonteCarloReport, OperationalSafety, PassiveSafety, PercentileStats,
-        SafetyConfig, SafetyMetrics, WaypointMission,
+        AppliedEiAlignment, EiAlignment, EnrichmentSuggestion, FormationDesignReport,
+        FreeDriftAnalysis, MonteCarloConfig, MonteCarloMode, MonteCarloReport, OperationalSafety,
+        PassiveSafety, PercentileStats, SafePerch, SafetyConfig, SafetyMetrics,
+        SafetyRequirements, WaypointMission,
     };
+    use rpo_core::mission::formation::DEFAULT_COAST_S;
     use rpo_core::pipeline::SafetyAnalysis;
     use rpo_core::types::QuasiNonsingularROE;
 
@@ -983,8 +985,20 @@ mod tests {
         };
 
         let formation_design = FormationDesignReport {
-            perch: EnrichmentSuggestion::Baseline {
-                perch_roe: placeholder_roe,
+            perch: EnrichmentSuggestion::Enriched {
+                safe_perch: SafePerch {
+                    baseline_roe: placeholder_roe,
+                    roe: placeholder_roe,
+                    de_magnitude_km: 0.0,
+                    di_magnitude_km: 0.0,
+                    min_rc_separation_km: 0.0,
+                    alignment: AppliedEiAlignment::Parallel,
+                },
+                requirements: SafetyRequirements {
+                    min_separation_km: 0.100,
+                    coast_s: DEFAULT_COAST_S,
+                    alignment: EiAlignment::Parallel,
+                },
             },
             waypoints: vec![],
             transit_safety: vec![],
@@ -1055,6 +1069,23 @@ mod tests {
             "{}",
             verdict.reason,
         );
+    }
+
+    /// Without an enriched perch there is no designed separation that would make
+    /// a low e/i acceptable, even if the safety requirements ask for one.
+    #[test]
+    fn determine_verdict_is_caution_for_low_ei_from_a_proximity_start() {
+        let mut output = pipeline_output_passing_3d_with_enrichment();
+        let config = SafetyConfig {
+            min_distance_3d_km: 0.050,
+            min_ei_separation_km: 0.100,
+        };
+        let enriched = determine_verdict(&output, &config, None);
+        assert_eq!(enriched.verdict, Verdict::OperationallyFeasible);
+
+        output.formation_design.as_mut().unwrap().perch = EnrichmentSuggestion::ProximityStart;
+        let proximity = determine_verdict(&output, &config, None);
+        assert_eq!(proximity.verdict, Verdict::Caution);
     }
 
     #[test]

@@ -21,7 +21,7 @@ pub fn mission_to_markdown(
     let mut out = String::with_capacity(4096);
 
     let sc = input.base.config.safety.unwrap_or_default();
-    let enrichment_active = output.formation_design.is_some();
+    let enrichment_active = output.starts_at_enriched_perch();
 
     // Summary block at top
     let vr = determine_verdict(output, &sc, None);
@@ -115,36 +115,32 @@ mod tests {
         (input, output)
     }
 
-    /// Build a minimal synthetic [`rpo_core::mission::FormationDesignReport`]
-    /// sufficient to toggle `output.formation_design.is_some()` in rendering
-    /// tests. Uses the `Baseline` perch variant with empty leg vectors so
-    /// `write_formation_design_md` stays on its cheapest code path.
-    fn synthetic_formation_design_report() -> rpo_core::mission::FormationDesignReport {
-        rpo_core::mission::FormationDesignReport {
-            perch: rpo_core::mission::EnrichmentSuggestion::Baseline {
-                perch_roe: rpo_core::types::QuasiNonsingularROE::default(),
-            },
-            waypoints: Vec::new(),
-            transit_safety: Vec::new(),
-            mission_min_ei_separation_km: None,
-        }
+    #[test]
+    fn perch_roe_heading_says_enriched_for_an_enriched_perch() {
+        let md = render_mission_with_enrichment();
+        assert!(md.contains("### Enriched Perch ROE"), "got:\n{md}");
+        assert!(!md.contains("\n### Perch ROE\n"), "got:\n{md}");
     }
 
+    /// The reconfiguration demo starts in proximity: asking for passive separation
+    /// reports on the plan and leaves it alone.
     #[test]
-    fn perch_roe_heading_says_enriched_when_formation_design_present() {
-        let (input, mut output) = load_example_mission();
-        output.formation_design = Some(synthetic_formation_design_report());
+    fn proximity_report_does_not_claim_an_enriched_perch() {
+        let missions = examples_dir().join("../rpo-app/public/missions");
+        let mut input: PipelineInput = serde_json::from_str(
+            &std::fs::read_to_string(missions.join("reconfiguration.json")).unwrap(),
+        )
+        .unwrap();
+        input.base.safety_requirements = Some(enrichment_requirements());
+        let output = execute_mission(&input).unwrap();
 
         let md = mission_to_markdown(&output, &input, false);
 
-        assert!(
-            md.contains("### Enriched Perch ROE"),
-            "heading must reflect that the rendered values are enriched when formation_design is present; got:\n{md}",
-        );
-        assert!(
-            !md.contains("\n### Perch ROE\n"),
-            "unqualified heading must not appear when enrichment is active; got:\n{md}",
-        );
+        assert!(md.contains("### Deputy Start ROE"), "got:\n{md}");
+        assert!(md.contains("| Status | NONE (deputy starts in proximity) |"), "got:\n{md}");
+        assert!(md.contains("### Transit Safety"), "got:\n{md}");
+        assert!(!md.contains("Perch ROE"), "got:\n{md}");
+        assert!(!md.contains("V-bar perch geometry"), "got:\n{md}");
     }
 
     #[test]
@@ -230,6 +226,14 @@ mod tests {
     // absence of earlier phrasings so regressions in either direction
     // surface immediately.
 
+    fn enrichment_requirements() -> rpo_core::mission::SafetyRequirements {
+        rpo_core::mission::SafetyRequirements {
+            min_separation_km: 0.100,
+            coast_s: rpo_core::mission::formation::DEFAULT_COAST_S,
+            alignment: rpo_core::mission::EiAlignment::default(),
+        }
+    }
+
     /// End-to-end render from `examples/mission.json` with enrichment
     /// enabled via `safety_requirements`. Returns the rendered markdown
     /// along with the input/output/propagator tuple for further assertions.
@@ -238,11 +242,7 @@ mod tests {
             &std::fs::read_to_string(examples_dir().join("mission.json")).unwrap(),
         )
         .unwrap();
-        input.base.safety_requirements = Some(rpo_core::mission::SafetyRequirements {
-            min_separation_km: 0.100,
-            coast_s: rpo_core::mission::formation::DEFAULT_COAST_S,
-            alignment: rpo_core::mission::EiAlignment::default(),
-        });
+        input.base.safety_requirements = Some(enrichment_requirements());
         let output = execute_mission(&input).unwrap();
         mission_to_markdown(&output, &input, false)
     }

@@ -38,7 +38,9 @@ pub struct EnrichmentAcceptResult {
 ///   The perch is designed for the dynamics in `input.propagator`.
 ///
 /// Returns `Ok(None)` when safety requirements are not configured;
-/// `Ok(Some(_))` on successful enrichment; `Err(_)` on enrichment failure.
+/// `Ok(Some(_))` on successful enrichment, or with
+/// [`EnrichmentSuggestion::ProximityStart`] if the transfer has no Lambert leg and
+/// so no perch; `Err(_)` on enrichment failure.
 ///
 /// # Errors
 ///
@@ -64,7 +66,8 @@ pub fn suggest_enrichment(
 ///
 /// # Errors
 ///
-/// Returns [`WasmError`] if no transfer reaches the enriched perch.
+/// Returns [`WasmError`] if no transfer reaches the enriched perch, or if the
+/// mission starts in proximity and has no transfer.
 #[wasm_bindgen]
 pub fn apply_perch_enrichment(
     mut transfer: TransferResult,

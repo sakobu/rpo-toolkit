@@ -12,7 +12,9 @@ use crate::mission::avoidance::ColaConfig;
 use crate::mission::closest_approach::ClosestApproach;
 use crate::mission::cola_assessment::ColaAssessment;
 use crate::mission::config::{MissionConfig, ProximityConfig};
-use crate::mission::formation::{FormationDesignReport, SafetyRequirements};
+use crate::mission::formation::{
+    EnrichmentSuggestion, FormationDesignReport, SafetyRequirements,
+};
 use crate::mission::free_drift::FreeDriftAnalysis;
 use crate::mission::monte_carlo::{MonteCarloConfig, MonteCarloReport};
 use crate::mission::types::{MissionPhase, MissionPlan, PerchGeometry, WaypointMission};
@@ -169,8 +171,10 @@ pub struct MissionInput {
     #[serde(default)]
     pub maneuver_uncertainty: Option<ManeuverUncertainty>,
     /// Safety requirements for formation design enrichment.
-    /// When `Some`, perch ROE is enriched with safe e/i vectors before targeting
-    /// (enforced), and waypoint enrichment + transit safety are computed (advisory).
+    /// When `Some`, the perch that the transfer ends at is enriched with safe e/i
+    /// vectors before targeting (enforced), and waypoint enrichment + transit safety
+    /// are computed (advisory). A mission that starts in proximity has no perch, so
+    /// only the advisory part applies.
     #[serde(default)]
     pub safety_requirements: Option<SafetyRequirements>,
 }
@@ -364,8 +368,9 @@ pub struct PipelineOutput {
     /// Eclipse data along Lambert transfer arc.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transfer_eclipse: Option<TransferEclipseData>,
-    /// Perch orbit target ROE (idealized geometric definition from `perch_to_roe()`).
-    /// For V-bar: only δλ is nonzero. For R-bar: only δa is nonzero.
+    /// ROE that waypoint planning starts from: the perch that the transfer ends
+    /// at (enriched if [`Self::starts_at_enriched_perch`]), or the deputy's own
+    /// ROE for a mission that starts in proximity.
     pub perch_roe: QuasiNonsingularROE,
     /// Waypoint mission result.
     pub mission: WaypointMission,
@@ -388,6 +393,17 @@ pub struct PipelineOutput {
     /// Formation design report (perch enrichment, waypoint advisory, transit safety).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub formation_design: Option<FormationDesignReport>,
+}
+
+impl PipelineOutput {
+    /// True if the transfer ends at a perch designed for passive separation.
+    #[must_use]
+    pub const fn starts_at_enriched_perch(&self) -> bool {
+        matches!(
+            self.formation_design,
+            Some(FormationDesignReport { perch: EnrichmentSuggestion::Enriched { .. }, .. })
+        )
+    }
 }
 
 /// Complete safety analysis: free-drift, POCA, COLA.

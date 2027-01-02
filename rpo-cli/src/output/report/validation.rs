@@ -38,7 +38,7 @@ pub fn validation_to_markdown(
     let mut out = String::with_capacity(8192);
 
     let sc = input.base.config.safety.unwrap_or_default();
-    let enrichment_active = output.formation_design.is_some();
+    let enrichment_active = output.starts_at_enriched_perch();
 
     let vr = determine_verdict(output, &sc, Some(report));
     summary::write_summary_block_mission(&mut out, &vr, output, &sc, Some(report));

@@ -822,8 +822,8 @@ fn compute_avoidance_bad_epoch() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn apply_perch_enrichment_nominal() {
-    use rpo_core::mission::formation::SafetyRequirements;
+fn proximity_start_has_no_perch_to_enrich() {
+    use rpo_core::mission::formation::{EnrichmentSuggestion, SafetyRequirements};
 
     let transfer = test_transfer_result();
     let mut input = test_mission_input();
@@ -835,19 +835,15 @@ fn apply_perch_enrichment_nominal() {
 
     // Get a suggestion first (needs safety_requirements).
     let suggestion = rpo_wasm::enrichment::suggest_enrichment(transfer.clone(), input)
-        .expect("enrichment should succeed");
-    assert!(
-        suggestion.is_some(),
-        "should produce enrichment suggestion with safety_requirements"
-    );
-    let suggestion = suggestion.unwrap();
+        .expect("enrichment should succeed")
+        .expect("safety_requirements are set");
+    assert!(matches!(suggestion, EnrichmentSuggestion::ProximityStart));
 
-    // Apply it — returns modified transfer.
-    let enriched = rpo_wasm::enrichment::apply_perch_enrichment(transfer, suggestion)
-        .expect("applying enrichment should succeed");
-    // The enriched transfer may or may not differ from original depending
-    // on whether the suggestion found a better perch. Just verify no panic.
-    let _ = format!("{:?}", enriched.plan.perch_roe);
+    // Applying it leaves the start where the deputy is.
+    let start = transfer.plan.perch_roe;
+    let applied = rpo_wasm::enrichment::apply_perch_enrichment(transfer, suggestion)
+        .expect("a proximity start is a no-op");
+    assert_eq!(applied.plan.perch_roe.to_vector(), start.to_vector());
 }
 
 #[test]
