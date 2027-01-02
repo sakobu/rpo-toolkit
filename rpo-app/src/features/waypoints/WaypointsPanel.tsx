@@ -6,6 +6,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { SidePanel } from '@/chrome/SidePanel';
 import { stopBurns } from '@/domain/burns';
 import type { MissionPlan } from '@/domain/missionPlan';
+import { shiftedTofsS } from '@/domain/tofEdit';
 import { PropagatorSwitch } from '@/features/drag/PropagatorSwitch';
 import { MissionSafetyCard } from '@/features/safety/MissionSafetyCard';
 import { PlanViewSwitch } from '@/features/safety/PlanViewSwitch';
@@ -53,6 +54,11 @@ export function WaypointsPanel() {
   const slot = usePlanner(selectMissionSlot);
   const start = useMissionStart();
   const burns = useMemo(() => (slot ? stopBurns(slot.mission) : []), [slot]);
+  const tofEdit = usePlanner((s) => s.tofEdit);
+  const shiftedS = useMemo(
+    () => shiftedTofsS(tofEdit, waypoints, slot?.mission.legs ?? []),
+    [tofEdit, waypoints, slot],
+  );
   const requirements = usePlanner(selectWaypointRequirements);
   const accepted = usePlanner((s) => s.phases.px.state === 'done');
 
@@ -90,6 +96,7 @@ export function WaypointsPanel() {
               locked={accepted}
               leg={slot?.mission.legs[index] ?? null}
               burn={burns[index + 1] ?? null}
+              tofBeforeS={shiftedS.get(waypoint.id) ?? null}
               requirements={requirements}
               propagator={slot?.propagator ?? 'j2'}
               onChange={(patch) => updateWaypoint(waypoint.id, patch)}

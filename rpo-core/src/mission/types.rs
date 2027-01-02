@@ -111,7 +111,8 @@ pub struct Waypoint {
     /// planned one does not already keep the separation.
     #[cfg_attr(feature = "wasm", tsify(type = "[number, number, number] | null"))]
     pub velocity_ric_km_s: Option<Vector3<f64>>,
-    /// Time of flight to this waypoint (seconds). If `None`, TOF will be optimized.
+    /// Time of flight to this waypoint (seconds). If `None`, the planner chooses it,
+    /// together with every other free TOF, to minimize the total Δv of the mission.
     pub tof_s: Option<f64>,
     /// Fly a COLA on the leg to this waypoint if it passes closer to the chief
     /// than the target distance. The deputy still arrives here on time. See

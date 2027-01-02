@@ -6,12 +6,13 @@
 
 use nalgebra::Vector3;
 
+use crate::mission::arrival_times::{cheapest_tofs, ArrivalTimeProblem};
 use crate::mission::avoidance::apply_cola;
 use crate::mission::burns::{mission_burns, total_dv_km_s};
 use crate::mission::config::{MissionConfig, SafetyConfig};
 use crate::mission::errors::MissionError;
 use crate::mission::safety::analyze_mission_safety;
-use crate::mission::targeting::{optimize_tof, solve_leg, ArrivalVelocityStrategy};
+use crate::mission::targeting::{solve_leg, ArrivalVelocityStrategy};
 use crate::mission::types::{ManeuverLeg, Waypoint, WaypointMission};
 use crate::propagation::propagator::PropagationModel;
 use crate::types::DepartureState;
@@ -48,6 +49,10 @@ fn build_mission(
 /// becomes the departure ROE of leg N+1, and the chief/epoch advance
 /// with the time of flight.
 ///
+/// Waypoints without a TOF get the one that minimizes the total Δv of the
+/// mission before COLAs. All of them are chosen together, so a change at one
+/// waypoint can change the TOF of any other leg that has none.
+///
 /// A waypoint with a [`cola`](Waypoint::cola) gets a COLA and a rejoin burn on its
 /// leg if the leg passes too close to the chief. The leg still reaches the
 /// waypoint on time, so the legs after it stay as they are without the COLA.
@@ -82,35 +87,93 @@ pub fn plan_waypoint_mission(
         return Err(MissionError::EmptyWaypoints);
     }
 
-    let legs = plan_legs(initial, waypoints, 0, config, propagator)?;
+    let legs = plan_legs(initial, Vector3::zeros(), waypoints, 0, config, propagator)?;
     build_mission(legs, config.safety.as_ref(), propagator)
 }
 
-/// Plan the legs to a list of waypoints, each from where the one before it ends.
+/// Choose the free TOFs, solve every leg and add the COLAs.
 ///
-/// `first_leg_index` is the place of the first leg in the mission, for errors.
+/// `burn_at_start` is a burn already due at `initial`, such as the arrival of
+/// the leg before. It is combined with the first departure. `first_leg_index` is
+/// the place of the first leg in the mission, for errors.
 fn plan_legs(
     initial: &DepartureState,
+    burn_at_start: Vector3<f64>,
     waypoints: &[Waypoint],
     first_leg_index: usize,
     config: &MissionConfig,
     propagator: &PropagationModel,
 ) -> Result<Vec<ManeuverLeg>, MissionError> {
+    let given: Option<Vec<f64>> = waypoints.iter().map(|wp| wp.tof_s).collect();
+    let cheapest = match given {
+        Some(tofs_s) => vec![tofs_s],
+        None => cheapest_tofs(&ArrivalTimeProblem {
+            start: initial,
+            burn_at_start,
+            waypoints,
+            config: &config.tof,
+            propagator,
+        })?,
+    };
+
+    // The next plan is tried only if a leg of the cheaper one has no solution. A
+    // COLA that cannot be flown is an error, not a reason to change the TOFs.
+    let mut last_error = MissionError::EmptyWaypoints;
+    for tofs_s in &cheapest {
+        match solve_legs(initial, waypoints, tofs_s, config, propagator) {
+            Ok(legs) => {
+                return add_colas(initial, legs, waypoints, first_leg_index, config, propagator);
+            }
+            Err(error) => last_error = error,
+        }
+    }
+    Err(last_error)
+}
+
+/// Solve every leg with the given TOFs (s), each from where the last one ended,
+/// without COLAs.
+fn solve_legs(
+    initial: &DepartureState,
+    waypoints: &[Waypoint],
+    tofs_s: &[f64],
+    config: &MissionConfig,
+    propagator: &PropagationModel,
+) -> Result<Vec<ManeuverLeg>, MissionError> {
     let mut legs = Vec::with_capacity(waypoints.len());
     let mut current = *initial;
+    for (wp, &tof_s) in waypoints.iter().zip(tofs_s) {
+        let leg = solve_leg_to(&current, wp, tof_s, config, propagator)?;
+        current = state_after(&leg);
+        legs.push(leg);
+    }
+    Ok(legs)
+}
 
-    for (i, wp) in waypoints.iter().enumerate() {
-        let leg = plan_leg(&current, wp, config, propagator)?;
+/// Add the COLAs that waypoints ask for to solved legs.
+///
+/// A COLA moves the end of its leg by less than the targeting tolerance. So the
+/// departure burn after it is known from the legs without COLAs, and the later
+/// legs are solved again only to start exactly where the one before them ends.
+fn add_colas(
+    initial: &DepartureState,
+    without_colas: Vec<ManeuverLeg>,
+    waypoints: &[Waypoint],
+    first_leg_index: usize,
+    config: &MissionConfig,
+    propagator: &PropagationModel,
+) -> Result<Vec<ManeuverLeg>, MissionError> {
+    if waypoints.iter().all(|wp| wp.cola.is_none()) {
+        return Ok(without_colas);
+    }
+    let mut legs = Vec::with_capacity(waypoints.len());
+    let mut current = *initial;
+    for (i, (wp, planned)) in waypoints.iter().zip(&without_colas).enumerate() {
+        let leg = solve_leg_to(&current, wp, planned.tof_s, config, propagator)?;
         let leg = match &wp.cola {
             Some(cola) => {
-                // The next leg starts at the same waypoint with or without the
-                // COLA, so its departure burn is known before the COLA is.
-                let next_dv = match waypoints.get(i + 1) {
-                    Some(next) => plan_leg(&state_after(&leg), next, config, propagator)?
-                        .departure_maneuver
-                        .dv_ric_km_s,
-                    None => Vector3::zeros(),
-                };
+                let next_dv = without_colas
+                    .get(i + 1)
+                    .map_or_else(Vector3::zeros, |next| next.departure_maneuver.dv_ric_km_s);
                 let leg_index = first_leg_index + i;
                 apply_cola(&leg, leg_index, &next_dv, cola, &config.targeting, propagator)
                     .map_err(|source| MissionError::Cola { leg_index, source })?
@@ -123,7 +186,28 @@ fn plan_legs(
     Ok(legs)
 }
 
-/// Where the leg after `leg` starts.
+/// Solve the two-burn transfer to one waypoint, without its COLA.
+fn solve_leg_to(
+    current: &DepartureState,
+    wp: &Waypoint,
+    tof_s: f64,
+    config: &MissionConfig,
+    propagator: &PropagationModel,
+) -> Result<ManeuverLeg, MissionError> {
+    let target_velocity = ArrivalVelocityStrategy::from(wp).resolve(
+        current, &wp.position_ric_km, tof_s, propagator,
+    )?;
+    solve_leg(
+        current,
+        &wp.position_ric_km,
+        &target_velocity,
+        tof_s,
+        &config.targeting,
+        propagator,
+    )
+}
+
+/// Where the next leg departs from: the state after the arrival burn.
 fn state_after(leg: &ManeuverLeg) -> DepartureState {
     DepartureState {
         roe: leg.post_arrival_roe,
@@ -132,56 +216,17 @@ fn state_after(leg: &ManeuverLeg) -> DepartureState {
     }
 }
 
-/// Plan the two-burn transfer to one waypoint, without its COLA.
-fn plan_leg(
-    current: &DepartureState,
-    wp: &Waypoint,
-    config: &MissionConfig,
-    propagator: &PropagationModel,
-) -> Result<ManeuverLeg, MissionError> {
-    let velocity_strategy = match wp.velocity_ric_km_s {
-        Some(v) => ArrivalVelocityStrategy::Fixed(v),
-        None => ArrivalVelocityStrategy::MinimumNorm,
-    };
-
-    if let Some(tof) = wp.tof_s {
-        // Fixed TOF: resolve the strategy once
-        let target_velocity =
-            velocity_strategy.resolve(current, &wp.position_ric_km, tof, propagator)?;
-        solve_leg(
-            current,
-            &wp.position_ric_km,
-            &target_velocity,
-            tof,
-            &config.targeting,
-            propagator,
-        )
-    } else {
-        // Optimize TOF: strategy is resolved per-TOF inside optimize_tof
-        let (_, leg) = optimize_tof(
-            current,
-            &wp.position_ric_km,
-            &velocity_strategy,
-            &config.targeting,
-            &config.tof,
-            propagator,
-        )?;
-        Ok(leg)
-    }
-}
-
 /// Incrementally replan a waypoint mission from a given index.
 ///
-/// Keeps all legs before `modified_index` unchanged and replans from
-/// `modified_index` onward using `new_waypoints`. This avoids recomputing
-/// expensive legs that haven't changed.
-///
-/// The leg before `modified_index` is planned again if it has a COLA, because the
-/// cheapest rejoin depends on the burn that leaves the waypoint.
+/// Gives the same mission as [`plan_waypoint_mission`], without solving again the
+/// legs that cannot have changed: those before `modified_index` and before the
+/// first waypoint without a TOF. Free TOFs depend on every waypoint, so legs from
+/// there on are planned again. So is a leg with a COLA that would be the last one
+/// kept, because the cheapest rejoin depends on the burn that leaves the waypoint.
 ///
 /// # Arguments
 /// - `existing` — the previously computed mission
-/// - `modified_index` — first waypoint that changed (0-indexed); legs before this are kept
+/// - `modified_index` — first waypoint that changed (0-indexed)
 /// - `new_waypoints` — full new waypoint list (must cover indices `modified_index..`)
 /// - `initial` — the original departure state (used if `modified_index == 0`)
 /// - Other params — same as [`plan_waypoint_mission`]
@@ -206,16 +251,6 @@ pub fn replan_from_waypoint(
     config: &MissionConfig,
     propagator: &PropagationModel,
 ) -> Result<WaypointMission, MissionError> {
-    // Full replan if starting from the beginning
-    if modified_index == 0 {
-        return plan_waypoint_mission(
-            initial,
-            new_waypoints,
-            config,
-            propagator,
-        );
-    }
-
     if modified_index > new_waypoints.len() {
         return Err(MissionError::InvalidReplanIndex {
             index: modified_index,
@@ -230,46 +265,30 @@ pub fn replan_from_waypoint(
         });
     }
 
-    if existing.legs[modified_index - 1].cola.is_some() {
-        return replan_from_waypoint(
-            existing,
-            modified_index - 1,
-            new_waypoints,
-            initial,
+    let first_free =
+        new_waypoints.iter().position(|wp| wp.tof_s.is_none()).unwrap_or(modified_index);
+    let mut legs = existing.legs;
+    legs.truncate(modified_index.min(first_free));
+    while legs.last().is_some_and(|leg| leg.cola.is_some()) {
+        legs.pop();
+    }
+
+    let Some(last_kept) = legs.last() else {
+        return plan_waypoint_mission(initial, new_waypoints, config, propagator);
+    };
+    let remaining = &new_waypoints[legs.len()..];
+    if !remaining.is_empty() {
+        let replanned = plan_legs(
+            &state_after(last_kept),
+            last_kept.arrival_maneuver.dv_ric_km_s,
+            remaining,
+            legs.len(),
             config,
             propagator,
-        );
+        )?;
+        legs.extend(replanned);
     }
-
-    // Take ownership of legs, keep only those before the modified index
-    let mut kept_legs = existing.legs;
-    kept_legs.truncate(modified_index);
-
-    // Remaining waypoints to plan
-    let remaining_waypoints = &new_waypoints[modified_index..];
-
-    if remaining_waypoints.is_empty() {
-        // Trailing waypoints were deleted — return kept legs only
-        return build_mission(kept_legs, config.safety.as_ref(), propagator);
-    }
-
-    // Reconstruct departure state from last kept leg
-    let replan_departure = state_after(&kept_legs[kept_legs.len() - 1]);
-
-    // Plan remaining waypoints
-    let tail = plan_legs(
-        &replan_departure,
-        remaining_waypoints,
-        modified_index,
-        config,
-        propagator,
-    )?;
-
-    // Combine kept legs with newly planned legs
-    let mut all_legs = kept_legs;
-    all_legs.extend(tail);
-
-    build_mission(all_legs, config.safety.as_ref(), propagator)
+    build_mission(legs, config.safety.as_ref(), propagator)
 }
 
 #[cfg(test)]
@@ -279,7 +298,9 @@ mod tests {
     use crate::mission::config::MissionConfig;
     use crate::mission::types::Waypoint;
     use crate::propagation::propagator::PropagationModel;
-    use crate::test_helpers::{iss_like_elements, test_epoch};
+    use crate::test_helpers::{
+        iss_like_elements, koenig_table2_case1, test_drag_config, test_epoch,
+    };
     use crate::types::{DepartureState, QuasiNonsingularROE};
 
     /// Eclipse times of the same path found with different scan points (s). The
@@ -336,7 +357,104 @@ mod tests {
         }
     }
 
-    /// Single waypoint mission.
+    /// What the search may miss against an exhaustive one: it stops at 1 s and
+    /// uses linear burns. Both change the total near a minimum to second order.
+    const TOF_SEARCH_RELATIVE_TOL: f64 = 5e-3;
+
+    fn free_waypoints() -> [Waypoint; 2] {
+        [
+            Waypoint {
+                position_ric_km: Vector3::new(0.3, 3.0, -0.2),
+                velocity_ric_km_s: None,
+                tof_s: None,
+                cola: None,
+            },
+            Waypoint {
+                position_ric_km: Vector3::new(-0.2, 1.0, 0.1),
+                velocity_ric_km_s: Some(Vector3::new(1e-4, 2e-4, 0.0)),
+                tof_s: None,
+                cola: None,
+            },
+        ]
+    }
+
+    /// No pair of TOFs on a grid of solved missions is cheaper than the plan, for
+    /// a circular chief under J2 and an eccentric one with drag.
+    #[test]
+    fn free_tofs_are_as_cheap_as_an_exhaustive_search() {
+        const SAMPLES: u32 = 36;
+        let cases = [
+            (iss_like_elements(), PropagationModel::J2Stm),
+            (koenig_table2_case1(), PropagationModel::J2DragStm { drag: test_drag_config() }),
+        ];
+        let mut config = default_config();
+        config.targeting.trajectory_steps = 1;
+        for (chief, propagator) in cases {
+            let departure = DepartureState { chief, ..zero_departure() };
+            let waypoints = free_waypoints();
+            let plan = plan_waypoint_mission(&departure, &waypoints, &config, &propagator).unwrap();
+
+            let period_s = chief.period().unwrap();
+            let span = config.tof.max_periods - config.tof.min_periods;
+            let tofs_s: Vec<f64> = (0..=SAMPLES)
+                .map(|n| {
+                    period_s * (config.tof.min_periods + span * f64::from(n) / f64::from(SAMPLES))
+                })
+                .collect();
+            let cheapest = tofs_s
+                .iter()
+                .flat_map(|first| tofs_s.iter().map(move |second| [*first, *second]))
+                .filter_map(|tofs_s| {
+                    solve_legs(&departure, &waypoints, &tofs_s, &config, &propagator).ok()
+                })
+                .map(|legs| total_dv_km_s(&mission_burns(&legs)))
+                .fold(f64::INFINITY, f64::min);
+
+            assert!(cheapest.is_finite());
+            assert!(
+                plan.total_dv_km_s <= cheapest * (1.0 + TOF_SEARCH_RELATIVE_TOL),
+                "e = {}: plan {}, exhaustive {cheapest}",
+                chief.e,
+                plan.total_dv_km_s
+            );
+            let allowed_s =
+                config.tof.min_periods * period_s..=config.tof.max_periods * period_s;
+            assert!(plan.legs.iter().all(|leg| allowed_s.contains(&leg.tof_s)));
+        }
+    }
+
+    /// A given TOF is flown as given, next to free ones. A replan gives the plan
+    /// that a new plan would, also where a leg before the change has a free TOF.
+    #[test]
+    fn replan_with_free_tofs_equals_a_new_plan() {
+        let departure = zero_departure();
+        let propagator = PropagationModel::J2Stm;
+        let config = default_config();
+        let given_s = 4321.0;
+        let [first, second] = free_waypoints();
+        for (given, free) in [(0, 1), (1, 0)] {
+            let mut waypoints = vec![first.clone(), second.clone(), first.clone()];
+            waypoints[given].tof_s = Some(given_s);
+            assert!(waypoints[free].tof_s.is_none());
+            let before =
+                plan_waypoint_mission(&departure, &waypoints, &config, &propagator).unwrap();
+            assert!((before.legs[given].tof_s - given_s).abs() <= 0.0);
+
+            waypoints[2].position_ric_km = Vector3::new(0.5, -2.0, 0.3);
+            let replanned = replan_from_waypoint(
+                before, 2, &waypoints, &departure, &config, &propagator,
+            )
+            .unwrap();
+            let planned =
+                plan_waypoint_mission(&departure, &waypoints, &config, &propagator).unwrap();
+            let relative = replanned.total_dv_km_s / planned.total_dv_km_s - 1.0;
+            assert!(relative.abs() < TOF_SEARCH_RELATIVE_TOL, "given {given}: {relative}");
+            for (a, b) in replanned.legs.iter().zip(&planned.legs) {
+                assert!((a.tof_s - b.tof_s).abs() < 2.0 * config.tof.tol_s);
+            }
+        }
+    }
+
     /// A waypoint on the way is one firing: the velocity change between the coast
     /// that arrives and the coast that leaves, read from the planned trajectories.
     #[test]
@@ -1385,6 +1503,42 @@ mod tests {
         // Departure, COLA, rejoin and the three waypoints.
         assert_eq!(mission_burns(&with_cola.legs).len(), 6);
         assert!((with_cola.total_duration_s - plain.total_duration_s).abs() < 1e-9);
+    }
+
+    /// Free TOFs are chosen before COLAs, so a COLA changes none of them.
+    #[test]
+    fn cola_does_not_change_free_tofs() {
+        let waypoints = |cola| {
+            let mut waypoints = fly_by_waypoints(cola);
+            waypoints[2].tof_s = None;
+            waypoints
+        };
+        let plan = |cola| {
+            plan_waypoint_mission(
+                &zero_departure(),
+                &waypoints(cola),
+                &default_config(),
+                &PropagationModel::J2Stm,
+            )
+            .unwrap()
+        };
+        let (without, with_cola) = (plan(None), plan(Some(COLA)));
+        assert!(with_cola.legs[1].cola.is_some());
+        for (a, b) in without.legs.iter().zip(&with_cola.legs) {
+            assert!((a.tof_s - b.tof_s).abs() <= 0.0);
+        }
+        // A replan gives the same plan, with the leg of the COLA solved again
+        let replanned = replan_from_waypoint(
+            with_cola.clone(),
+            2,
+            &waypoints(Some(COLA)),
+            &zero_departure(),
+            &default_config(),
+            &PropagationModel::J2Stm,
+        )
+        .unwrap();
+        assert!(replanned.legs[1].cola.is_some());
+        assert!((replanned.total_dv_km_s - with_cola.total_dv_km_s).abs() < 1e-8);
     }
 
     /// Adding, keeping and removing a COLA while the plan is edited.

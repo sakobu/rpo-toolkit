@@ -115,7 +115,8 @@ pub struct WaypointInput {
     /// interprets as 3-DOF freedom. Use `[0, 0, 0]` for a hold.
     #[serde(default)]
     pub velocity_ric_km_s: Option<[f64; 3]>,
-    /// Time-of-flight hint (seconds). If None, solver optimizes TOF.
+    /// Time of flight (seconds). If `None`, the planner chooses it, together
+    /// with every other free TOF, to minimize the total Δv of the mission.
     #[serde(default)]
     pub tof_s: Option<f64>,
     /// Human-readable label for display.

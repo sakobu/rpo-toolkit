@@ -7,13 +7,13 @@
 use nalgebra::{SMatrix, Vector3};
 
 use crate::elements::gve::apply_maneuver;
-use crate::elements::roe_to_ric::{ric_position_to_roe, roe_to_ric};
+use crate::elements::roe_to_ric::{ric_position_to_roe, ric_to_roe, roe_to_ric};
 use crate::propagation::propagator::{PropagatedState, PropagationModel};
-use crate::types::{DepartureState, QuasiNonsingularROE};
+use crate::types::{DepartureState, MeanElements, QuasiNonsingularROE, RICState};
 
-use super::config::{TargetingConfig, TofOptConfig};
+use super::config::TargetingConfig;
 use super::errors::MissionError;
-use super::types::{Maneuver, ManeuverLeg};
+use super::types::{Maneuver, ManeuverLeg, Waypoint};
 
 /// Step of the central differences over the departure Δv (km/s), 1 cm/s.
 ///
@@ -37,21 +37,9 @@ const JACOBIAN_PINV_TOL: f64 = 1e-10;
 /// the miss distance at that length does not lead to the target.
 const MAX_STEP_HALVINGS: u32 = 20;
 
-/// Golden-section bracket half-width in orbital periods around the best
-/// multi-start TOF.
-///
-/// Set to half the multi-start grid spacing (1 period). This guarantees the
-/// refinement window covers the full interval between two adjacent seeds
-/// without overlap, so any local minimum within ±0.5 periods of the best
-/// seed is reachable by golden-section search.
-const TOF_REFINE_HALF_WINDOW: f64 = 0.5;
-
-/// Golden ratio for golden-section TOF refinement: (√5 − 1) / 2.
-const GOLDEN_RATIO: f64 = 0.618_033_988_749_894_9;
-
 /// Strategy for determining arrival velocity at a waypoint.
 ///
-/// Controls how the targeting solver and TOF optimizer derive the
+/// Controls how the targeting solver and the arrival time search derive the
 /// target velocity for position-only waypoints.
 #[derive(Debug, Clone)]
 pub enum ArrivalVelocityStrategy {
@@ -59,12 +47,39 @@ pub enum ArrivalVelocityStrategy {
     Fixed(Vector3<f64>),
     /// Arrival velocity of the smallest relative orbit through the target.
     ///
-    /// Recomputed per TOF evaluation in the golden-section optimizer, because
-    /// it depends on where the chief is at arrival. See [`ric_position_to_roe`].
+    /// It depends on where the chief is at arrival, so it changes with the TOF. See [`ric_position_to_roe`].
     MinimumNorm,
 }
 
+impl From<&Waypoint> for ArrivalVelocityStrategy {
+    fn from(waypoint: &Waypoint) -> Self {
+        waypoint.velocity_ric_km_s.map_or(Self::MinimumNorm, Self::Fixed)
+    }
+}
+
 impl ArrivalVelocityStrategy {
+    /// ROE of the deputy once it has arrived, for a chief at the arrival time.
+    ///
+    /// # Errors
+    /// Returns `MissionError::Ric` if the position has no minimum-norm ROE, or
+    /// `MissionError::Conversion` if the state is not a bound orbit.
+    pub(super) fn target_roe(
+        &self,
+        position_ric_km: &Vector3<f64>,
+        chief: &MeanElements,
+    ) -> Result<QuasiNonsingularROE, MissionError> {
+        Ok(match self {
+            Self::Fixed(velocity_ric_km_s) => ric_to_roe(
+                &RICState {
+                    position_ric_km: *position_ric_km,
+                    velocity_ric_km_s: *velocity_ric_km_s,
+                },
+                chief,
+            )?,
+            Self::MinimumNorm => ric_position_to_roe(position_ric_km, chief)?,
+        })
+    }
+
     /// Resolve this strategy to a concrete velocity vector.
     ///
     /// For [`Fixed`](Self::Fixed), returns the stored velocity.
@@ -172,7 +187,7 @@ fn position_jacobian(
 /// Where the arrival position does not respond to some Δv direction, as for
 /// radial and cross-track offsets after a whole number of orbits, the
 /// pseudo-inverse leaves that direction alone.
-fn newton_step(
+pub(super) fn newton_step(
     jacobian: &SMatrix<f64, 3, 3>,
     position_error_km: &Vector3<f64>,
 ) -> Result<Vector3<f64>, MissionError> {
@@ -335,24 +350,6 @@ pub fn solve_leg(
     build_leg(departure, &solution, tof_s, config, propagator)
 }
 
-/// Cost-only variant: returns only the total Δv (km/s) without building
-/// a full `ManeuverLeg`. Skips `build_leg` entirely — no trajectory,
-/// epoch arithmetic, or ROE post-processing.
-///
-/// Used by [`optimize_tof`], where only `total_dv` is needed.
-fn solve_leg_cost_only(
-    departure: &DepartureState,
-    target_position: &Vector3<f64>,
-    target_velocity: &Vector3<f64>,
-    tof_s: f64,
-    config: &TargetingConfig,
-    propagator: &PropagationModel,
-) -> Result<f64, MissionError> {
-    let burns =
-        solve_leg_burns(departure, target_position, target_velocity, tof_s, config, propagator)?;
-    Ok(burns.departure_dv_ric_km_s.norm() + burns.arrival_dv_ric_km_s.norm())
-}
-
 /// The two burns of a transfer, without the rest of a [`ManeuverLeg`].
 pub(super) struct LegBurns {
     /// Burn at the start (km/s, RIC).
@@ -432,130 +429,6 @@ fn build_leg(
     })
 }
 
-/// Optimize the time of flight for a transfer leg using golden section search.
-///
-/// Searches over `[min_periods, max_periods]` orbital periods with multi-start.
-///
-/// # Invariants
-/// - `departure.chief.a_km > 0` and `0 <= departure.chief.e < 1`
-/// - `tof_config.min_periods > 0` and `tof_config.max_periods > tof_config.min_periods`
-/// - `tof_config.num_starts > 0`
-///
-/// # Arguments
-/// * `departure` — Departure ROE state, chief elements, and epoch
-/// * `target_position` — Target RIC position (km)
-/// * `velocity_strategy` — Arrival velocity strategy (fixed or minimum-norm)
-/// * `targeting_config` — Targeting solver configuration
-/// * `tof_config` — TOF optimization bounds and search configuration
-/// * `propagator` — Propagation model (J2 or J2+Drag)
-///
-/// # Errors
-/// Returns `MissionError::TofOptimizationFailure` if no valid TOF is found.
-pub fn optimize_tof(
-    departure: &DepartureState,
-    target_position: &Vector3<f64>,
-    velocity_strategy: &ArrivalVelocityStrategy,
-    targeting_config: &TargetingConfig,
-    tof_config: &TofOptConfig,
-    propagator: &PropagationModel,
-) -> Result<(f64, ManeuverLeg), MissionError> {
-    let period = departure.chief.period()?;
-    let tof_min = tof_config.min_periods * period;
-    let tof_max = tof_config.max_periods * period;
-    let num_starts = f64::from(tof_config.num_starts);
-
-    // Resolve velocity strategy with zero-velocity fallback for degenerate orbits.
-    // The final solve at the optimal TOF uses `?` and will propagate any errors.
-    let resolve_or_zero = |tof: f64| -> Vector3<f64> {
-        velocity_strategy
-            .resolve(departure, target_position, tof, propagator)
-            .unwrap_or_else(|_| Vector3::zeros())
-    };
-
-    // Multi-start: evaluate at equally spaced TOFs
-    let mut best_tof = None;
-    let mut best_dv = f64::INFINITY;
-
-    for k in 0..tof_config.num_starts {
-        let frac = (f64::from(k) + 0.5) / num_starts;
-        let tof = tof_min + frac * (tof_max - tof_min);
-
-        let target_vel = resolve_or_zero(tof);
-        if let Ok(dv) = solve_leg_cost_only(
-            departure,
-            target_position,
-            &target_vel,
-            tof,
-            targeting_config,
-            propagator,
-        ) && dv < best_dv
-        {
-            best_dv = dv;
-            best_tof = Some(tof);
-        }
-    }
-
-    let center_tof = best_tof.ok_or(MissionError::TofOptimizationFailure {
-        min_tof: tof_min,
-        max_tof: tof_max,
-        num_starts: tof_config.num_starts,
-    })?;
-
-    // Golden section search around best TOF
-    let golden = GOLDEN_RATIO;
-    let mut lo = (center_tof - TOF_REFINE_HALF_WINDOW * period).max(tof_min);
-    let mut hi = (center_tof + TOF_REFINE_HALF_WINDOW * period).min(tof_max);
-
-    let eval = |tof: f64| -> f64 {
-        let target_vel = resolve_or_zero(tof);
-        solve_leg_cost_only(
-            departure,
-            target_position,
-            &target_vel,
-            tof,
-            targeting_config,
-            propagator,
-        )
-        .unwrap_or(f64::INFINITY)
-    };
-
-    let mut c = hi - golden * (hi - lo);
-    let mut d = lo + golden * (hi - lo);
-    let mut f_c = eval(c);
-    let mut f_d = eval(d);
-
-    while (hi - lo) > tof_config.tol_s {
-        if f_c < f_d {
-            hi = d;
-            d = c;
-            f_d = f_c;
-            c = hi - golden * (hi - lo);
-            f_c = eval(c);
-        } else {
-            lo = c;
-            c = d;
-            f_c = f_d;
-            d = lo + golden * (hi - lo);
-            f_d = eval(d);
-        }
-    }
-
-    let optimal_tof = lo.midpoint(hi);
-    let target_vel = velocity_strategy.resolve(
-        departure, target_position, optimal_tof, propagator,
-    )?;
-    let leg = solve_leg(
-        departure,
-        target_position,
-        &target_vel,
-        optimal_tof,
-        targeting_config,
-        propagator,
-    )?;
-
-    Ok((optimal_tof, leg))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -587,10 +460,6 @@ mod tests {
     /// Exact-match tolerance for strategy resolution that returns its stored value.
     /// No computation involved — limited only by f64 representation noise.
     const STRATEGY_IDENTITY_TOL: f64 = 1e-15;
-
-    /// Optimality margin for TOF search: 1% slack accounts for golden-section
-    /// discretization (bracket half-width = 0.5 periods, ~20 evaluations).
-    const TOF_OPT_MARGIN_FACTOR: f64 = 1.01;
 
     /// Largest distance between a planned and a numerically flown leg (km).
     /// The cause is the first-order mean to osculating transformation, which
@@ -835,79 +704,6 @@ mod tests {
         );
     }
 
-    /// TOF optimization: optimal TOF should have lower Δv than endpoints.
-    #[test]
-    fn tof_opt_lower_than_endpoints() {
-        let chief = iss_like_elements();
-        let epoch = test_epoch();
-        let propagator = PropagationModel::J2Stm;
-        let config = TargetingConfig::default();
-        let tof_config = TofOptConfig::default();
-        let period = std::f64::consts::TAU / chief.mean_motion().unwrap();
-        let departure = DepartureState { roe: zero_roe(), chief, epoch };
-
-        let target_pos = Vector3::new(0.0, 5.0, 0.0);
-        let target_vel = Vector3::zeros();
-
-        let strategy = ArrivalVelocityStrategy::Fixed(target_vel);
-        let (opt_tof, opt_leg) = optimize_tof(
-            &departure, &target_pos, &strategy, &config, &tof_config, &propagator,
-        )
-        .expect("TOF optimization should succeed");
-
-        // Check endpoints
-        if let Ok(ref leg_min) = solve_leg(
-            &departure, &target_pos, &target_vel,
-            tof_config.min_periods * period, &config, &propagator,
-        ) {
-            assert!(
-                opt_leg.total_dv_km_s <= leg_min.total_dv_km_s * TOF_OPT_MARGIN_FACTOR,
-                "Optimal Δv ({}) should be ≤ min-period Δv ({})",
-                opt_leg.total_dv_km_s,
-                leg_min.total_dv_km_s,
-            );
-        }
-        if let Ok(ref leg_max) = solve_leg(
-            &departure, &target_pos, &target_vel,
-            tof_config.max_periods * period, &config, &propagator,
-        ) {
-            assert!(
-                opt_leg.total_dv_km_s <= leg_max.total_dv_km_s * TOF_OPT_MARGIN_FACTOR,
-                "Optimal Δv ({}) should be ≤ max-period Δv ({})",
-                opt_leg.total_dv_km_s,
-                leg_max.total_dv_km_s,
-            );
-        }
-
-        assert!(opt_tof > 0.0, "Optimal TOF should be positive");
-    }
-
-    /// Simple geometry: optimal TOF near 1 period for coplanar V-bar transfer.
-    #[test]
-    fn tof_opt_near_one_period() {
-        let chief = iss_like_elements();
-        let epoch = test_epoch();
-        let propagator = PropagationModel::J2Stm;
-        let config = TargetingConfig::default();
-        let tof_config = TofOptConfig::default();
-        let period = std::f64::consts::TAU / chief.mean_motion().unwrap();
-        let departure = DepartureState { roe: zero_roe(), chief, epoch };
-
-        let target_pos = Vector3::new(0.0, 5.0, 0.0);
-        let target_vel = Vector3::zeros();
-
-        let strategy = ArrivalVelocityStrategy::Fixed(target_vel);
-        let (opt_tof, _) = optimize_tof(
-            &departure, &target_pos, &strategy, &config, &tof_config, &propagator,
-        )
-        .expect("TOF optimization should succeed");
-
-        assert!(
-            opt_tof > 0.3 * period && opt_tof < 3.5 * period,
-            "Optimal TOF ({opt_tof:.0} s) should be in search range"
-        );
-    }
-
     /// `TargetingConvergence`: `max_iterations=1` with a large target should not converge.
     #[test]
     fn targeting_convergence_failure() {
@@ -998,38 +794,6 @@ mod tests {
             &departure, &Vector3::zeros(), tof_s, &propagator,
         ).unwrap();
         assert!((resolved - v).norm() < STRATEGY_IDENTITY_TOL);
-    }
-
-    /// `MinimumNorm` TOF optimization produces Δv ≤ zero-velocity baseline.
-    #[test]
-    fn optimize_tof_minimum_norm_cheaper_than_zero_velocity() {
-        let departure = DepartureState {
-            roe: QuasiNonsingularROE::default(),
-            chief: iss_like_elements(),
-            epoch: Epoch::from_gregorian_utc(2024, 1, 1, 0, 0, 0, 0),
-        };
-        let target_position = Vector3::new(0.5, 2.0, 0.3);
-        let config = TargetingConfig::default();
-        let tof_config = TofOptConfig::default();
-        let propagator = PropagationModel::J2Stm;
-
-        let (_, leg_zero) = optimize_tof(
-            &departure, &target_position,
-            &ArrivalVelocityStrategy::Fixed(Vector3::zeros()),
-            &config, &tof_config, &propagator,
-        ).unwrap();
-
-        let (_, leg_minnorm) = optimize_tof(
-            &departure, &target_position,
-            &ArrivalVelocityStrategy::MinimumNorm,
-            &config, &tof_config, &propagator,
-        ).unwrap();
-
-        assert!(
-            leg_minnorm.total_dv_km_s <= leg_zero.total_dv_km_s + MINIMUM_NORM_SIGNAL_FLOOR,
-            "minimum-norm ({:.6} km/s) should be <= zero-velocity ({:.6} km/s)",
-            leg_minnorm.total_dv_km_s, leg_zero.total_dv_km_s,
-        );
     }
 
     /// `MinimumNorm` strategy resolves to a nonzero velocity for offset target.

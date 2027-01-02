@@ -22,7 +22,7 @@ use nalgebra::{SMatrix, SVector, Vector3};
 use crate::elements::eci_ric_dcm::ric_to_eci_dv;
 use crate::elements::keplerian_conversions::ConversionError;
 use crate::elements::mean_osculating::state_to_mean;
-use crate::elements::roe_to_ric::states_from_roe;
+use crate::elements::roe_to_ric::{states_from_roe, SpacecraftPair};
 use crate::elements::roe::compute_roe;
 use crate::types::{MeanElements, QuasiNonsingularROE, StateVector};
 
@@ -54,7 +54,15 @@ pub fn apply_maneuver(
     dv_ric_km_s: &Vector3<f64>,
     chief: &MeanElements,
 ) -> Result<QuasiNonsingularROE, ConversionError> {
-    let before = states_from_roe(roe, chief)?;
+    roe_after_burn(&states_from_roe(roe, chief)?, dv_ric_km_s, chief)
+}
+
+/// [`apply_maneuver`] for states that are already known.
+fn roe_after_burn(
+    before: &SpacecraftPair,
+    dv_ric_km_s: &Vector3<f64>,
+    chief: &MeanElements,
+) -> Result<QuasiNonsingularROE, ConversionError> {
     let after = StateVector {
         velocity_eci_km_s: before.deputy.velocity_eci_km_s
             + ric_to_eci_dv(dv_ric_km_s, &before.chief)?,
@@ -78,12 +86,13 @@ pub fn maneuver_jacobian(
     dv_ric_km_s: &Vector3<f64>,
     chief: &MeanElements,
 ) -> Result<SMatrix<f64, 6, 3>, ConversionError> {
+    let before = states_from_roe(roe, chief)?;
     let mut jacobian = SMatrix::<f64, 6, 3>::zeros();
     for j in 0..3 {
         let mut step = Vector3::zeros();
         step[j] = DV_DIFFERENCE_STEP_KM_S;
-        let above = apply_maneuver(roe, &(dv_ric_km_s + step), chief)?;
-        let below = apply_maneuver(roe, &(dv_ric_km_s - step), chief)?;
+        let above = roe_after_burn(&before, &(dv_ric_km_s + step), chief)?;
+        let below = roe_after_burn(&before, &(dv_ric_km_s - step), chief)?;
         let column: SVector<f64, 6> =
             (above.to_vector() - below.to_vector()) / (2.0 * DV_DIFFERENCE_STEP_KM_S);
         jacobian.set_column(j, &column);

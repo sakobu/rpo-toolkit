@@ -142,7 +142,7 @@ mod tests {
             "dv_cap_km_s": 1.0, "trajectory_steps": 200,
         });
         input["config"]["tof"] = json!({
-            "min_periods": 0.5, "max_periods": 3.0, "num_starts": 5, "tol_s": 1.0,
+            "min_periods": 0.5, "max_periods": 3.0, "steps_per_period": 24, "num_candidates": 40, "tol_s": 1.0,
         });
         input["lambert_config"] = json!({ "direction": "auto", "revolutions": 0 });
         let rates = json!({

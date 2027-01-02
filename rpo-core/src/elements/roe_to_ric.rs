@@ -77,18 +77,39 @@ pub(crate) struct SpacecraftPair {
     pub deputy: StateVector,
 }
 
+/// Epoch at which [`states_from_roe`] gives its states.
+///
+/// The epoch only sets how the equator of date is tilted, which turns both states
+/// alike and cancels in the relative state. At J2000 there is no tilt.
+fn untilted_epoch() -> Epoch {
+    Epoch::from_jde_utc(JD_J2000)
+}
+
+/// ECI state of the chief alone, as in [`states_from_roe`].
+fn chief_state(chief: &MeanElements) -> Result<StateVector, ConversionError> {
+    chief.validate()?;
+    mean_to_state(chief, untilted_epoch())
+}
+
+/// ECI state of the deputy alone, as in [`states_from_roe`].
+///
+/// # Invariants
+/// - `chief` has passed [`MeanElements::validate`]
+fn deputy_state(
+    roe: &QuasiNonsingularROE,
+    chief: &MeanElements,
+) -> Result<StateVector, ConversionError> {
+    mean_to_state(&deputy_from_roe(chief, roe)?, untilted_epoch())
+}
+
 /// ECI states of the chief and of the deputy with the given ROE.
 pub(crate) fn states_from_roe(
     roe: &QuasiNonsingularROE,
     chief: &MeanElements,
 ) -> Result<SpacecraftPair, ConversionError> {
-    // The epoch only sets how the equator of date is tilted, which turns both
-    // states alike and cancels in the relative state. At J2000 there is no tilt.
-    let epoch = Epoch::from_jde_utc(JD_J2000);
-    chief.validate()?;
     Ok(SpacecraftPair {
-        chief: mean_to_state(chief, epoch)?,
-        deputy: mean_to_state(&deputy_from_roe(chief, roe)?, epoch)?,
+        chief: chief_state(chief)?,
+        deputy: deputy_state(roe, chief)?,
     })
 }
 
@@ -129,7 +150,7 @@ pub fn ric_to_roe(
     ric: &RICState,
     chief: &MeanElements,
 ) -> Result<QuasiNonsingularROE, ConversionError> {
-    let chief_state = states_from_roe(&QuasiNonsingularROE::default(), chief)?.chief;
+    let chief_state = chief_state(chief)?;
     let deputy = state_to_mean(&ric_to_eci_state(&chief_state, ric)?)?;
     compute_roe(chief, &deputy)
 }
@@ -148,12 +169,17 @@ pub fn roe_to_ric_jacobian(
     chief: &MeanElements,
 ) -> Result<SMatrix<f64, 6, 6>, ConversionError> {
     let center = roe.to_vector();
+    let chief_state = chief_state(chief)?;
+    let ric_at = |roe: SVector<f64, 6>| -> Result<RICState, ConversionError> {
+        let deputy = deputy_state(&QuasiNonsingularROE::from_vector(&roe), chief)?;
+        Ok(eci_to_ric_relative(&chief_state, &deputy)?)
+    };
     let mut jacobian = SMatrix::<f64, 6, 6>::zeros();
     for j in 0..6 {
         let mut step = SVector::<f64, 6>::zeros();
         step[j] = ROE_DIFFERENCE_STEP;
-        let above = roe_to_ric(&QuasiNonsingularROE::from_vector(&(center + step)), chief)?;
-        let below = roe_to_ric(&QuasiNonsingularROE::from_vector(&(center - step)), chief)?;
+        let above = ric_at(center + step)?;
+        let below = ric_at(center - step)?;
         let position = (above.position_ric_km - below.position_ric_km) / (2.0 * ROE_DIFFERENCE_STEP);
         let velocity =
             (above.velocity_ric_km_s - below.velocity_ric_km_s) / (2.0 * ROE_DIFFERENCE_STEP);

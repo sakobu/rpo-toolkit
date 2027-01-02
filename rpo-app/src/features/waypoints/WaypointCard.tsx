@@ -39,6 +39,8 @@ type WaypointCardProps = {
   leg: ManeuverLeg | null;
   // What is fired at the waypoint. `null` until the plan is solved.
   burn: StopBurn | null;
+  // The auto TOF before an edit elsewhere changed it. `null` if none did.
+  tofBeforeS: number | null;
   // `null` when formation safety is not set.
   requirements: SafetyRequirements | null;
   propagator: PropagatorChoice;
@@ -68,6 +70,7 @@ export function WaypointCard({
   locked,
   leg,
   burn,
+  tofBeforeS,
   requirements,
   propagator,
   onToggle,
@@ -101,6 +104,11 @@ export function WaypointCard({
           <span className="font-mono text-xs text-text">{`Δv ${formatDvKmS(burn.dvKmS)}`}</span>
         ) : null}
       </button>
+      {leg && tofBeforeS !== null ? (
+        <p className="px-2.5 pb-2 text-xs text-accent">
+          {`Auto TOF is now ${formatDurationShort(toWholeMinutes(leg.tof_s))}, was ${formatDurationShort(toWholeMinutes(tofBeforeS))}`}
+        </p>
+      ) : null}
       {expanded ? (
         <fieldset disabled={locked} className="flex min-w-0 flex-col gap-2 px-2.5 pb-2.5">
           <div className="grid grid-cols-3 gap-1.5">
