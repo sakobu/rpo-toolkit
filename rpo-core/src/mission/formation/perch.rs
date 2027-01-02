@@ -8,7 +8,7 @@
 //! # References
 //!
 //! - D'Amico Eq. 2.23: `d_min = a * min(|de|, |di|)` for parallel e/i
-//! - D'Amico Eq. 2.32: nominal safe formation configuration
+//! - D'Amico Eq. 2.32: safe formation configuration
 
 use crate::elements::roe_to_ric::roe_to_ric;
 use crate::mission::errors::MissionError;
@@ -20,7 +20,7 @@ use crate::types::{MeanElements, QuasiNonsingularROE};
 use super::passive_coast::{Candidate, PassiveCoast, SizedFormation};
 use super::waypoint::{nearest_alignment, safe_orbit_at_position};
 use super::{
-    AppliedEiAlignment, EiAlignment, FormationDesignError, SafePerch, SafetyRequirements,
+    AppliedEiAlignment, EiAlignment, FormationDesignError, PassivelySafePerch, SafetyRequirements,
 };
 
 /// Perch that holds a radial/cross-track separation over a coast without burns.
@@ -29,12 +29,12 @@ use super::{
 ///
 /// # Algorithm
 ///
-/// - **V-bar / R-bar**: the nominal configuration of D'Amico Eq. 2.32 at
+/// - **V-bar / R-bar**: the safe configuration of D'Amico Eq. 2.32 at
 ///   mid-coast, with the semi-major axis offset of the perch. Its phase keeps the
 ///   secular J2 motion of the i-vector at zero. The along-track offset at the
 ///   start stays that of the perch.
 /// - **Custom**: the smallest safe orbit through the position of the perch, see
-///   [`enrich_waypoint`](super::waypoint::enrich_waypoint).
+///   [`design_passively_safe_arrival`](super::waypoint::design_passively_safe_arrival).
 ///
 /// # Invariants
 ///
@@ -59,29 +59,29 @@ use super::{
 ///
 /// # References
 ///
-/// - D'Amico Eqs. 2.21 to 2.23 (separation), Eq. 2.32 (nominal configuration)
-#[must_use = "enrichment result should be inspected"]
-pub fn enrich_perch(
+/// - D'Amico Eqs. 2.21 to 2.23 (separation), Eq. 2.32 (safe configuration)
+#[must_use = "perch design should be inspected"]
+pub fn design_passively_safe_perch(
     perch: &PerchGeometry,
     chief_mean: &MeanElements,
     requirements: &SafetyRequirements,
     propagator: &PropagationModel,
-) -> Result<SafePerch, FormationDesignError> {
+) -> Result<PassivelySafePerch, FormationDesignError> {
     let coast = PassiveCoast::new(chief_mean, propagator, requirements.coast_s)?;
-    let baseline = perch_to_roe(perch, chief_mean).map_err(|e| map_mission_error(e, chief_mean))?;
-    let baseline_held_km = coast.min_separation_km(&baseline)?;
-    let (enriched, alignment) = if baseline_held_km >= requirements.min_separation_km {
-        let unchanged = SizedFormation { roe: baseline, min_separation_km: baseline_held_km };
-        (unchanged, nearest_alignment(&baseline))
+    let nominal = perch_to_roe(perch, chief_mean).map_err(|e| map_mission_error(e, chief_mean))?;
+    let nominal_held_km = coast.min_separation_km(&nominal)?;
+    let (safe, alignment) = if nominal_held_km >= requirements.min_separation_km {
+        let unchanged = SizedFormation { roe: nominal, min_separation_km: nominal_held_km };
+        (unchanged, nearest_alignment(&nominal))
     } else {
         match perch {
             PerchGeometry::VBar { .. } | PerchGeometry::RBar { .. } => {
-                nominal_formation(&baseline, chief_mean, requirements, &coast)?
+                safe_configuration(&nominal, chief_mean, requirements, &coast)?
             }
             PerchGeometry::Custom(_) => {
-                let position_ric_km = roe_to_ric(&baseline, chief_mean)?.position_ric_km;
+                let position_ric_km = roe_to_ric(&nominal, chief_mean)?.position_ric_km;
                 safe_orbit_at_position(
-                    &baseline,
+                    &nominal,
                     &position_ric_km,
                     chief_mean,
                     requirements,
@@ -90,12 +90,12 @@ pub fn enrich_perch(
             }
         }
     };
-    Ok(SafePerch {
-        baseline_roe: baseline,
-        roe: enriched.roe,
-        de_magnitude_km: chief_mean.a_km * enriched.roe.de_magnitude(),
-        di_magnitude_km: chief_mean.a_km * enriched.roe.di_magnitude(),
-        min_rc_separation_km: enriched.min_separation_km,
+    Ok(PassivelySafePerch {
+        nominal_roe: nominal,
+        roe: safe.roe,
+        de_magnitude_km: chief_mean.a_km * safe.roe.de_magnitude(),
+        di_magnitude_km: chief_mean.a_km * safe.roe.di_magnitude(),
+        min_rc_separation_km: safe.min_separation_km,
         alignment,
     })
 }
@@ -103,8 +103,8 @@ pub fn enrich_perch(
 /// D'Amico Eq. 2.32 at mid-coast, around the offsets of a V-bar or R-bar perch.
 ///
 /// `Auto` gives parallel vectors: the perch has none to compare with.
-fn nominal_formation(
-    baseline: &QuasiNonsingularROE,
+fn safe_configuration(
+    nominal: &QuasiNonsingularROE,
     chief_mean: &MeanElements,
     requirements: &SafetyRequirements,
     coast: &PassiveCoast<'_>,
@@ -113,12 +113,12 @@ fn nominal_formation(
         EiAlignment::Auto | EiAlignment::Parallel => (AppliedEiAlignment::Parallel, 1.0),
         EiAlignment::AntiParallel => (AppliedEiAlignment::AntiParallel, -1.0),
     };
-    let formation = coast.size_for(baseline, requirements.min_separation_km, |size_km| {
+    let formation = coast.size_for(nominal, requirements.min_separation_km, |size_km| {
         let size = size_km / chief_mean.a_km;
-        let mid = QuasiNonsingularROE { dey: size, diy: sign * size, ..*baseline };
+        let mid = QuasiNonsingularROE { dey: size, diy: sign * size, ..*nominal };
         let start = coast.start_for_mid_coast(&mid)?;
         // The motion of the other elements does not depend on the longitude.
-        let roe = QuasiNonsingularROE { dlambda: baseline.dlambda, ..start };
+        let roe = QuasiNonsingularROE { dlambda: nominal.dlambda, ..start };
         Ok(Candidate { roe, at_limit: false })
     })?;
     Ok((formation, alignment))
@@ -170,7 +170,7 @@ mod tests {
     }
 
     /// The reported separation is the smallest over a fine scan of the coast.
-    fn assert_holds(perch: &SafePerch, chief: &MeanElements, model: &PropagationModel, km: f64) {
+    fn assert_holds(perch: &PassivelySafePerch, chief: &MeanElements, model: &PropagationModel, km: f64) {
         const SCAN_STEPS: u32 = 5_000;
         let scanned = (0..=SCAN_STEPS)
             .map(|k| {
@@ -190,20 +190,20 @@ mod tests {
                 for model in [PropagationModel::J2Stm, drag_model()] {
                     let perch = PerchGeometry::VBar { along_track_km: 5.0 };
                     let safe =
-                        enrich_perch(&perch, &chief, &requirements(0.2, alignment), &model)
+                        design_passively_safe_perch(&perch, &chief, &requirements(0.2, alignment), &model)
                             .unwrap();
                     assert_holds(&safe, &chief, &model, 0.2);
                     // Just large enough, not more.
                     assert!(safe.min_rc_separation_km < 0.2 + SIZING_TOL_KM);
                     assert_eq!(EiAlignment::from(safe.alignment), alignment);
-                    let offset = safe.roe.dlambda - safe.baseline_roe.dlambda;
+                    let offset = safe.roe.dlambda - safe.nominal_roe.dlambda;
                     assert!(offset.abs() < ROE_TOL, "along-track offset moved by {offset}");
                 }
             }
         }
     }
 
-    /// With drag the deputy starts above its nominal height by half of what it
+    /// With drag the deputy starts above the height of the perch by half of what it
     /// loses, and the ellipse is larger by about as much. J2 and drag take their
     /// share at different phases, so together they need less than their sum.
     #[test]
@@ -211,8 +211,8 @@ mod tests {
         let chief = iss_like_elements();
         let perch = PerchGeometry::VBar { along_track_km: 5.0 };
         let requirements = requirements(0.2, EiAlignment::Parallel);
-        let j2 = enrich_perch(&perch, &chief, &requirements, &PropagationModel::J2Stm).unwrap();
-        let drag = enrich_perch(&perch, &chief, &requirements, &drag_model()).unwrap();
+        let j2 = design_passively_safe_perch(&perch, &chief, &requirements, &PropagationModel::J2Stm).unwrap();
+        let drag = design_passively_safe_perch(&perch, &chief, &requirements, &drag_model()).unwrap();
         let half_loss_km =
             -0.5 * test_drag_config().mean.da_dot * DEFAULT_COAST_S * chief.a_km;
         // The harmonics add a few percent, which repeat every revolution.
@@ -236,9 +236,9 @@ mod tests {
         for (radial_km, changes) in [(0.5, false), (-0.5, false), (0.05, true), (-0.1, true)] {
             let perch = PerchGeometry::RBar { radial_km };
             let model = PropagationModel::J2Stm;
-            let safe = enrich_perch(&perch, &chief, &requirements, &model).unwrap();
+            let safe = design_passively_safe_perch(&perch, &chief, &requirements, &model).unwrap();
             assert_holds(&safe, &chief, &model, 0.15);
-            assert!((safe.roe.da - safe.baseline_roe.da).abs() < ROE_TOL);
+            assert!((safe.roe.da - safe.nominal_roe.da).abs() < ROE_TOL);
             assert_eq!(safe.de_magnitude_km > 0.0, changes, "{radial_km} km");
         }
     }
@@ -254,7 +254,7 @@ mod tests {
             diy: 4.42e-5,
             ..Default::default()
         };
-        let safe = enrich_perch(
+        let safe = design_passively_safe_perch(
             &PerchGeometry::Custom(custom),
             &chief,
             &requirements(0.1, EiAlignment::Auto),
@@ -278,7 +278,7 @@ mod tests {
             ..Default::default()
         };
         let model = PropagationModel::J2Stm;
-        let safe = enrich_perch(
+        let safe = design_passively_safe_perch(
             &PerchGeometry::Custom(custom),
             &chief,
             &requirements(0.1, EiAlignment::Auto),
@@ -304,7 +304,7 @@ mod tests {
                 coast_s: 0.0,
                 alignment: EiAlignment::Parallel,
             };
-            enrich_perch(&perch, &chief, &requirements, &PropagationModel::J2Stm)
+            design_passively_safe_perch(&perch, &chief, &requirements, &PropagationModel::J2Stm)
         };
         assert!(at(cap_km - 1e-3).is_ok());
         match at(cap_km + 1e-3) {
@@ -326,7 +326,7 @@ mod tests {
             alignment: EiAlignment::Parallel,
         };
         let perch = PerchGeometry::VBar { along_track_km: 5.0 };
-        let result = enrich_perch(&perch, &chief, &requirements, &PropagationModel::J2Stm);
+        let result = design_passively_safe_perch(&perch, &chief, &requirements, &PropagationModel::J2Stm);
         assert!(
             matches!(
                 result,

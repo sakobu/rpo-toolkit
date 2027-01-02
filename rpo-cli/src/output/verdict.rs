@@ -152,7 +152,7 @@ pub fn determine_verdict(
     config: &SafetyConfig,
     validation: Option<&rpo_core::mission::ValidationReport>,
 ) -> VerdictResult {
-    let enrichment_active = output.starts_at_enriched_perch();
+    let passively_safe_perch = output.starts_at_passively_safe_perch();
 
     let mut verdict = if let Some(report) = validation {
         let assessment = assess_safety(&report.numerical_safety, config);
@@ -161,7 +161,7 @@ pub fn determine_verdict(
                 Verdict::Feasible,
                 Cow::Borrowed("safety margins satisfied, Nyx full-physics"),
             )
-        } else if enrichment_active && assessment.distance_3d_pass {
+        } else if passively_safe_perch && assessment.distance_3d_pass {
             VerdictResult::new(
                 Verdict::OperationallyFeasible,
                 Cow::Borrowed(
@@ -181,7 +181,7 @@ pub fn determine_verdict(
                 Verdict::Feasible,
                 Cow::Borrowed("analytical safety margins satisfied"),
             )
-        } else if enrichment_active && assessment.distance_3d_pass {
+        } else if passively_safe_perch && assessment.distance_3d_pass {
             VerdictResult::new(
                 Verdict::OperationallyFeasible,
                 Cow::Borrowed(
@@ -683,9 +683,9 @@ mod tests {
     use super::*;
     use nalgebra::Vector3;
     use rpo_core::mission::{
-        AppliedEiAlignment, EiAlignment, EnrichmentSuggestion, FormationDesignReport,
+        AppliedEiAlignment, EiAlignment, PerchDesign, FormationDesignReport,
         FreeDriftAnalysis, MonteCarloConfig, MonteCarloMode, MonteCarloReport, OperationalSafety,
-        PassiveSafety, PercentileStats, SafePerch, SafetyConfig, SafetyMetrics,
+        PassiveSafety, PercentileStats, PassivelySafePerch, SafetyConfig, SafetyMetrics,
         SafetyRequirements, WaypointMission,
     };
     use rpo_core::mission::formation::DEFAULT_COAST_S;
@@ -954,11 +954,11 @@ mod tests {
         }
     }
 
-    /// Minimal `PipelineOutput` with enrichment active and numerical safety
+    /// Minimal `PipelineOutput` with a passively safe perch and numerical safety
     /// passing under 3D distance but failing under e/i separation — the
     /// configuration that triggers the `OperationallyFeasible` branch in
     /// `determine_verdict`.
-    fn pipeline_output_passing_3d_with_enrichment() -> PipelineOutput {
+    fn pipeline_output_passing_3d_with_passive_safety() -> PipelineOutput {
         use rpo_core::mission::MissionPhase;
         use rpo_core::types::MeanElements;
 
@@ -978,16 +978,16 @@ mod tests {
             total_duration_s: 0.0,
             // 3D distance passes (1 km > 0.050 threshold), e/i fails
             // (0.001 km < 0.100 threshold). Triggers OperationallyFeasible
-            // when enrichment is active.
+            // when the perch is passively safe.
             safety: Some(safety_metrics_with(1.0, 0.001)),
             covariance: None,
             eclipse: None,
         };
 
         let formation_design = FormationDesignReport {
-            perch: EnrichmentSuggestion::Enriched {
-                safe_perch: SafePerch {
-                    baseline_roe: placeholder_roe,
+            perch: PerchDesign::PassivelySafe {
+                safe_perch: PassivelySafePerch {
+                    nominal_roe: placeholder_roe,
                     roe: placeholder_roe,
                     de_magnitude_km: 0.0,
                     di_magnitude_km: 0.0,
@@ -1049,7 +1049,7 @@ mod tests {
 
     #[test]
     fn determine_verdict_is_caution_when_a_safety_check_failed() {
-        let mut output = pipeline_output_passing_3d_with_enrichment();
+        let mut output = pipeline_output_passing_3d_with_passive_safety();
         let config = SafetyConfig {
             min_distance_3d_km: 0.050,
             min_ei_separation_km: 0.100,
@@ -1071,30 +1071,30 @@ mod tests {
         );
     }
 
-    /// Without an enriched perch there is no designed separation that would make
+    /// Without a passively safe perch there is no designed separation that would make
     /// a low e/i acceptable, even if the safety requirements ask for one.
     #[test]
     fn determine_verdict_is_caution_for_low_ei_from_a_proximity_start() {
-        let mut output = pipeline_output_passing_3d_with_enrichment();
+        let mut output = pipeline_output_passing_3d_with_passive_safety();
         let config = SafetyConfig {
             min_distance_3d_km: 0.050,
             min_ei_separation_km: 0.100,
         };
-        let enriched = determine_verdict(&output, &config, None);
-        assert_eq!(enriched.verdict, Verdict::OperationallyFeasible);
+        let safe_start = determine_verdict(&output, &config, None);
+        assert_eq!(safe_start.verdict, Verdict::OperationallyFeasible);
 
-        output.formation_design.as_mut().unwrap().perch = EnrichmentSuggestion::ProximityStart;
+        output.formation_design.as_mut().unwrap().perch = PerchDesign::ProximityStart;
         let proximity = determine_verdict(&output, &config, None);
         assert_eq!(proximity.verdict, Verdict::Caution);
     }
 
     #[test]
     fn determine_verdict_flags_abort_case_passive_safety_collapse() {
-        // Build a PipelineOutput whose numerical safety passes, enrichment
-        // active, but whose free_drift analysis shows leg 2 with
+        // Build a PipelineOutput whose numerical safety passes, with a
+        // passively safe perch, but whose free_drift analysis shows leg 2 with
         // min_ei_separation_km essentially zero (0.0002 km = 0.2 m,
         // threshold = 0.100 km = 100 m, ratio = 0.002).
-        let mut output = pipeline_output_passing_3d_with_enrichment();
+        let mut output = pipeline_output_passing_3d_with_passive_safety();
         output.safety.free_drift = Some(vec![
             free_drift_analysis_with_ei(0.120),  // leg 1: healthy (120 m)
             free_drift_analysis_with_ei(0.0002), // leg 2: collapsed (0.2 m)

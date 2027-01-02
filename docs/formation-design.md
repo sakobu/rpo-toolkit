@@ -7,17 +7,22 @@ architectural positioning (advisory vs enforced, ground-based vs flight software
 The toolkit implements the quasi-nonsingular ROE formation-design vocabulary from D'Amico
 2010 directly:
 
+- **Passively safe** is a result: without burns, the deputy keeps a passive separation for a
+  free-drift time. It is only true for those two numbers, such as "200 m for 24 h".
+- **e/i separation** is the technique that gets there: parallel or anti-parallel relative
+  e and i vectors, so that the radial and cross-track offsets never vanish together. Alone it
+  does not make an orbit passively safe, because drag and J2 wear it down.
 - **Passive separation** (minimum of D'Amico Eq. 2.21): the smallest radial/cross-track
   distance over a revolution. Seen along the flight path, the deputy moves on an ellipse that
   the e/i vectors shape and the relative semi-major axis shifts up or down. The separation is
   the distance from the chief to that ellipse. D'Amico Eq. 2.22 is the case without a shift;
   it overstates the separation as soon as drag changes the relative semi-major axis.
-- **Perch enrichment** (D'Amico Eq. 2.32): on departure from a far-field approach, the perch
+- **Passively safe perch** (D'Amico Eq. 2.32): on departure from a far-field approach, the perch
   can be replaced by one that keeps a requested separation without burns for a requested time,
-  one day unless set. The solver returns **both** a baseline (unenriched) and an enriched
-  plan. Default is baseline; the analyst explicitly opts in. A perch that already keeps the
+  one day unless set. The app offers **both** the nominal perch, the one that was asked for, and the
+  passively safe one. Default is nominal; the analyst explicitly opts in. A perch that already keeps the
   separation stays as it is.
-- **Safe arrivals at waypoints** (D'Amico Eqs. 2.17, 2.21 to 2.23): for each user-placed
+- **Passively safe arrivals at waypoints** (D'Amico Eqs. 2.17, 2.21 to 2.23): for each user-placed
   waypoint, an arrival at _exactly_ the same position that keeps the separation without burns
   for the same time. Shown as an advisory card next to the planned arrival.
 - **Transit monitoring** (D'Amico Eqs. 2.28–2.30) — per-leg e/i separation profiles along
@@ -80,13 +85,13 @@ requires analyst judgment (passive safety, advisory cards with explicit opt-in).
 
 ## Primitive → equation mapping
 
-| Primitive                         | Function                                                       | Source                 |
-| --------------------------------- | -------------------------------------------------------------- | ---------------------- |
-| Passive separation                | `compute_ei_separation()`                                      | D'Amico Eqs. 2.21–2.23 |
-| Safe arrival at a waypoint        | `enrich_waypoint()` → `accept_waypoint_enrichment()`           | D'Amico Eq. 2.17, 2.23 |
-| Perch enrichment                  | `suggest_enrichment_from_parts()` → `apply_perch_enrichment()` | D'Amico Eq. 2.32       |
-| Transit e/i profile               | `assess_transit_safety()`                                      | D'Amico Eqs. 2.28–2.30 |
-| Free-drift abort + bounded-motion | `compute_free_drift_analysis()`                                | D'Amico Eq. 2.33       |
+| Primitive                         | Function                                                              | Source                 |
+| --------------------------------- | --------------------------------------------------------------------- | ---------------------- |
+| Passive separation                | `compute_ei_separation()`                                             | D'Amico Eqs. 2.21–2.23 |
+| Passively safe arrival            | `design_passively_safe_arrival()` → `accept_passively_safe_arrival()` | D'Amico Eq. 2.17, 2.23 |
+| Passively safe perch              | `design_perch()` → `apply_perch_design()`                             | D'Amico Eq. 2.32       |
+| Transit e/i profile               | `assess_transit_safety()`                                             | D'Amico Eqs. 2.28–2.30 |
+| Free-drift abort + bounded-motion | `compute_free_drift_analysis()`                                       | D'Amico Eq. 2.33       |
 
 ## See also
 

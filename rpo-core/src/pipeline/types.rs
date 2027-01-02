@@ -13,7 +13,7 @@ use crate::mission::closest_approach::ClosestApproach;
 use crate::mission::cola_assessment::ColaAssessment;
 use crate::mission::config::{MissionConfig, ProximityConfig};
 use crate::mission::formation::{
-    EnrichmentSuggestion, FormationDesignReport, SafetyRequirements,
+    PerchDesign, FormationDesignReport, SafetyRequirements,
 };
 use crate::mission::free_drift::FreeDriftAnalysis;
 use crate::mission::monte_carlo::{MonteCarloConfig, MonteCarloReport};
@@ -111,7 +111,7 @@ pub struct WaypointInput {
     /// RIC position target \[R, I, C\] in km.
     pub position_ric_km: [f64; 3],
     /// RIC velocity target \[R, I, C\] in km/s. `None` = unspecified:
-    /// targeting derives the minimum-norm arrival velocity; enrichment
+    /// targeting derives the minimum-norm arrival velocity; formation design
     /// interprets as 3-DOF freedom. Use `[0, 0, 0]` for a hold.
     #[serde(default)]
     pub velocity_ric_km_s: Option<[f64; 3]>,
@@ -171,9 +171,9 @@ pub struct MissionInput {
     /// Maneuver execution uncertainty for covariance propagation.
     #[serde(default)]
     pub maneuver_uncertainty: Option<ManeuverUncertainty>,
-    /// Safety requirements for formation design enrichment.
-    /// When `Some`, the perch that the transfer ends at is enriched with safe e/i
-    /// vectors before targeting (enforced), and waypoint enrichment + transit safety
+    /// Passive safety requirements for formation design.
+    /// When `Some`, the perch that the transfer ends at is replaced by a passively
+    /// safe one before targeting (enforced), and safe arrivals + transit safety
     /// are computed (advisory). A mission that starts in proximity has no perch, so
     /// only the advisory part applies.
     #[serde(default)]
@@ -251,7 +251,7 @@ impl From<&PipelineInput> for TransferComputationInput {
 
 /// Identifies which plan variant the client wants active.
 ///
-/// After `set_waypoints`, both a baseline (unenriched) and an enriched plan
+/// After `set_waypoints`, both a plan from the nominal and one from the passively safe perch
 /// may be available. `PlanVariant` selects which is active for downstream
 /// operations (validation, Monte Carlo, COLA, etc.).
 #[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
@@ -259,15 +259,15 @@ impl From<&PipelineInput> for TransferComputationInput {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PlanVariant {
-    /// Unenriched geometric perch targeting.
-    Baseline,
-    /// Enriched perch targeting with safe e/i vectors.
-    Enriched,
+    /// Targeting from the nominal perch.
+    Nominal,
+    /// Targeting from the passively safe perch.
+    PassivelySafe,
 }
 
 impl Default for PlanVariant {
     fn default() -> Self {
-        Self::Baseline
+        Self::Nominal
     }
 }
 
@@ -370,7 +370,7 @@ pub struct PipelineOutput {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transfer_eclipse: Option<TransferEclipseData>,
     /// ROE that waypoint planning starts from: the perch that the transfer ends
-    /// at (enriched if [`Self::starts_at_enriched_perch`]), or the deputy's own
+    /// at (passively safe if [`Self::starts_at_passively_safe_perch`]), or the deputy's own
     /// ROE for a mission that starts in proximity.
     pub perch_roe: QuasiNonsingularROE,
     /// Waypoint mission result.
@@ -391,7 +391,7 @@ pub struct PipelineOutput {
     pub monte_carlo: Option<MonteCarloReport>,
     /// Safety analysis: free-drift, POCA, COLA (computed once, nested under `safety`).
     pub safety: SafetyAnalysis,
-    /// Formation design report (perch enrichment, waypoint advisory, transit safety).
+    /// Formation design report (perch, safe arrivals, transit safety).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub formation_design: Option<FormationDesignReport>,
 }
@@ -399,10 +399,10 @@ pub struct PipelineOutput {
 impl PipelineOutput {
     /// True if the transfer ends at a perch designed for passive separation.
     #[must_use]
-    pub const fn starts_at_enriched_perch(&self) -> bool {
+    pub const fn starts_at_passively_safe_perch(&self) -> bool {
         matches!(
             self.formation_design,
-            Some(FormationDesignReport { perch: EnrichmentSuggestion::Enriched { .. }, .. })
+            Some(FormationDesignReport { perch: PerchDesign::PassivelySafe { .. }, .. })
         )
     }
 }

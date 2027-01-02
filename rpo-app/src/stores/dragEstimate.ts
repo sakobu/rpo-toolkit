@@ -82,7 +82,7 @@ const hasIdenticalSpacecraft = ({ chief_config, deputy_config }: DragInputs): bo
 // Editing safety requirements or a spacecraft moves the inputs in quick steps.
 const SETTLE_MS = 300;
 
-// Switching between the baseline and enriched perch goes back and forth over
+// Switching between the nominal and passively safe perch goes back and forth over
 // the same inputs, so keep what the server already answered.
 const answered = new Map<string, DragConfig>();
 
@@ -170,8 +170,7 @@ function sync(): void {
 }
 
 usePlanner.subscribe(
-  (s) =>
-    [s.phases.xfr.state, s.transferSlot, s.perchEnrichment, s.planView, s.classification] as const,
+  (s) => [s.phases.xfr.state, s.transferSlot, s.perchDesign, s.planView, s.classification] as const,
   sync,
   { equalityFn: shallow },
 );

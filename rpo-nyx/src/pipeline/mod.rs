@@ -1,7 +1,7 @@
 //! Server-side pipeline: nyx-dependent mission orchestration.
 //!
 //! Most of the pipeline (Lambert + classification + perch geometry +
-//! enrichment + arc densification) is now WASM-eligible and lives in
+//! perch design + arc densification) is now WASM-eligible and lives in
 //! [`rpo_core::pipeline`]. This module keeps only the error type of the parts
 //! that require full physics.
 //!

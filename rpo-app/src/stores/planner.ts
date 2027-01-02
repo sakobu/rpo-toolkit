@@ -49,7 +49,7 @@ import {
 } from '@/features/waypoints/waypoint';
 import { classify } from '@/wasm/classify';
 import { getEngineConstants } from '@/wasm/constants';
-import { enrichPerch } from '@/wasm/enrichment';
+import { designPerch } from '@/wasm/formationDesign';
 import { planMission } from '@/wasm/mission';
 
 import { loadedVector, useConfig, type VehicleStateSlot } from './configuration';
@@ -76,14 +76,14 @@ export type TransferSlot = {
 
 /// The same transfer aimed at a perch that meets the safety requirements.
 /// `off` when there is no transfer or no requirements; `err` when no such perch
-/// is reachable, which leaves only the baseline to fly.
-export type PerchEnrichment =
+/// is reachable, which leaves only the nominal transfer to fly.
+export type PerchDesignState =
   | { status: 'off' }
   | { status: 'ok'; transfer: TransferResult; requirements: SafetyRequirements }
   | { status: 'err'; message: string };
 
 /// Which of the two transfers the rest of the mission is planned from.
-export type PlanView = 'baseline' | 'enriched';
+export type PlanView = 'nominal' | 'passively_safe';
 
 /// Dynamics the analytical plan is solved with. `j2_drag` takes effect once the
 /// server has estimated the drag rates; until then the plan stays on J2.
@@ -99,12 +99,12 @@ type MissionSlice = {
   /// separation always equals `safetyConfig.min_ei_separation_km`.
   safetyRequirements: SafetyRequirements | null;
   /// How long the formation has to keep its separation without burns. Kept while
-  /// formation design is off.
+  /// passive safety is off.
   formationHoldS: number;
   transferSlot: TransferSlot | null;
   // Derived from the transfer, safety requirements and dynamics by the subscription at
   // the bottom of this file. Never set directly.
-  perchEnrichment: PerchEnrichment;
+  perchDesign: PerchDesignState;
   planView: PlanView;
   propagatorModel: PropagatorModel;
   // Written by the drag estimate store, `null` while there is no estimate.
@@ -113,7 +113,7 @@ type MissionSlice = {
   setPropagatorModel: (model: PropagatorModel) => void;
   setDragRates: (rates: DragConfig | null) => void;
   setProximityConfig: (config: ProximityConfig) => void;
-  /// `null` turns formation design off and keeps the limits.
+  /// `null` turns passive safety off and keeps the limits.
   setFormationAlignment: (alignment: AlignmentValue | null) => void;
   setFormationHold: (holdS: number) => void;
   setTransfer: (transfer: TransferResult, perch: PerchGeometry) => void;
@@ -152,7 +152,7 @@ export type PlannerState = MissionSlice & PhaseSlice & WaypointSlice;
 
 // ─── Defaults ──────────────────────────────────────────────────────────────
 
-const NO_ENRICHMENT: PerchEnrichment = { status: 'off' };
+const NO_PERCH_DESIGN: PerchDesignState = { status: 'off' };
 
 export const IDLE_CLASSIFICATION: Classification = { status: 'idle' };
 
@@ -189,29 +189,33 @@ export const selectColaConfig = (
     getEngineConstants().cola_budget_default_km_s,
   );
 
-/// True when the plan is flying the safety-enriched perch, not merely when that
+/// True when the plan is flying the passively safe perch, not merely when that
 /// view is selected.
-export const selectIsEnriched = (
-  s: Pick<PlannerState, 'transferSlot' | 'perchEnrichment' | 'planView'>,
+export const selectIsPassivelySafe = (
+  s: Pick<PlannerState, 'transferSlot' | 'perchDesign' | 'planView'>,
 ): boolean =>
-  s.transferSlot !== null && s.planView === 'enriched' && s.perchEnrichment.status === 'ok';
+  s.transferSlot !== null && s.planView === 'passively_safe' && s.perchDesign.status === 'ok';
 
-/// Read the active transfer: the enriched one in the enriched view, otherwise
-/// the baseline. `null` when no transfer is computed.
+/// What the perch of the active transfer was designed for, `null` for a nominal one.
+export const selectPassiveSafety = (
+  s: Pick<PlannerState, 'transferSlot' | 'perchDesign' | 'planView'>,
+): SafetyRequirements | null =>
+  selectIsPassivelySafe(s) && s.perchDesign.status === 'ok' ? s.perchDesign.requirements : null;
+
+/// Read the active transfer: the one to the passively safe perch in that view,
+/// otherwise the nominal one. `null` when no transfer is computed.
 export const selectTransfer = (
-  s: Pick<PlannerState, 'transferSlot' | 'perchEnrichment' | 'planView'>,
+  s: Pick<PlannerState, 'transferSlot' | 'perchDesign' | 'planView'>,
 ): TransferResult | null =>
-  selectIsEnriched(s) && s.perchEnrichment.status === 'ok'
-    ? s.perchEnrichment.transfer
+  selectIsPassivelySafe(s) && s.perchDesign.status === 'ok'
+    ? s.perchDesign.transfer
     : (s.transferSlot?.transfer ?? null);
 
 /// Requirements for judging waypoints. An `auto` alignment follows the one the
-/// enriched perch settled on, so the whole mission keeps a single alignment.
+/// passively safe perch settled on, so the whole mission keeps a single alignment.
 /// Returns stored references only, as a zustand selector must.
 export const selectWaypointRequirements = (s: PlannerState): SafetyRequirements | null =>
-  selectIsEnriched(s) && s.perchEnrichment.status === 'ok'
-    ? s.perchEnrichment.requirements
-    : s.safetyRequirements;
+  selectPassiveSafety(s) ?? s.safetyRequirements;
 
 /// Returns the `SubSurface` feasibility variant when the active transfer's
 /// conic dips below `MIN_PERIAPSIS_ALTITUDE_KM` (so consumers can both gate
@@ -246,10 +250,7 @@ export const selectMissionSlot = (s: PlannerState): MissionSlot | null =>
 /// the loaded states when the mission is already in proximity. `null` until one
 /// of those applies. An unaccepted transfer does not count.
 export function resolveMissionStart(
-  s: Pick<
-    PlannerState,
-    'phases' | 'transferSlot' | 'perchEnrichment' | 'planView' | 'classification'
-  >,
+  s: Pick<PlannerState, 'phases' | 'transferSlot' | 'perchDesign' | 'planView' | 'classification'>,
   chiefSlot: VehicleStateSlot,
   deputySlot: VehicleStateSlot,
 ): MissionStart | null {
@@ -292,8 +293,8 @@ const createMissionSlice: StateCreator<
   safetyRequirements: null,
   formationHoldS: DEFAULT_HOLD_S,
   transferSlot: null,
-  perchEnrichment: NO_ENRICHMENT,
-  planView: 'baseline',
+  perchDesign: NO_PERCH_DESIGN,
+  planView: 'nominal',
   propagatorModel: 'j2',
   dragRates: null,
   setPlanView: (planView) => set({ planView }, false, 'setPlanView'),
@@ -307,14 +308,14 @@ const createMissionSlice: StateCreator<
   },
   setProximityConfig: (config) => set({ proximityConfig: config }, false, 'setProximityConfig'),
   setFormationAlignment: (alignment) => {
-    // An enriched start moves with the requirements, so a plan accepted on it
+    // A passively safe start moves with the requirements, so a plan accepted on it
     // has to be looked at again.
     const { safetyConfig, safetyRequirements, formationHoldS, planView, phases, editPhase } = get();
     if (alignment === (safetyRequirements?.alignment ?? null)) return;
-    if (planView === 'enriched' && phases.px.state === 'done') editPhase('px');
+    if (planView === 'passively_safe' && phases.px.state === 'done') editPhase('px');
     set(
       alignment === null
-        ? { safetyRequirements: null, planView: 'baseline' }
+        ? { safetyRequirements: null, planView: 'nominal' }
         : { safetyRequirements: toSafetyRequirements(safetyConfig, alignment, formationHoldS) },
       false,
       'setFormationAlignment',
@@ -323,7 +324,11 @@ const createMissionSlice: StateCreator<
   setFormationHold: (formationHoldS) => {
     const { formationHoldS: previous, safetyRequirements, planView, phases, editPhase } = get();
     if (formationHoldS === previous) return;
-    if (safetyRequirements !== null && planView === 'enriched' && phases.px.state === 'done') {
+    if (
+      safetyRequirements !== null &&
+      planView === 'passively_safe' &&
+      phases.px.state === 'done'
+    ) {
       editPhase('px');
     }
     set(
@@ -357,7 +362,7 @@ const createPhaseSlice: StateCreator<
     // would otherwise survive a switch to a deputy already in proximity.
     const next = isProximity ? INITIAL_PROXIMITY : INITIAL_FAR_FIELD;
     set(
-      { phases: next, planView: 'baseline', propagatorModel: 'j2' },
+      { phases: next, planView: 'nominal', propagatorModel: 'j2' },
       false,
       'initFromClassification',
     );
@@ -563,18 +568,19 @@ useConfig.subscribe((s) => [s.chiefState, s.deputyState] as const, recomputeClas
 
 usePlanner.subscribe((s) => s.proximityConfig?.roe_threshold, recomputeClassification);
 
-// ─── Perch enrichment derivation ───────────────────────────────────────────
+// ─── Passively safe perch derivation ────────────────────────────────────────
 // Registered before the mission plan below, which reads the result.
 
-function derivePerchEnrichment(s: PlannerState): PerchEnrichment {
+function derivePerchDesign(s: PlannerState): PerchDesignState {
   const { transferSlot: slot, safetyRequirements: requirements } = s;
   // Without a Lambert leg the deputy is already in proximity and there is no
   // transfer to re-aim.
-  if (slot === null || requirements === null || !slot.transfer.plan.transfer) return NO_ENRICHMENT;
+  if (slot === null || requirements === null || !slot.transfer.plan.transfer)
+    return NO_PERCH_DESIGN;
   const propagator = toPropagator(selectActiveDragRates(s));
-  return match(enrichPerch(slot.transfer, slot.perch, requirements, propagator), {
-    ok: (enriched): PerchEnrichment => ({ status: 'ok', ...enriched }),
-    err: (e): PerchEnrichment => ({ status: 'err', message: e.message }),
+  return match(designPerch(slot.transfer, slot.perch, requirements, propagator), {
+    ok: (safe): PerchDesignState => ({ status: 'ok', ...safe }),
+    err: (e): PerchDesignState => ({ status: 'err', message: e.message }),
   });
 }
 
@@ -582,9 +588,9 @@ usePlanner.subscribe(
   (s) => [s.transferSlot, s.safetyRequirements, selectActiveDragRates(s)] as const,
   () =>
     usePlanner.setState(
-      { perchEnrichment: derivePerchEnrichment(usePlanner.getState()) },
+      { perchDesign: derivePerchDesign(usePlanner.getState()) },
       false,
-      'derivePerchEnrichment',
+      'derivePerchDesign',
     ),
   { equalityFn: shallow },
 );

@@ -2,10 +2,11 @@
 
 use std::fmt::Write;
 
+use rpo_core::mission::{MissionPhase, PerchDesign};
 use rpo_core::pipeline::{PipelineInput, PipelineOutput};
-use rpo_core::mission::MissionPhase;
 
 use crate::output::fmt::{fmt_duration, fmt_m_s, fmt_roe_component};
+use crate::output::report::sections::formation::fmt_passive_separation;
 use crate::output::thresholds::insight as insight_thresh;
 
 /// Write the Transfer section including Lambert solution and perch ROE.
@@ -118,12 +119,13 @@ pub(crate) fn write_lambert_solution(
 /// or the deputy's own state if it starts in proximity.
 fn write_start_roe(out: &mut String, output: &PipelineOutput) {
     let roe = &output.perch_roe;
-    let heading = if output.transfer.is_none() {
-        "### Deputy Start ROE\n"
-    } else if output.starts_at_enriched_perch() {
-        "### Enriched Perch ROE\n"
-    } else {
-        "### Perch ROE\n"
+    let design = output.formation_design.as_ref().map(|report| &report.perch);
+    let heading = match (&output.transfer, design) {
+        (None, _) => "### Deputy Start ROE\n".to_string(),
+        (Some(_), Some(PerchDesign::PassivelySafe { requirements, .. })) => {
+            format!("### Passively Safe Perch ROE ({})\n", fmt_passive_separation(requirements))
+        }
+        (Some(_), _) => "### Perch ROE\n".to_string(),
     };
     let _ = writeln!(out, "{heading}");
     let _ = writeln!(out, "| Element | Value | Description |");

@@ -28,16 +28,16 @@ cargo run -p rpo-cli -- mission -i examples/mission.json --json -o report.json
 
 End-to-end analytical mission: classification, Lambert transfer corrected for J2, perch handoff, waypoint targeting, safety, covariance, eclipse.
 
-| Flag                      | Type | Default  | Description                                                              |
-| ------------------------- | ---- | -------- | ------------------------------------------------------------------------ |
-| `-i, --input`             | path | required | JSON input file (PipelineInput)                                          |
-| `--json`                  | bool | false    | Output JSON instead of markdown summary                                  |
-| `-o, --output`            | path | none     | Write output to file instead of stdout                                   |
-| `--cola-threshold`        | f64  | none     | Closest approach a COLA has to keep (km)                                 |
-| `--cola-budget`           | f64  | 0.01     | Maximum Δv budget for COLA (km/s). Requires `--cola-threshold`      |
-| `--apply-cola`            | flag | off      | Put a COLA into the plan on every leg that passes too close             |
-| `--auto-enrich`           | bool | false    | Enable formation design enrichment with 0.1 km separation threshold      |
-| `--auto-enrich-threshold` | f64  | none     | Custom min separation (km) for formation design. Implies `--auto-enrich` |
+| Flag                   | Type | Default  | Description                                                       |
+| ---------------------- | ---- | -------- | ----------------------------------------------------------------- |
+| `-i, --input`          | path | required | JSON input file (PipelineInput)                                   |
+| `--json`               | bool | false    | Output JSON instead of markdown summary                           |
+| `-o, --output`         | path | none     | Write output to file instead of stdout                            |
+| `--cola-threshold`     | f64  | none     | Closest approach a COLA has to keep (km)                          |
+| `--cola-budget`        | f64  | 0.01     | Maximum Δv budget for COLA (km/s). Requires `--cola-threshold`    |
+| `--apply-cola`         | flag | off      | Put a COLA into the plan on every leg that passes too close       |
+| `--passive-safety`     | bool | false    | Design for passive safety, 0.1 km passive separation by default   |
+| `--passive-separation` | f64  | none     | Passive separation to design for (km). Implies `--passive-safety` |
 
 Free-drift (abort-case) analysis and the closest approaches of every leg, its start and end included, are included automatically when `config.safety` is present in the input. If one of these checks cannot be completed, the plan is still reported, the verdict is `CAUTION`, and a "Safety Checks Not Completed" section gives the leg and the reason. The JSON output lists them under `safety.failures`.
 
@@ -45,38 +45,38 @@ Free-drift (abort-case) analysis and the closest approaches of every leg, its st
 
 A suggestion is not part of the plan. `--apply-cola`, or `cola` on a waypoint in the input, puts it there: the Δv, schedule, closest approaches, free drift, covariance and eclipse results then include both burns, and `validate` and `mc` fly them. The COLA is solved again on every run, and nothing is flown on a leg that is clear. With `cola` set on a leg that cannot be cleared, planning fails.
 
-**Formation design:** When `--auto-enrich` is set, the pipeline replaces the perch by one that keeps the separation for a day without burns (see [formation-design.md](formation-design.md)) before waypoint targeting. The design uses the propagator of the plan, with the measured drag when `--auto-drag` is set. `safety_requirements.coast_s` in the input sets another duration. A mission that starts in proximity has no perch: it is planned from the deputy's own state, and only the advisory results are added. Per-waypoint safe arrivals and per-leg transit e/i separation profiles are computed and displayed alongside the standard mission output.
+**Passive safety:** When `--passive-safety` is set, the pipeline replaces the perch by one that keeps the passive separation for a day of free drift (see [formation-design.md](formation-design.md)) before waypoint targeting. The design uses the propagator of the plan, with the measured drag when `--auto-drag` is set. `safety_requirements.coast_s` in the input sets another duration. A mission that starts in proximity has no perch: it is planned from the deputy's own state, and only the advisory results are added. Passively safe arrivals per waypoint and per-leg transit e/i separation profiles are computed and displayed alongside the standard mission output.
 
 ```bash
 cargo run -p rpo-cli -- mission -i examples/mission.json
 cargo run -p rpo-cli -- mission -i examples/mission.json --json
 cargo run -p rpo-cli -- mission -i examples/mission.json --cola-threshold 0.3 --cola-budget 0.01
-cargo run -p rpo-cli -- mission -i examples/mission.json --auto-enrich
-cargo run -p rpo-cli -- mission -i examples/mission.json --auto-enrich-threshold 0.15 --json
+cargo run -p rpo-cli -- mission -i examples/mission.json --passive-safety
+cargo run -p rpo-cli -- mission -i examples/mission.json --passive-separation 0.15 --json
 ```
 
 #### validate
 
 Mission planning + nyx high-fidelity validation. Compares analytical trajectories against full-physics propagation (J2, drag, SRP with eclipses, Sun/Moon third-body). Requires network on first run to download ANISE ephemeris kernels (~50 MB, cached).
 
-| Flag                      | Type | Default  | Description                                                              |
-| ------------------------- | ---- | -------- | ------------------------------------------------------------------------ |
-| `-i, --input`             | path | required | JSON input file (PipelineInput with spacecraft configs)                  |
-| `--json`                  | bool | false    | Output JSON instead of markdown summary                                  |
-| `-o, --output`            | path | none     | Write output to file instead of stdout                                   |
-| `--samples-per-leg`       | u32  | 50       | Comparison points per leg; closest distances are refined between them    |
-| `--auto-drag`             | bool | false    | Auto-derive differential drag rates from spacecraft properties via nyx   |
-| `--cola-threshold`        | f64  | none     | Closest approach a COLA has to keep (km)                                 |
-| `--cola-budget`           | f64  | 0.01     | Maximum Δv budget for COLA (km/s). Requires `--cola-threshold`      |
-| `--apply-cola`            | flag | off      | Put a COLA into the plan on every leg that passes too close             |
-| `--auto-enrich`           | bool | false    | Enable formation design enrichment with 0.1 km separation threshold      |
-| `--auto-enrich-threshold` | f64  | none     | Custom min separation (km) for formation design. Implies `--auto-enrich` |
+| Flag                   | Type | Default  | Description                                                            |
+| ---------------------- | ---- | -------- | ---------------------------------------------------------------------- |
+| `-i, --input`          | path | required | JSON input file (PipelineInput with spacecraft configs)                |
+| `--json`               | bool | false    | Output JSON instead of markdown summary                                |
+| `-o, --output`         | path | none     | Write output to file instead of stdout                                 |
+| `--samples-per-leg`    | u32  | 50       | Comparison points per leg; closest distances are refined between them  |
+| `--auto-drag`          | bool | false    | Auto-derive differential drag rates from spacecraft properties via nyx |
+| `--cola-threshold`     | f64  | none     | Closest approach a COLA has to keep (km)                               |
+| `--cola-budget`        | f64  | 0.01     | Maximum Δv budget for COLA (km/s). Requires `--cola-threshold`         |
+| `--apply-cola`         | flag | off      | Put a COLA into the plan on every leg that passes too close            |
+| `--passive-safety`     | bool | false    | Design for passive safety, 0.1 km passive separation by default        |
+| `--passive-separation` | f64  | none     | Passive separation to design for (km). Implies `--passive-safety`      |
 
 ```bash
 cargo run -p rpo-cli -- validate -i examples/validate.json --auto-drag
 cargo run -p rpo-cli -- validate -i examples/validate.json --json
 cargo run -p rpo-cli -- validate -i examples/validate.json --auto-drag --cola-threshold 0.3
-cargo run -p rpo-cli -- validate -i examples/validate.json --auto-enrich
+cargo run -p rpo-cli -- validate -i examples/validate.json --passive-safety
 ```
 
 #### mc
@@ -85,22 +85,22 @@ Full-physics Monte Carlo ensemble analysis. Requires `monte_carlo` config in the
 
 `monte_carlo.mode` is `open_loop` (flies the nominal burns without corrections) or `closed_loop` (re-plans at the start, at every waypoint and before the rejoin burn of a COLA, from the true relative state plus a new navigation error). Dispersions that the file leaves out come from `navigation_accuracy`, which sets both the start error and the error of each navigation fix, and from `maneuver_uncertainty`. The report lists the errors it assumed. [API.md](API.md#run_mc) lists the assumptions of the closed loop.
 
-| Flag                      | Type | Default  | Description                                                              |
-| ------------------------- | ---- | -------- | ------------------------------------------------------------------------ |
-| `-i, --input`             | path | required | JSON input file (PipelineInput with spacecraft + MC configs)             |
-| `--json`                  | bool | false    | Output JSON instead of markdown summary                                  |
-| `-o, --output`            | path | none     | Write output to file instead of stdout                                   |
-| `--auto-drag`             | bool | false    | Auto-derive differential drag rates before MC                            |
-| `--cola-threshold`        | f64  | none     | Closest approach a COLA has to keep (km)                                 |
-| `--cola-budget`           | f64  | 0.01     | Maximum Δv budget for COLA (km/s). Requires `--cola-threshold`      |
-| `--apply-cola`            | flag | off      | Put a COLA into the plan on every leg that passes too close             |
-| `--auto-enrich`           | bool | false    | Enable formation design enrichment with 0.1 km separation threshold      |
-| `--auto-enrich-threshold` | f64  | none     | Custom min separation (km) for formation design. Implies `--auto-enrich` |
+| Flag                   | Type | Default  | Description                                                       |
+| ---------------------- | ---- | -------- | ----------------------------------------------------------------- |
+| `-i, --input`          | path | required | JSON input file (PipelineInput with spacecraft + MC configs)      |
+| `--json`               | bool | false    | Output JSON instead of markdown summary                           |
+| `-o, --output`         | path | none     | Write output to file instead of stdout                            |
+| `--auto-drag`          | bool | false    | Auto-derive differential drag rates before MC                     |
+| `--cola-threshold`     | f64  | none     | Closest approach a COLA has to keep (km)                          |
+| `--cola-budget`        | f64  | 0.01     | Maximum Δv budget for COLA (km/s). Requires `--cola-threshold`    |
+| `--apply-cola`         | flag | off      | Put a COLA into the plan on every leg that passes too close       |
+| `--passive-safety`     | bool | false    | Design for passive safety, 0.1 km passive separation by default   |
+| `--passive-separation` | f64  | none     | Passive separation to design for (km). Implies `--passive-safety` |
 
 ```bash
 cargo run -p rpo-cli -- mc -i examples/mc.json --auto-drag
 cargo run -p rpo-cli -- mc -i examples/mc.json --json
-cargo run -p rpo-cli -- mc -i examples/mc.json --auto-drag --auto-enrich
+cargo run -p rpo-cli -- mc -i examples/mc.json --auto-drag --passive-safety
 ```
 
 ### Plumbing

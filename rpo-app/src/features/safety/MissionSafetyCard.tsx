@@ -83,7 +83,7 @@ export function MissionSafetyCard() {
         </span>
       ) : null}
       <div className="flex items-center justify-between">
-        <Label>Formation design</Label>
+        <Label>Passive safety</Label>
         <div className="flex gap-0.5 text-xs">
           <SegControl active={!designing} onClick={() => setFormationAlignment(null)}>
             Off
@@ -112,7 +112,7 @@ export function MissionSafetyCard() {
       {requirements !== null ? (
         <div className="flex items-center justify-between">
           <label htmlFor="safety-alignment">
-            <Label>Alignment</Label>
+            <Label>e/i alignment</Label>
           </label>
           <Select
             id="safety-alignment"
@@ -137,7 +137,7 @@ export function MissionSafetyCard() {
       ) : null}
       <span className="text-xs leading-relaxed text-text-dim">
         {designing
-          ? 'The KOS blocks the plan. Passive separation warns, and shapes the enriched perch and safe arrivals.'
+          ? 'The KOS blocks the plan. Passive separation warns, and shapes the passively safe perch and arrivals.'
           : 'The KOS blocks the plan. Passive separation only warns.'}
       </span>
     </section>

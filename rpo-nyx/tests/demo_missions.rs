@@ -9,7 +9,7 @@ use std::sync::atomic::AtomicBool;
 use rpo_core::constants::{J2, R_EARTH};
 use rpo_core::elements::{compute_roe, state_to_mean};
 use rpo_core::mission::config::SafetyConfig;
-use rpo_core::mission::formation::waypoint::enrich_waypoint;
+use rpo_core::mission::formation::waypoint::design_passively_safe_arrival;
 use rpo_core::mission::formation::{EiAlignment, SafetyRequirements, DEFAULT_COAST_S};
 use rpo_core::mission::monte_carlo::{MonteCarloConfig, MonteCarloMode, MonteCarloReport};
 use rpo_core::mission::safety::compute_ei_separation;
@@ -133,7 +133,7 @@ fn assert_arrivals_hold(Planned { input, propagator, mission, .. }: &Planned) {
         alignment: EiAlignment::Parallel,
     };
     for (i, leg) in mission.legs.iter().enumerate() {
-        let arrival = enrich_waypoint(
+        let arrival = design_passively_safe_arrival(
             &leg.to_position_ric_km,
             Some(&leg.target_velocity_ric_km_s),
             &leg.arrival_chief_mean,

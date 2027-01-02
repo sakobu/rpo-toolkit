@@ -35,9 +35,9 @@ pub use config::{MissionConfig, ProximityConfig, SafetyConfig, TargetingConfig, 
 pub use covariance::propagate_mission_covariance;
 pub use errors::MissionError;
 pub use formation::{
-    AppliedEiAlignment, EiAlignment, EiSample, EnrichedWaypoint, EnrichmentMode,
-    EnrichmentSuggestion, FormationDesignError, FormationDesignReport, SafePerch,
-    SafetyRequirements, TransitSafetyReport, WaypointEnrichment, DEFAULT_COAST_S,
+    AppliedEiAlignment, EiAlignment, EiSample, PassivelySafeArrival, ArrivalConstraint,
+    PerchDesign, FormationDesignError, FormationDesignReport, PassivelySafePerch,
+    SafetyRequirements, TransitSafetyReport, ArrivalDesign, DEFAULT_COAST_S,
 };
 pub use free_drift::{bounded_motion_residual, compute_free_drift, FreeDriftAnalysis, FreeDriftError};
 pub use monte_carlo::{

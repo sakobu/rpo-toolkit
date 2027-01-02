@@ -78,7 +78,7 @@
     },
     "safety_requirements": {
       "anyOf": [{ "$ref": "#/$defs/SafetyRequirements" }, { "type": "null" }],
-      "description": "Safety requirements for formation design enrichment. When set, the perch that the transfer ends at is replaced by one with safe e/i vectors before targeting, and waypoint enrichment + transit safety are computed (advisory). A mission that starts in proximity has no perch, so only the advisory part applies."
+      "description": "Passive safety requirements for formation design. When set, the perch that the transfer ends at is replaced by a passively safe one before targeting, and safe arrivals + transit safety are computed (advisory). A mission that starts in proximity has no perch, so only the advisory part applies."
     }
   },
   "additionalProperties": false,
@@ -124,7 +124,7 @@
         },
         "velocity_ric_km_s": {
           "type": ["array", "null"],
-          "description": "RIC velocity target [R, I, C] in km/s. If omitted, the waypoint is position-only: targeting arrives with the velocity of the smallest relative orbit through the position, and formation design suggests a safe arrival at the same position. Use [0, 0, 0] for explicit station-keeping (zero-velocity hold). If set to any value, the waypoint is velocity-constrained: targeting hits the exact (position, velocity) pair, and enrichment is advisory-only.",
+          "description": "RIC velocity target [R, I, C] in km/s. If omitted, the waypoint is position-only: targeting arrives with the velocity of the smallest relative orbit through the position, and formation design suggests a safe arrival at the same position. Use [0, 0, 0] for explicit station-keeping (zero-velocity hold). If set to any value, the waypoint is velocity-constrained: targeting hits the exact (position, velocity) pair, and the passively safe arrival is advisory only.",
           "items": { "type": "number" },
           "minItems": 3,
           "maxItems": 3

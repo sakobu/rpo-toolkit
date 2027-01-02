@@ -12,7 +12,7 @@ import type {
   TransferResult,
   WasmError,
 } from 'rpo-wasm';
-import { compute_transfer_with_enrichment, solve_lambert_branches } from 'rpo-wasm';
+import { compute_transfer_with_perch_design, solve_lambert_branches } from 'rpo-wasm';
 
 import { callWasm } from './error';
 
@@ -28,8 +28,8 @@ export type ComputeTransferInput = {
 /**
  * Compute a Lambert transfer to the requested perch, in-browser via WASM. The
  * two-body Lambert solution is corrected so the deputy reaches the perch with J2
- * acting on both spacecraft, which takes a few milliseconds. Safety enrichment of
- * the perch is a separate step, see `enrichPerch`.
+ * acting on both spacecraft, which takes a few milliseconds. Designing a passively
+ * safe perch is a separate step, see `designPerch`.
  */
 export function computeTransfer(input: ComputeTransferInput): Result<TransferResult, WasmError> {
   const transferInput: TransferComputationInput = {
@@ -42,7 +42,7 @@ export function computeTransfer(input: ComputeTransferInput): Result<TransferRes
   };
 
   return pipe(
-    callWasm(() => compute_transfer_with_enrichment(transferInput, undefined, 'j2')),
+    callWasm(() => compute_transfer_with_perch_design(transferInput, undefined, 'j2')),
     mapWith((out: ComputeTransferOutput) => out.transfer),
   );
 }

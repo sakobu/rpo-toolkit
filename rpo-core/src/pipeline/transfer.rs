@@ -12,7 +12,7 @@ use crate::elements::mean_osculating::{mean_to_state, state_to_mean};
 use crate::elements::roe::deputy_from_roe;
 use crate::mission::config::ProximityConfig;
 use crate::mission::errors::MissionError;
-use crate::mission::formation::{EnrichmentSuggestion, FormationDesignError, SafetyRequirements};
+use crate::mission::formation::{PerchDesign, FormationDesignError, SafetyRequirements};
 use crate::mission::planning::{classify_separation, perch_to_roe};
 use crate::mission::types::{MissionPhase, MissionPlan, PerchGeometry};
 use crate::types::elements::KeplerError;
@@ -26,7 +26,7 @@ use crate::propagation::propagator::{PropagationError, PropagationModel};
 use crate::types::{MeanElements, QuasiNonsingularROE, StateVector};
 
 use super::errors::PipelineError;
-use super::execute::{execute_mission_from_transfer, suggest_enrichment_from_parts};
+use super::execute::{execute_mission_from_transfer, design_perch};
 use super::types::{
     PipelineInput, PipelineOutput, TransferComputationInput, TransferResult,
 };
@@ -277,16 +277,16 @@ fn build_far_field_outputs(
     })
 }
 
-/// Compute a transfer end-to-end together with its perch enrichment outcome.
+/// Compute a transfer end-to-end together with its perch design.
 ///
-/// Always returns an [`EnrichmentSuggestion`]:
-/// - `Some(reqs)` → enrichment is attempted; on success the returned
-///   suggestion is [`EnrichmentSuggestion::Enriched`]; on failure the
+/// Always returns an [`PerchDesign`]:
+/// - `Some(reqs)` → the perch is designed; on success the returned
+///   design is [`PerchDesign::PassivelySafe`]; on failure the
 ///   underlying [`crate::mission::formation::FormationDesignError`]
 ///   propagates via [`PipelineError`].
-/// - A deputy already in proximity → suggestion is
-///   [`EnrichmentSuggestion::ProximityStart`], whatever the requirements.
-/// - `None` → suggestion is [`EnrichmentSuggestion::Baseline`] carrying
+/// - A deputy already in proximity → design is
+///   [`PerchDesign::ProximityStart`], whatever the requirements.
+/// - `None` → design is [`PerchDesign::Nominal`] carrying
 ///   the geometric perch ROE so callers (CLI report, WASM consumer) can
 ///   render the "no requirements requested" state without nullable
 ///   plumbing.
@@ -301,28 +301,28 @@ fn build_far_field_outputs(
 ///
 /// When `safety_requirements` is supplied, the requested
 /// `min_separation_km` must lie within the linearization regime — see
-/// [`super::execute::suggest_enrichment_from_parts`] for the exact bound.
+/// [`super::execute::design_perch`] for the exact bound.
 ///
 /// # Errors
 ///
 /// Returns [`PipelineError`] on any classification, Lambert, propagation,
-/// arc-densification, or perch-enrichment failure.
-pub fn compute_transfer_with_enrichment(
+/// arc-densification, or perch-design failure.
+pub fn compute_transfer_with_perch_design(
     input: &TransferComputationInput,
     safety_requirements: Option<&SafetyRequirements>,
     propagator: &PropagationModel,
-) -> Result<(TransferResult, EnrichmentSuggestion), PipelineError> {
+) -> Result<(TransferResult, PerchDesign), PipelineError> {
     let transfer = compute_transfer(input)?;
-    let enrichment = match safety_requirements {
+    let design = match safety_requirements {
         Some(reqs) => {
-            suggest_enrichment_from_parts(&transfer.plan, &input.perch, reqs, propagator)?
+            design_perch(&transfer.plan, &input.perch, reqs, propagator)?
         }
-        None if transfer.plan.transfer.is_none() => EnrichmentSuggestion::ProximityStart,
-        None => EnrichmentSuggestion::Baseline {
+        None if transfer.plan.transfer.is_none() => PerchDesign::ProximityStart,
+        None => PerchDesign::Nominal {
             perch_roe: transfer.plan.perch_roe,
         },
     };
-    Ok((transfer, enrichment))
+    Ok((transfer, design))
 }
 
 /// Densify the transfer for visualization.
@@ -394,15 +394,15 @@ mod tests {
     use crate::elements::roe_to_ric::roe_to_ric;
     use crate::mission::config::MissionConfig;
     use crate::mission::errors::MissionError;
-    use crate::mission::formation::waypoint::enrich_waypoint;
+    use crate::mission::formation::waypoint::design_passively_safe_arrival;
     use crate::mission::formation::{
-        EiAlignment, EnrichmentSuggestion, SafetyRequirements, WaypointEnrichment, DEFAULT_COAST_S,
+        EiAlignment, PerchDesign, SafetyRequirements, ArrivalDesign, DEFAULT_COAST_S,
     };
     use crate::mission::planning::compute_transfer_eclipse;
     use crate::mission::safety::compute_ei_separation;
     use crate::pipeline::{
-        accept_waypoint_enrichment, apply_perch_enrichment, compute_safety_analysis,
-        default_perch, plan_waypoints_from_transfer, replan_from_transfer, suggest_enrichment,
+        accept_passively_safe_arrival, apply_perch_design, compute_safety_analysis,
+        default_perch, plan_waypoints_from_transfer, replan_from_transfer, design_perch_for_mission,
         to_propagation_model,
         MissionInput, PropagatorChoice, WaypointInput, DEFAULT_LAMBERT_TOF_S,
     };
@@ -429,17 +429,17 @@ mod tests {
     const COPY_FIDELITY_TOL: f64 = f64::EPSILON;
     /// Rounding of a few sums and rotations of burns up to 1 km/s.
     const DV_SUM_TOL_KM_S: f64 = 1e-14;
-    /// Minimum e/i magnitude expected after enrichment.
-    const ENRICHMENT_NONZERO_TOL: f64 = 1e-10;
+    /// Minimum e/i magnitude expected of a passively safe perch.
+    const EI_NONZERO_TOL: f64 = 1e-10;
     /// Exact-equality tolerance for ROE that should be bitwise identical.
     const ROE_IDENTITY_TOL: f64 = 1e-15;
-    /// |`delta_da`| upper bound after enrichment (dimensionless).
-    const ENRICHMENT_DA_DRIFT_TOL: f64 = 1e-3;
+    /// |`delta_da`| upper bound of a safe arrival (dimensionless).
+    const SAFE_ARRIVAL_DA_TOL: f64 = 1e-3;
     /// Default test waypoint TOF (seconds).
     const TEST_WAYPOINT_TOF_S: f64 = 4200.0;
     /// Agreement between the delivered state and the planned start (km). Covers
     /// the Lambert root tolerance plus the Keplerian/Cartesian round trips; one
-    /// meter is two orders below the smallest enrichment offset tested.
+    /// meter is two orders below the smallest design offset tested.
     const PERCH_HANDOFF_TOL_KM: f64 = 1e-3;
     /// Time of flight that gives the sample states a low-cost, one-revolution
     /// long-way transfer (seconds).
@@ -494,10 +494,10 @@ mod tests {
     /// `deputy_config`, `monte_carlo`).
     const PIPELINE_INPUT_FLATTENED_KEY_COUNT: usize = 16;
 
-    /// Minimum e/i separation requirement for enrichment fixtures (km).
-    const ENRICHMENT_SAFETY_MIN_SEP_KM: f64 = 0.15;
+    /// Passive separation required in the fixtures (km).
+    const PASSIVE_SEPARATION_KM: f64 = 0.15;
     /// Larger separation requirement used by the formation-design fixture.
-    const ENRICHMENT_SAFETY_MIN_SEP_LOOSE_KM: f64 = 0.10;
+    const PASSIVE_SEPARATION_LOOSE_KM: f64 = 0.10;
     /// Out-of-bounds waypoint index for invalid-replan-index test.
     const INVALID_REPLAN_INDEX: usize = 99;
 
@@ -604,17 +604,17 @@ mod tests {
         })
     }
 
-    fn with_enrichment(mut input: PipelineInput) -> PipelineInput {
+    fn with_passive_safety(mut input: PipelineInput) -> PipelineInput {
         input.base.safety_requirements = Some(SafetyRequirements {
-            min_separation_km: ENRICHMENT_SAFETY_MIN_SEP_KM,
+            min_separation_km: PASSIVE_SEPARATION_KM,
             coast_s: DEFAULT_COAST_S,
             alignment: EiAlignment::Parallel,
         });
         input
     }
 
-    fn proximity_input_with_enrichment() -> PipelineInput {
-        with_enrichment(proximity_input())
+    fn proximity_input_with_passive_safety() -> PipelineInput {
+        with_passive_safety(proximity_input())
     }
 
     fn far_field_deputy_ke(chief_ke: MeanElements) -> MeanElements {
@@ -1069,7 +1069,7 @@ mod tests {
     fn test_execute_mission_with_formation_design() {
         let mut input = far_field_input();
         input.base.safety_requirements = Some(SafetyRequirements {
-            min_separation_km: ENRICHMENT_SAFETY_MIN_SEP_LOOSE_KM,
+            min_separation_km: PASSIVE_SEPARATION_LOOSE_KM,
             coast_s: DEFAULT_COAST_S,
             alignment: EiAlignment::Parallel,
         });
@@ -1082,7 +1082,7 @@ mod tests {
 
         assert!(matches!(
             report.perch,
-            EnrichmentSuggestion::Enriched { .. },
+            PerchDesign::PassivelySafe { .. },
         ));
 
         let roe = &output.perch_roe;
@@ -1091,9 +1091,9 @@ mod tests {
             + roe.dix * roe.dix
             + roe.diy * roe.diy)
             .sqrt();
-        assert!(ei_magnitude > ENRICHMENT_NONZERO_TOL);
+        assert!(ei_magnitude > EI_NONZERO_TOL);
 
-        if let EnrichmentSuggestion::Enriched { ref safe_perch, .. } = report.perch {
+        if let PerchDesign::PassivelySafe { ref safe_perch, .. } = report.perch {
             let diff = (safe_perch.roe.to_vector() - roe.to_vector()).norm();
             assert!(diff < ROE_IDENTITY_TOL);
         }
@@ -1110,14 +1110,14 @@ mod tests {
     }
 
     #[test]
-    fn test_suggest_enrichment_does_not_mutate() {
-        let input = with_enrichment(far_field_input());
+    fn design_perch_for_mission_does_not_mutate() {
+        let input = with_passive_safety(far_field_input());
         let transfer = compute_transfer_from_pipeline(&input).unwrap();
 
         let original_perch_roe = transfer.plan.perch_roe;
-        let suggestion = suggest_enrichment(&transfer, &input.base, &PropagationModel::J2Stm).unwrap();
+        let design = design_perch_for_mission(&transfer, &input.base, &PropagationModel::J2Stm).unwrap();
 
-        assert!(suggestion.is_some());
+        assert!(design.is_some());
         assert!(
             (transfer.plan.perch_roe.to_vector() - original_perch_roe.to_vector()).norm()
                 < COPY_FIDELITY_TOL,
@@ -1125,26 +1125,26 @@ mod tests {
     }
 
     #[test]
-    fn test_suggest_enrichment_none_without_requirements() {
+    fn design_perch_for_mission_none_without_requirements() {
         let input = far_field_input();
         let transfer = compute_transfer_from_pipeline(&input).unwrap();
-        let suggestion = suggest_enrichment(&transfer, &input.base, &PropagationModel::J2Stm).unwrap();
-        assert!(suggestion.is_none());
+        let design = design_perch_for_mission(&transfer, &input.base, &PropagationModel::J2Stm).unwrap();
+        assert!(design.is_none());
     }
 
     #[test]
-    fn test_apply_perch_enrichment_mutates() {
-        let input = with_enrichment(far_field_input());
+    fn apply_perch_design_moves_the_perch() {
+        let input = with_passive_safety(far_field_input());
         let mut transfer = compute_transfer_from_pipeline(&input).unwrap();
 
         let original_perch_roe = transfer.plan.perch_roe;
-        let suggestion = suggest_enrichment(&transfer, &input.base, &PropagationModel::J2Stm).unwrap().unwrap();
+        let design = design_perch_for_mission(&transfer, &input.base, &PropagationModel::J2Stm).unwrap().unwrap();
 
-        apply_perch_enrichment(&mut transfer, &suggestion).unwrap();
+        apply_perch_design(&mut transfer, &design).unwrap();
 
         assert!(
             (transfer.plan.perch_roe.dey - original_perch_roe.dey).abs()
-                > ENRICHMENT_NONZERO_TOL,
+                > EI_NONZERO_TOL,
         );
     }
 
@@ -1159,44 +1159,44 @@ mod tests {
     }
 
     #[test]
-    fn apply_perch_enrichment_retargets_lambert_transfer() {
+    fn apply_perch_design_retargets_lambert_transfer() {
         for (revolutions, tof_s) in [(0, TEST_LAMBERT_TOF_S), (1, MULTI_REV_LAMBERT_TOF_S)] {
             let mut input = far_field_input();
             input.lambert_tof_s = tof_s;
             input.lambert_config.revolutions = revolutions;
             input.base.safety_requirements = Some(SafetyRequirements {
-                min_separation_km: ENRICHMENT_SAFETY_MIN_SEP_KM,
+                min_separation_km: PASSIVE_SEPARATION_KM,
                 coast_s: DEFAULT_COAST_S,
                 alignment: EiAlignment::Parallel,
             });
-            let baseline = compute_transfer_from_pipeline(&input).unwrap();
-            assert!(perch_handoff_gap_km(&baseline) < PERCH_HANDOFF_TOL_KM);
+            let nominal = compute_transfer_from_pipeline(&input).unwrap();
+            assert!(perch_handoff_gap_km(&nominal) < PERCH_HANDOFF_TOL_KM);
 
-            let suggestion = suggest_enrichment(&baseline, &input.base, &PropagationModel::J2Stm).unwrap().unwrap();
-            let mut enriched = baseline.clone();
-            apply_perch_enrichment(&mut enriched, &suggestion).unwrap();
+            let design = design_perch_for_mission(&nominal, &input.base, &PropagationModel::J2Stm).unwrap().unwrap();
+            let mut safe = nominal.clone();
+            apply_perch_design(&mut safe, &design).unwrap();
 
-            let gap_km = perch_handoff_gap_km(&enriched);
+            let gap_km = perch_handoff_gap_km(&safe);
             assert!(
                 gap_km < PERCH_HANDOFF_TOL_KM,
                 "{revolutions} rev: transfer ends {gap_km} km from the planned start"
             );
 
-            let before = baseline.plan.transfer.as_ref().unwrap();
-            let after = enriched.plan.transfer.as_ref().unwrap();
+            let before = nominal.plan.transfer.as_ref().unwrap();
+            let after = safe.plan.transfer.as_ref().unwrap();
             assert_eq!(after.revolutions, revolutions);
             assert_eq!(after.direction, before.direction);
             assert_eq!(after.arrival_state.epoch, before.arrival_state.epoch);
             assert!(
-                (enriched.lambert_dv_km_s - after.total_dv_km_s).abs() < COPY_FIDELITY_TOL,
+                (safe.lambert_dv_km_s - after.total_dv_km_s).abs() < COPY_FIDELITY_TOL,
                 "reported delta-v must come from the re-solved transfer"
             );
 
-            // Replanning applies enrichment again; the transfer must not drift.
-            let once = enriched.perch_deputy;
-            apply_perch_enrichment(&mut enriched, &suggestion).unwrap();
+            // Replanning applies the design again; the transfer must not drift.
+            let once = safe.perch_deputy;
+            apply_perch_design(&mut safe, &design).unwrap();
             assert!(
-                (enriched.perch_deputy.position_eci_km - once.position_eci_km).norm()
+                (safe.perch_deputy.position_eci_km - once.position_eci_km).norm()
                     < PERCH_HANDOFF_TOL_KM
             );
         }
@@ -1206,7 +1206,7 @@ mod tests {
     /// already in proximity: no transfer takes the deputy to a perch.
     #[test]
     fn proximity_mission_starts_where_the_deputy_is_with_safety_requirements() {
-        let input = proximity_input_with_enrichment();
+        let input = proximity_input_with_passive_safety();
         let plain = execute_mission(&proximity_input()).unwrap();
         let output = execute_mission(&input).unwrap();
 
@@ -1223,16 +1223,16 @@ mod tests {
         assert!((output.total_dv_km_s - plain.total_dv_km_s).abs() < COPY_FIDELITY_TOL);
 
         // The advisory part of the design still covers every leg.
-        assert!(!output.starts_at_enriched_perch());
+        assert!(!output.starts_at_passively_safe_perch());
         let report = output.formation_design.unwrap();
-        assert!(matches!(report.perch, EnrichmentSuggestion::ProximityStart));
+        assert!(matches!(report.perch, PerchDesign::ProximityStart));
         assert_eq!(report.waypoints.len(), output.mission.legs.len());
         assert!(report.transit_safety.iter().all(Option::is_some));
     }
 
     #[test]
     fn replanned_proximity_mission_starts_where_the_deputy_is() {
-        let input = proximity_input_with_enrichment();
+        let input = proximity_input_with_passive_safety();
         let mut transfer = compute_transfer_from_pipeline(&input).unwrap();
         let deputy_roe = transfer.plan.perch_roe;
         let output = replan_from_transfer(&mut transfer, &input.base, 0, None).unwrap();
@@ -1242,32 +1242,32 @@ mod tests {
 
     #[test]
     fn proximity_transfer_has_no_perch_to_design() {
-        let input = proximity_input_with_enrichment();
+        let input = proximity_input_with_passive_safety();
         let transfer_input = TransferComputationInput::from(&input);
         for requirements in [None, input.base.safety_requirements.as_ref()] {
-            let (_, suggestion) = compute_transfer_with_enrichment(
+            let (_, design) = compute_transfer_with_perch_design(
                 &transfer_input,
                 requirements,
                 &PropagationModel::J2Stm,
             )
             .unwrap();
-            assert!(matches!(suggestion, EnrichmentSuggestion::ProximityStart));
+            assert!(matches!(design, PerchDesign::ProximityStart));
         }
     }
 
     /// A perch designed for another transfer cannot be forced on a proximity start.
     #[test]
-    fn apply_perch_enrichment_rejects_a_proximity_start() {
-        let far_field = with_enrichment(far_field_input());
+    fn apply_perch_design_rejects_a_proximity_start() {
+        let far_field = with_passive_safety(far_field_input());
         let designed_for = compute_transfer_from_pipeline(&far_field).unwrap();
-        let suggestion =
-            suggest_enrichment(&designed_for, &far_field.base, &PropagationModel::J2Stm)
+        let design =
+            design_perch_for_mission(&designed_for, &far_field.base, &PropagationModel::J2Stm)
                 .unwrap()
                 .unwrap();
 
         let mut transfer = compute_transfer_from_pipeline(&proximity_input()).unwrap();
         let before = transfer.plan.perch_roe;
-        let result = apply_perch_enrichment(&mut transfer, &suggestion);
+        let result = apply_perch_design(&mut transfer, &design);
         assert!(matches!(
             result,
             Err(PipelineError::FormationDesign(FormationDesignError::NoTransferToPerch))
@@ -1278,17 +1278,17 @@ mod tests {
     }
 
     #[test]
-    fn test_apply_perch_enrichment_baseline_no_mutate() {
-        let input = with_enrichment(far_field_input());
+    fn apply_perch_design_keeps_a_nominal_perch() {
+        let input = with_passive_safety(far_field_input());
         let mut transfer = compute_transfer_from_pipeline(&input).unwrap();
 
         let original_perch_roe = transfer.plan.perch_roe;
 
-        let suggestion = EnrichmentSuggestion::Baseline {
+        let design = PerchDesign::Nominal {
             perch_roe: original_perch_roe,
         };
 
-        apply_perch_enrichment(&mut transfer, &suggestion).unwrap();
+        apply_perch_design(&mut transfer, &design).unwrap();
 
         assert!(
             (transfer.plan.perch_roe.to_vector() - original_perch_roe.to_vector()).norm()
@@ -1302,7 +1302,7 @@ mod tests {
 
         let mut input = far_field_input();
         input.base.config.safety = Some(SafetyConfig {
-            min_ei_separation_km: ENRICHMENT_SAFETY_MIN_SEP_LOOSE_KM,
+            min_ei_separation_km: PASSIVE_SEPARATION_LOOSE_KM,
             min_distance_3d_km: 0.05,
         });
 
@@ -1310,9 +1310,9 @@ mod tests {
         let transfer = compute_transfer_from_pipeline(&input).unwrap();
         let propagator = to_propagation_model(&input.base.propagator);
         let mut transfer2 = transfer;
-        let suggestion = suggest_enrichment(&transfer2, &input.base, &propagator).unwrap();
-        if let Some(ref s) = suggestion {
-            apply_perch_enrichment(&mut transfer2, s).unwrap();
+        let design = design_perch_for_mission(&transfer2, &input.base, &propagator).unwrap();
+        if let Some(ref s) = design {
+            apply_perch_design(&mut transfer2, s).unwrap();
         }
         let wp_mission =
             plan_waypoints_from_transfer(&transfer2, &input.base, &propagator).unwrap();
@@ -1337,13 +1337,13 @@ mod tests {
     }
 
     #[test]
-    fn accept_waypoint_enrichment_replans_with_safe_ei() {
-        let input = proximity_input_with_enrichment();
-        let baseline_output = execute_mission(&input).unwrap();
+    fn accept_passively_safe_arrival_replans_with_safe_ei() {
+        let input = proximity_input_with_passive_safety();
+        let nominal_output = execute_mission(&input).unwrap();
 
         let reqs = input.base.safety_requirements.unwrap();
-        let leg = &baseline_output.mission.legs[0];
-        let enriched = enrich_waypoint(
+        let leg = &nominal_output.mission.legs[0];
+        let safe = design_passively_safe_arrival(
             &leg.to_position_ric_km,
             None,
             &leg.arrival_chief_mean,
@@ -1354,33 +1354,33 @@ mod tests {
 
         let mut updated_input = input.clone();
         let mut transfer = compute_transfer_from_pipeline(&updated_input).unwrap();
-        let enriched_output = accept_waypoint_enrichment(
+        let safe_output = accept_passively_safe_arrival(
             &mut updated_input.base,
             &mut transfer,
             0,
-            &enriched.roe,
+            &safe.roe,
             &leg.arrival_chief_mean,
         )
         .unwrap();
 
-        let enriched_leg = &enriched_output.mission.legs[0];
-        let ei_enriched =
-            compute_ei_separation(&enriched_leg.post_arrival_roe, &enriched_leg.arrival_chief_mean);
-        let ei_baseline = compute_ei_separation(&leg.post_arrival_roe, &leg.arrival_chief_mean);
-        assert!(ei_enriched.min_separation_km > ei_baseline.min_separation_km);
+        let safe_leg = &safe_output.mission.legs[0];
+        let ei_safe =
+            compute_ei_separation(&safe_leg.post_arrival_roe, &safe_leg.arrival_chief_mean);
+        let ei_nominal = compute_ei_separation(&leg.post_arrival_roe, &leg.arrival_chief_mean);
+        assert!(ei_safe.min_separation_km > ei_nominal.min_separation_km);
         assert!(updated_input.base.waypoints[0].velocity_ric_km_s.is_some());
 
-        let delta_da = enriched.roe.da - leg.post_arrival_roe.da;
-        assert!(delta_da.abs() < ENRICHMENT_DA_DRIFT_TOL);
+        let delta_da = safe.roe.da - leg.post_arrival_roe.da;
+        assert!(delta_da.abs() < SAFE_ARRIVAL_DA_TOL);
     }
 
     #[test]
-    fn accept_waypoint_enrichment_rejects_out_of_bounds_index() {
-        let input = proximity_input_with_enrichment();
-        let baseline_output = execute_mission(&input).unwrap();
-        let leg = &baseline_output.mission.legs[0];
+    fn accept_passively_safe_arrival_rejects_out_of_bounds_index() {
+        let input = proximity_input_with_passive_safety();
+        let nominal_output = execute_mission(&input).unwrap();
+        let leg = &nominal_output.mission.legs[0];
         let reqs = input.base.safety_requirements.unwrap();
-        let enriched = enrich_waypoint(
+        let safe = design_passively_safe_arrival(
             &leg.to_position_ric_km,
             None,
             &leg.arrival_chief_mean,
@@ -1391,11 +1391,11 @@ mod tests {
 
         let mut updated_input = input.clone();
         let mut transfer = compute_transfer_from_pipeline(&updated_input).unwrap();
-        let result = accept_waypoint_enrichment(
+        let result = accept_passively_safe_arrival(
             &mut updated_input.base,
             &mut transfer,
             INVALID_REPLAN_INDEX,
-            &enriched.roe,
+            &safe.roe,
             &leg.arrival_chief_mean,
         );
         assert!(matches!(
@@ -1410,21 +1410,21 @@ mod tests {
     /// The report says why a waypoint on the flight path has no safe arrival.
     #[test]
     fn formation_report_explains_an_unavailable_waypoint() {
-        let mut input = proximity_input_with_enrichment();
+        let mut input = proximity_input_with_passive_safety();
         input.base.waypoints[0].position_ric_km = [0.0, 3.0, 0.0];
         let report = execute_mission(&input).unwrap().formation_design.unwrap();
         match &report.waypoints[0] {
-            WaypointEnrichment::Unavailable { reason } => {
+            ArrivalDesign::Unavailable { reason } => {
                 assert!(reason.contains("closer than the required separation"), "{reason}");
             }
-            WaypointEnrichment::Available(found) => panic!("{found:?}"),
+            ArrivalDesign::Available(found) => panic!("{found:?}"),
         }
     }
 
     /// The perch is designed with the dynamics of the mission.
     #[test]
     fn perch_design_follows_the_propagator() {
-        let mut input = with_enrichment(far_field_input());
+        let mut input = with_passive_safety(far_field_input());
         let without_drag = execute_mission(&input).unwrap().perch_roe;
         input.base.propagator = PropagatorChoice::J2Drag { drag: test_drag_config() };
         let with_drag = execute_mission(&input).unwrap().perch_roe;
@@ -1434,8 +1434,8 @@ mod tests {
     }
 
     #[test]
-    fn full_enrichment_cycle_suggest_accept_verify() {
-        let mut input = proximity_input_with_enrichment();
+    fn safe_arrival_cycle_design_accept_verify() {
+        let mut input = proximity_input_with_passive_safety();
         input.base.waypoints.push(WaypointInput {
             position_ric_km: TEST_WP_EXTRA_POSITION_RIC_KM,
             velocity_ric_km_s: None,
@@ -1444,38 +1444,38 @@ mod tests {
             cola: None,
         });
 
-        let baseline = execute_mission(&input).unwrap();
-        let report = baseline.formation_design.as_ref().unwrap();
-        let suggestion_0 = report.waypoints[0].available().unwrap();
+        let nominal = execute_mission(&input).unwrap();
+        let report = nominal.formation_design.as_ref().unwrap();
+        let arrival_0 = report.waypoints[0].available().unwrap();
         assert!(
-            suggestion_0.enriched_ei.min_separation_km
-                > suggestion_0.baseline_ei.min_separation_km
+            arrival_0.safe_ei.min_separation_km
+                > arrival_0.nominal_ei.min_separation_km
         );
 
-        let leg_0 = &baseline.mission.legs[0];
+        let leg_0 = &nominal.mission.legs[0];
         let mut transfer = compute_transfer_from_pipeline(&input).unwrap();
-        let enriched = accept_waypoint_enrichment(
+        let safe = accept_passively_safe_arrival(
             &mut input.base,
             &mut transfer,
             0,
-            &suggestion_0.roe,
+            &arrival_0.roe,
             &leg_0.arrival_chief_mean,
         )
         .unwrap();
 
-        let enriched_leg_0 = &enriched.mission.legs[0];
-        let ei_enriched = compute_ei_separation(
-            &enriched_leg_0.post_arrival_roe,
-            &enriched_leg_0.arrival_chief_mean,
+        let safe_leg_0 = &safe.mission.legs[0];
+        let ei_safe = compute_ei_separation(
+            &safe_leg_0.post_arrival_roe,
+            &safe_leg_0.arrival_chief_mean,
         );
-        let ei_baseline = compute_ei_separation(&leg_0.post_arrival_roe, &leg_0.arrival_chief_mean);
-        assert!(ei_enriched.min_separation_km >= ei_baseline.min_separation_km);
+        let ei_nominal = compute_ei_separation(&leg_0.post_arrival_roe, &leg_0.arrival_chief_mean);
+        assert!(ei_safe.min_separation_km >= ei_nominal.min_separation_km);
         assert!(input.base.waypoints[0].velocity_ric_km_s.is_some());
 
-        let baseline_leg_1 = &baseline.mission.legs[1];
-        let enriched_leg_1 = &enriched.mission.legs[1];
+        let nominal_leg_1 = &nominal.mission.legs[1];
+        let safe_leg_1 = &safe.mission.legs[1];
         assert!(
-            (enriched_leg_1.total_dv_km_s - baseline_leg_1.total_dv_km_s).abs()
+            (safe_leg_1.total_dv_km_s - nominal_leg_1.total_dv_km_s).abs()
                 > CASCADE_DV_CHANGE_TOL_KM_S,
         );
     }

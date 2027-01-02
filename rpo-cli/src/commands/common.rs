@@ -7,8 +7,8 @@ use indicatif::ProgressBar;
 
 use rpo_core::mission::WaypointMission;
 use rpo_core::pipeline::{
-    apply_perch_enrichment, plan_waypoints_from_transfer, suggest_enrichment,
-    EnrichmentSuggestion, PipelineInput, TransferComputationInput, TransferResult,
+    apply_perch_design, plan_waypoints_from_transfer, design_perch_for_mission,
+    PerchDesign, PipelineInput, TransferComputationInput, TransferResult,
 };
 use rpo_core::propagation::{DragConfig, PropagationModel};
 use rpo_core::types::SpacecraftConfig;
@@ -23,7 +23,7 @@ use crate::output::overlays::resolve_drag_and_propagator;
 ///
 /// Groups everything that validate and MC commands need from the common
 /// pipeline prefix: transfer result, planned mission, propagation model,
-/// optional drag config, enrichment suggestion, almanac, and spinner.
+/// optional drag config, perch design, almanac, and spinner.
 pub struct PlannedMission {
     /// Transfer result (Lambert + perch handoff).
     pub transfer: TransferResult,
@@ -33,15 +33,15 @@ pub struct PlannedMission {
     pub propagator: PropagationModel,
     /// Auto-derived drag configuration, if `auto_drag` was set.
     pub derived_drag: Option<DragConfig>,
-    /// Enrichment suggestion applied to the perch, if any.
-    pub suggestion: Option<EnrichmentSuggestion>,
+    /// Perch design applied to the transfer, if passive safety was requested.
+    pub perch_design: Option<PerchDesign>,
     /// ANISE almanac (shared across downstream operations).
     pub almanac: Arc<Almanac>,
     /// CLI spinner for status messages. `None` if stderr is not a terminal.
     pub spinner: Option<ProgressBar>,
 }
 
-/// Run the shared pipeline prefix: transfer → almanac → drag → enrich → waypoints.
+/// Run the shared pipeline prefix: transfer → almanac → drag → perch design → waypoints.
 ///
 /// This extracts the identical orchestration logic shared by `validate` and `mc`
 /// commands. Both commands need full-physics support (almanac, optional drag),
@@ -76,9 +76,9 @@ pub fn plan_with_physics(
     )?;
 
     // After the drag: the perch has to stay safe under the dynamics of the plan.
-    let suggestion = suggest_enrichment(&transfer, &input.base, &propagator)?;
-    if let Some(ref s) = suggestion {
-        apply_perch_enrichment(&mut transfer, s)?;
+    let perch_design = design_perch_for_mission(&transfer, &input.base, &propagator)?;
+    if let Some(ref design) = perch_design {
+        apply_perch_design(&mut transfer, design)?;
     }
 
     status!(spinner, "Waypoint targeting...");
@@ -89,7 +89,7 @@ pub fn plan_with_physics(
         wp_mission,
         propagator,
         derived_drag,
-        suggestion,
+        perch_design,
         almanac,
         spinner,
     })

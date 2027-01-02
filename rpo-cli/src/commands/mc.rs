@@ -115,7 +115,7 @@ pub fn run(
             input: &input.base,
             propagator: &plan.propagator,
             auto_drag: plan.derived_drag.clone(),
-            suggestion: plan.suggestion,
+            perch_design: plan.perch_design,
             safety,
             precomputed_covariance: covariance_report,
         },

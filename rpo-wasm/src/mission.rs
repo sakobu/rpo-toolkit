@@ -18,7 +18,7 @@ use crate::error::WasmError;
 pub struct MissionResult {
     /// Pipeline output (mission, safety, covariance, etc.).
     pub output: PipelineOutput,
-    /// Transfer result (potentially mutated by enrichment).
+    /// Transfer result (its perch is moved if a passively safe one is applied).
     pub transfer: TransferResult,
 }
 

@@ -3,8 +3,8 @@
 use std::fmt::Write;
 
 use rpo_core::mission::{
-    AppliedEiAlignment, EnrichmentMode, EnrichmentSuggestion, FormationDesignReport,
-    WaypointEnrichment,
+    AppliedEiAlignment, ArrivalConstraint, ArrivalDesign, FormationDesignReport, PerchDesign,
+    SafetyRequirements,
 };
 
 use crate::output::fmt::{fmt_duration, fmt_m, fmt_roe_component};
@@ -18,27 +18,27 @@ const PROXIMITY_START_STATUS: &str = "NONE (deputy starts in proximity)";
 
 /// Write the complete Formation Design section to markdown output.
 ///
-/// Groups perch enrichment, waypoint enrichment advisory, and transit safety
+/// Groups the perch design, the safe arrivals (advisory), and transit safety
 /// under a single `## Formation Design` heading with narrative context.
 pub fn write_formation_design_md(out: &mut String, report: &FormationDesignReport) {
     let _ = writeln!(out, "## Formation Design\n");
 
-    write_perch_enrichment_md(out, report);
+    write_perch_design_md(out, report);
 
     // Consolidated e/i context block, which the sections below refer to.
     match report.perch {
-        EnrichmentSuggestion::Enriched { .. } => {
+        PerchDesign::PassivelySafe { .. } => {
             let _ = writeln!(
                 out,
                 "> **e/i context:** V-bar perch geometry has zero e/i separation by construction. \
-                 Perch enrichment establishes separation at the departure state, but waypoint \
+                 A passively safe perch has e/i separation at the departure state, but waypoint \
                  targeting preserves RIC position, not e/i geometry \u{2014} transit degradation is \
                  expected. For guided operations, operational safety (3D distance) is the \
                  governing constraint. e/i metrics are reported for completeness and free-drift \
                  contingency assessment.\n",
             );
         }
-        EnrichmentSuggestion::ProximityStart => {
+        PerchDesign::ProximityStart => {
             let _ = writeln!(
                 out,
                 "> **e/i context:** The mission starts from the relative orbit the deputy is \
@@ -46,10 +46,10 @@ pub fn write_formation_design_md(out: &mut String, report: &FormationDesignRepor
                  targeting preserves RIC position, not e/i geometry.\n",
             );
         }
-        EnrichmentSuggestion::Baseline { .. } => {}
+        PerchDesign::Nominal { .. } => {}
     }
 
-    write_waypoint_enrichment_md(out, report);
+    write_arrival_designs_md(out, report);
     write_transit_safety_md(out, report);
 }
 
@@ -66,14 +66,15 @@ pub fn write_formation_design_condensed_md(out: &mut String, report: &FormationD
 
     // Perch status summary
     let perch_line = match &report.perch {
-        EnrichmentSuggestion::Enriched { safe_perch, .. } => format!(
-            "ENRICHED ({}, \u{03b4}e = {}, \u{03b4}i = {})",
+        PerchDesign::PassivelySafe { safe_perch, requirements } => format!(
+            "PASSIVELY SAFE, {} ({}, \u{03b4}e = {}, \u{03b4}i = {})",
+            fmt_passive_separation(requirements),
             format_alignment(safe_perch.alignment),
             fmt_m(safe_perch.de_magnitude_km, 1),
             fmt_m(safe_perch.di_magnitude_km, 1),
         ),
-        EnrichmentSuggestion::Baseline { .. } => "NOT APPLIED (baseline)".to_string(),
-        EnrichmentSuggestion::ProximityStart => PROXIMITY_START_STATUS.to_string(),
+        PerchDesign::Nominal { .. } => "NOMINAL (passive safety not requested)".to_string(),
+        PerchDesign::ProximityStart => PROXIMITY_START_STATUS.to_string(),
     };
     let _ = writeln!(out, "| Perch | {perch_line} |");
 
@@ -104,14 +105,18 @@ pub fn write_formation_design_condensed_md(out: &mut String, report: &FormationD
 // Markdown helpers
 // ---------------------------------------------------------------------------
 
-/// Write perch enrichment section to markdown output (### heading).
-fn write_perch_enrichment_md(out: &mut String, report: &FormationDesignReport) {
-    let _ = writeln!(out, "### Perch Enrichment\n");
+/// Write the perch design section to markdown output (### heading).
+fn write_perch_design_md(out: &mut String, report: &FormationDesignReport) {
+    let _ = writeln!(out, "### Perch Passive Safety\n");
     match &report.perch {
-        EnrichmentSuggestion::Enriched { safe_perch, requirements } => {
+        PerchDesign::PassivelySafe { safe_perch, requirements } => {
             let _ = writeln!(out, "| Parameter | Value |");
             let _ = writeln!(out, "| --- | --- |");
-            let _ = writeln!(out, "| Status | ENRICHED |");
+            let _ = writeln!(
+                out,
+                "| Status | PASSIVELY SAFE, {} |",
+                fmt_passive_separation(requirements),
+            );
             let _ = writeln!(
                 out,
                 "| Alignment | {} |",
@@ -129,21 +134,21 @@ fn write_perch_enrichment_md(out: &mut String, report: &FormationDesignReport) {
             );
             let _ = writeln!(
                 out,
-                "| Smallest R/C separation | {} |",
+                "| Passive separation | {} |",
                 fmt_m(safe_perch.min_rc_separation_km, 1),
             );
             let _ = writeln!(
                 out,
-                "| Held without burns for | {} |",
+                "| Free-drift time | {} |",
                 fmt_duration(requirements.coast_s),
             );
             let _ = writeln!(out);
 
             // Before/after ROE comparison
-            let b = &safe_perch.baseline_roe;
+            let b = &safe_perch.nominal_roe;
             let e = &safe_perch.roe;
-            let _ = writeln!(out, "**Baseline \u{2192} Enriched ROE:**\n");
-            let _ = writeln!(out, "| Element | Baseline | Enriched |");
+            let _ = writeln!(out, "**Nominal \u{2192} Passively Safe Perch ROE:**\n");
+            let _ = writeln!(out, "| Element | Nominal | Passively safe |");
             let _ = writeln!(out, "| --- | --- | --- |");
             for (label, bv, ev) in [
                 ("\u{03b4}a", b.da, e.da),
@@ -162,12 +167,12 @@ fn write_perch_enrichment_md(out: &mut String, report: &FormationDesignReport) {
                 );
             }
         }
-        EnrichmentSuggestion::Baseline { .. } => {
+        PerchDesign::Nominal { .. } => {
             let _ = writeln!(out, "| Parameter | Value |");
             let _ = writeln!(out, "| --- | --- |");
-            let _ = writeln!(out, "| Status | NOT APPLIED (baseline) |");
+            let _ = writeln!(out, "| Status | NOMINAL (passive safety not requested) |");
         }
-        EnrichmentSuggestion::ProximityStart => {
+        PerchDesign::ProximityStart => {
             let _ = writeln!(out, "| Parameter | Value |");
             let _ = writeln!(out, "| --- | --- |");
             let _ = writeln!(out, "| Status | {PROXIMITY_START_STATUS} |");
@@ -176,36 +181,36 @@ fn write_perch_enrichment_md(out: &mut String, report: &FormationDesignReport) {
     let _ = writeln!(out);
 }
 
-/// Write waypoint enrichment advisory table to markdown output (### heading).
-fn write_waypoint_enrichment_md(out: &mut String, report: &FormationDesignReport) {
+/// Write the table of passively safe arrivals to markdown output (### heading).
+fn write_arrival_designs_md(out: &mut String, report: &FormationDesignReport) {
     if report.waypoints.is_empty() {
         return;
     }
-    let _ = writeln!(out, "### Waypoint Enrichment (Advisory)\n");
+    let _ = writeln!(out, "### Passively Safe Arrivals (Advisory)\n");
     let _ = writeln!(
         out,
-        "> Not applied to targeting. Separations are the smallest over the coast without \
-         burns in the safety requirements. See e/i context above.\n",
+        "> Not applied to targeting. Separations are the smallest over the free-drift \
+         time in the safety requirements. See e/i context above.\n",
     );
     let _ = writeln!(
         out,
-        "| Leg | Baseline separation | Safe arrival separation | Phase | Mode |",
+        "| Leg | Nominal arrival separation | Passively safe arrival separation | Phase | Given |",
     );
     let _ = writeln!(out, "| --- | --- | --- | --- | --- |");
     for (i, wp) in report.waypoints.iter().enumerate() {
         match wp {
-            WaypointEnrichment::Available(enriched) => {
+            ArrivalDesign::Available(arrival) => {
                 let _ = writeln!(
                     out,
                     "| {} | {} | {} | {:.1}\u{00b0} | {} |",
                     i + 1,
-                    fmt_m(enriched.baseline_coast_min_separation_km, 1),
-                    fmt_m(enriched.enriched_coast_min_separation_km, 1),
-                    enriched.enriched_ei.phase_angle_rad.to_degrees(),
-                    format_enrichment_mode(enriched.mode),
+                    fmt_m(arrival.nominal_coast_min_separation_km, 1),
+                    fmt_m(arrival.safe_coast_min_separation_km, 1),
+                    arrival.safe_ei.phase_angle_rad.to_degrees(),
+                    format_arrival_constraint(arrival.constraint),
                 );
             }
-            WaypointEnrichment::Unavailable { reason } => {
+            ArrivalDesign::Unavailable { reason } => {
                 let _ = writeln!(out, "| {} | N/A | none: {reason} | - | - |", i + 1);
             }
         }
@@ -274,6 +279,16 @@ fn write_transit_safety_md(out: &mut String, report: &FormationDesignReport) {
 // Private helpers
 // ---------------------------------------------------------------------------
 
+/// Passive separation with its free-drift time. A design is passively safe only
+/// for these two numbers, so name them with every claim.
+pub(crate) fn fmt_passive_separation(requirements: &SafetyRequirements) -> String {
+    format!(
+        "{} for {} of free drift",
+        fmt_m(requirements.min_separation_km, 1),
+        fmt_duration(requirements.coast_s),
+    )
+}
+
 /// Format e/i alignment strategy for display.
 fn format_alignment(alignment: AppliedEiAlignment) -> &'static str {
     match alignment {
@@ -282,11 +297,11 @@ fn format_alignment(alignment: AppliedEiAlignment) -> &'static str {
     }
 }
 
-/// Format enrichment mode for display.
-fn format_enrichment_mode(mode: EnrichmentMode) -> &'static str {
-    match mode {
-        EnrichmentMode::PositionOnly => "position-only",
-        EnrichmentMode::VelocityConstrained => "vel-constrained",
+/// Format what the plan gives at a waypoint for display.
+fn format_arrival_constraint(constraint: ArrivalConstraint) -> &'static str {
+    match constraint {
+        ArrivalConstraint::PositionOnly => "position-only",
+        ArrivalConstraint::VelocityConstrained => "vel-constrained",
     }
 }
 

@@ -14,11 +14,11 @@ use crate::mission::closest_approach::{
 use crate::mission::errors::MissionError;
 use crate::elements::roe_to_ric::roe_to_ric;
 use crate::mission::formation::{
-    EnrichmentSuggestion, FormationDesignError, WaypointEnrichment,
+    PerchDesign, FormationDesignError, ArrivalDesign,
     FormationDesignReport, SafetyRequirements, TransitSafetyReport,
 };
-use crate::mission::formation::perch::enrich_perch;
-use crate::mission::formation::waypoint::enrich_waypoint;
+use crate::mission::formation::perch::design_passively_safe_perch;
+use crate::mission::formation::waypoint::design_passively_safe_arrival;
 use crate::mission::formation::transit::assess_transit_safety;
 use crate::mission::free_drift::{compute_free_drift, FreeDriftAnalysis};
 use crate::mission::planning::compute_transfer_eclipse;
@@ -158,8 +158,8 @@ pub struct BuildOutputCtx<'a> {
     pub propagator: &'a PropagationModel,
     /// Auto-derived drag config, if any.
     pub auto_drag: Option<DragConfig>,
-    /// Enrichment suggestion, if formation design was requested.
-    pub suggestion: Option<EnrichmentSuggestion>,
+    /// Perch design, if passive safety was requested.
+    pub perch_design: Option<PerchDesign>,
     /// Pre-computed safety assessment (free-drift, POCA, COLA).
     pub safety: SafetyAnalysis,
     /// Pre-computed covariance report (skips on-demand computation when present).
@@ -205,11 +205,11 @@ pub fn build_output(
         })
     });
 
-    let formation_design = ctx.suggestion.and_then(|suggestion| {
+    let formation_design = ctx.perch_design.and_then(|perch_design| {
         let reqs = ctx.input.safety_requirements.as_ref()?;
         let waypoints = to_waypoints(&ctx.input.waypoints);
         Some(compute_formation_report(
-            suggestion,
+            perch_design,
             reqs,
             &wp_mission.legs,
             &waypoints,
@@ -355,12 +355,12 @@ pub fn plan_waypoints_from_transfer(
     )?)
 }
 
-/// Core enrichment computation shared by all entry points.
+/// Core perch design shared by all entry points.
 ///
-/// Returns [`EnrichmentSuggestion::ProximityStart`] if `plan` has no transfer:
+/// Returns [`PerchDesign::ProximityStart`] if `plan` has no transfer:
 /// the deputy then starts from its own state and `perch` is not used. Otherwise
 /// designs the perch for `plan.chief_at_arrival` and returns an
-/// [`EnrichmentSuggestion::Enriched`]; on failure
+/// [`PerchDesign::PassivelySafe`]; on failure
 /// propagates the underlying [`FormationDesignError`] without smuggling it
 /// into a third result variant — error handling is the caller's
 /// responsibility.
@@ -379,21 +379,21 @@ pub fn plan_waypoints_from_transfer(
 ///
 /// # Errors
 ///
-/// Returns [`FormationDesignError`] if [`enrich_perch`] fails: singular
+/// Returns [`FormationDesignError`] if [`design_passively_safe_perch`] fails: singular
 /// perch geometry, a separation that cannot be reached or held, propagation
 /// failure, or invalid chief elements.
-pub fn suggest_enrichment_from_parts(
+pub fn design_perch(
     plan: &MissionPlan,
     perch: &PerchGeometry,
     requirements: &SafetyRequirements,
     propagator: &PropagationModel,
-) -> Result<EnrichmentSuggestion, FormationDesignError> {
+) -> Result<PerchDesign, FormationDesignError> {
     if plan.transfer.is_none() {
-        return Ok(EnrichmentSuggestion::ProximityStart);
+        return Ok(PerchDesign::ProximityStart);
     }
-    let safe_perch = enrich_perch(perch, &plan.chief_at_arrival, requirements, propagator)?;
-    Ok(EnrichmentSuggestion::Enriched {
-        // SafePerch.alignment carries the resolved choice for `Auto`.
+    let safe_perch = design_passively_safe_perch(perch, &plan.chief_at_arrival, requirements, propagator)?;
+    Ok(PerchDesign::PassivelySafe {
+        // PassivelySafePerch.alignment carries the resolved choice for `Auto`.
         requirements: SafetyRequirements {
             alignment: safe_perch.alignment.into(),
             ..*requirements
@@ -402,10 +402,10 @@ pub fn suggest_enrichment_from_parts(
     })
 }
 
-/// Compute enrichment suggestion from a [`MissionInput`] without mutating the transfer.
+/// Design the perch for a [`MissionInput`] without mutating the transfer.
 ///
 /// Returns `Ok(None)` when `safety_requirements` is `None` (caller did not
-/// request enrichment), `Ok(Some(_))` on success, or propagates the
+/// request passive safety), `Ok(Some(_))` on success, or propagates the
 /// underlying [`FormationDesignError`] on failure.
 ///
 /// `propagator` is the model that the mission is planned with. It can differ from
@@ -413,79 +413,79 @@ pub fn suggest_enrichment_from_parts(
 ///
 /// # Errors
 ///
-/// Returns [`FormationDesignError`] when [`suggest_enrichment_from_parts`]
+/// Returns [`FormationDesignError`] when [`design_perch`]
 /// fails — see its documentation for the failure modes.
-pub fn suggest_enrichment(
+pub fn design_perch_for_mission(
     transfer: &TransferResult,
     input: &MissionInput,
     propagator: &PropagationModel,
-) -> Result<Option<EnrichmentSuggestion>, FormationDesignError> {
+) -> Result<Option<PerchDesign>, FormationDesignError> {
     input
         .safety_requirements
         .as_ref()
         .map(|reqs| {
-            suggest_enrichment_from_parts(&transfer.plan, &input.perch, reqs, propagator)
+            design_perch(&transfer.plan, &input.perch, reqs, propagator)
         })
         .transpose()
 }
 
-/// Apply accepted perch enrichment to the transfer result.
+/// Apply an accepted perch design to the transfer result.
 ///
-/// If the suggestion is [`EnrichmentSuggestion::Enriched`], re-solves the
-/// Lambert transfer so it arrives at the enriched perch, and updates the perch
-/// ROE, deputy state, Δv and arc to match. The other suggestions are no-ops.
+/// If the design is [`PerchDesign::PassivelySafe`], re-solves the
+/// Lambert transfer so it arrives at the passively safe perch, and updates the perch
+/// ROE, deputy state, Δv and arc to match. The other designs are no-ops.
 /// Must be called before [`plan_waypoints_from_transfer()`].
 ///
 /// # Errors
 ///
 /// Returns [`PipelineError::Mission`] if no transfer on the same Lambert branch
-/// reaches the enriched perch, and [`FormationDesignError::NoTransferToPerch`] if
-/// an enriched perch is applied to a mission that starts in proximity. `transfer`
+/// reaches that perch, and [`FormationDesignError::NoTransferToPerch`] if
+/// a passively safe perch is applied to a mission that starts in proximity. `transfer`
 /// is left untouched in both cases.
-pub fn apply_perch_enrichment(
+pub fn apply_perch_design(
     transfer: &mut TransferResult,
-    suggestion: &EnrichmentSuggestion,
+    design: &PerchDesign,
 ) -> Result<(), PipelineError> {
-    match suggestion {
-        EnrichmentSuggestion::Enriched { safe_perch, .. } => {
+    match design {
+        PerchDesign::PassivelySafe { safe_perch, .. } => {
             retarget_transfer(transfer, &safe_perch.roe)
         }
-        EnrichmentSuggestion::Baseline { .. } | EnrichmentSuggestion::ProximityStart => Ok(()),
+        PerchDesign::Nominal { .. } | PerchDesign::ProximityStart => Ok(()),
     }
 }
 
-/// Accept an enriched ROE at a specific waypoint and replan from there.
+/// Accept a passively safe arrival at a waypoint and replan from there.
 ///
-/// Converts the enriched ROE to a concrete RIC velocity via the exact
+/// Converts the safe ROE to a concrete RIC velocity via the exact
 /// `roe_to_ric`, updates the waypoint's velocity target, and
 /// replans from that waypoint onward.
 ///
-/// This is the waypoint-level analog of [`apply_perch_enrichment`] +
-/// `replan_from_transfer`: the user sees the enriched suggestion, accepts it,
-/// and the system replans with the enriched target.
+/// This is the waypoint-level analog of [`apply_perch_design`] +
+/// `replan_from_transfer`: the user sees the safe arrival, accepts it,
+/// and the system replans with it.
 ///
 /// # Arguments
 /// * `input` — mutable pipeline input (waypoint velocity will be updated)
 /// * `transfer` — mutable transfer result; passed through to replanning
-///   and modified in-place if enrichment applies
-/// * `waypoint_index` — which waypoint to enrich (0-indexed)
-/// * `enriched_roe` — the accepted enriched ROE from `enrich_waypoint`
+///   and modified in-place if the perch design applies
+/// * `waypoint_index` — which waypoint the arrival is for (0-indexed)
+/// * `safe_roe` — the accepted ROE from `design_passively_safe_arrival`
 /// * `chief_at_waypoint` — chief mean elements at the waypoint epoch
 ///
 /// # Invariants
 /// - `chief_at_waypoint` must be valid mean elements
 ///   (`a_km > 0`, `0 ≤ e < 1`) at the waypoint epoch.
-/// - `transfer` is modified in-place by enrichment; caller must not
+/// - `transfer` is modified in-place by the perch design; caller must not
 ///   assume it is unchanged after this call.
 ///
 /// # Errors
 /// Returns [`PipelineError`] if `waypoint_index` is out of bounds,
 /// if ROE-to-RIC conversion fails, or if replanning fails.
-pub fn accept_waypoint_enrichment(
+pub fn accept_passively_safe_arrival(
     input: &mut MissionInput,
     transfer: &mut TransferResult,
     waypoint_index: usize,
-    enriched_roe: &QuasiNonsingularROE,
+    safe_roe: &QuasiNonsingularROE,
     chief_at_waypoint: &MeanElements,
 ) -> Result<PipelineOutput, PipelineError> {
     // Bounds check using the existing mission-level error variant.
@@ -498,30 +498,30 @@ pub fn accept_waypoint_enrichment(
         ));
     }
 
-    // Convert enriched ROE → RIC state (same position, velocity derived).
-    let ric = roe_to_ric(enriched_roe, chief_at_waypoint)?;
+    // Convert safe ROE → RIC state (same position, velocity derived).
+    let ric = roe_to_ric(safe_roe, chief_at_waypoint)?;
 
-    // Update the waypoint's velocity: None → Some(enriched_velocity).
+    // Update the waypoint's velocity: None → Some(safe velocity).
     input.waypoints[waypoint_index].velocity_ric_km_s = Some(ric.velocity_ric_km_s.into());
 
     // Replan from the modified waypoint.
     replan_from_transfer(transfer, input, waypoint_index, None)
 }
 
-/// Build a [`FormationDesignReport`] from a perch enrichment suggestion,
+/// Build a [`FormationDesignReport`] from a perch design,
 /// safety requirements, and completed maneuver legs.
 ///
 /// Computes transit e/i monitoring for each leg and aggregates into a
 /// report suitable for serialization to CLI or API clients.
 ///
 /// Applies R2 (resolve alignment once at perch, propagate to all waypoints),
-/// then enriches each waypoint and assesses transit safety per leg.
+/// then designs a safe arrival per waypoint and assesses transit safety per leg.
 /// Uses per-leg chief mean elements (which evolve under J2) rather than a
 /// single chief epoch, so that position and e/i geometry are evaluated at the
 /// correct epoch for each leg.
 ///
 /// # Arguments
-/// * `perch_suggestion` — perch enrichment outcome (baseline or enriched).
+/// * `perch_design` — perch design outcome.
 /// * `reqs` — safety requirements (min separation, alignment preference).
 /// * `legs` — completed maneuver legs from targeting (1:1 with `waypoints`).
 /// * `waypoints` — domain waypoints with optional velocity constraints.
@@ -534,7 +534,7 @@ pub fn accept_waypoint_enrichment(
 /// - `reqs.min_separation_km > 0`.
 #[must_use]
 pub fn compute_formation_report(
-    perch_suggestion: EnrichmentSuggestion,
+    perch_design: PerchDesign,
     reqs: &SafetyRequirements,
     legs: &[crate::mission::types::ManeuverLeg],
     waypoints: &[crate::mission::types::Waypoint],
@@ -547,21 +547,21 @@ pub fn compute_formation_report(
     );
 
     // R2: resolve alignment once at perch, propagate to all waypoints.
-    // When perch enrichment succeeded the resolved concrete alignment
-    // (Auto → Parallel or AntiParallel) is on the suggestion; without a
+    // When the perch is passively safe the resolved concrete alignment
+    // (Auto → Parallel or AntiParallel) is on the design; without a
     // designed perch, each waypoint resolves the caller's `reqs` itself.
-    let resolved_reqs = perch_suggestion
+    let resolved_reqs = perch_design
         .resolved_requirements()
         .copied()
         .unwrap_or(*reqs);
 
     // Safe arrival per waypoint: compared with the planned velocity if the
     // waypoint has one, else with the smallest ROE at the position.
-    let enriched_waypoints = legs
+    let arrivals = legs
         .iter()
         .zip(waypoints)
         .map(|(leg, wp)| {
-            enrich_waypoint(
+            design_passively_safe_arrival(
                 &leg.to_position_ric_km,
                 wp.velocity_ric_km_s.as_ref(),
                 &leg.arrival_chief_mean,
@@ -570,7 +570,7 @@ pub fn compute_formation_report(
             )
             .into()
         })
-        .collect::<Vec<WaypointEnrichment>>();
+        .collect::<Vec<ArrivalDesign>>();
 
     // Advisory: transit e/i separation per leg.
     // assess_transit_safety reads per-sample chief from trajectory internally.
@@ -585,8 +585,8 @@ pub fn compute_formation_report(
         .fold(None, |acc, v| Some(acc.map_or(v, |a: f64| a.min(v))));
 
     FormationDesignReport {
-        perch: perch_suggestion,
-        waypoints: enriched_waypoints,
+        perch: perch_design,
+        waypoints: arrivals,
         transit_safety,
         mission_min_ei_separation_km,
     }
@@ -646,12 +646,12 @@ pub fn build_lean_plan_result(
 ///
 /// WASM-eligible: accepts a [`TransferResult`] (from the server's `compute_transfer`
 /// or from client-side proximity classification) and runs the full planning
-/// pipeline: enrichment, waypoint targeting, safety analysis, output assembly.
+/// pipeline: perch design, waypoint targeting, safety analysis, output assembly.
 ///
 /// # Arguments
 ///
 /// * `transfer` — pre-computed transfer result; modified in-place if perch
-///   enrichment applies (see [`apply_perch_enrichment`]).
+///   a perch design applies (see [`apply_perch_design`]).
 /// * `input` — pipeline input defining waypoints, propagator, safety config,
 ///   and optional COLA/covariance settings.
 ///
@@ -671,9 +671,9 @@ pub fn execute_mission_from_transfer(
 ) -> Result<PipelineOutput, PipelineError> {
     let propagator = to_propagation_model(&input.propagator);
 
-    let suggestion = suggest_enrichment(transfer, input, &propagator)?;
-    if let Some(ref s) = suggestion {
-        apply_perch_enrichment(transfer, s)?;
+    let perch_design = design_perch_for_mission(transfer, input, &propagator)?;
+    if let Some(ref design) = perch_design {
+        apply_perch_design(transfer, design)?;
     }
 
     let wp_mission = plan_waypoints_from_transfer(transfer, input, &propagator)?;
@@ -688,7 +688,7 @@ pub fn execute_mission_from_transfer(
             input,
             propagator: &propagator,
             auto_drag: None,
-            suggestion,
+            perch_design,
             safety,
             precomputed_covariance: None,
         },
@@ -707,7 +707,7 @@ pub fn execute_mission_from_transfer(
 /// # Arguments
 ///
 /// * `transfer` — pre-computed transfer result; modified in-place if perch
-///   enrichment applies.
+///   a perch design applies.
 /// * `input` — pipeline input with current waypoints.
 /// * `modified_index` — 0-based index of the waypoint that changed.
 /// * `cached_mission` — optional previously planned mission; legs before
@@ -732,9 +732,9 @@ pub fn replan_from_transfer(
 ) -> Result<PipelineOutput, PipelineError> {
     let propagator = to_propagation_model(&input.propagator);
 
-    let suggestion = suggest_enrichment(transfer, input, &propagator)?;
-    if let Some(ref s) = suggestion {
-        apply_perch_enrichment(transfer, s)?;
+    let perch_design = design_perch_for_mission(transfer, input, &propagator)?;
+    if let Some(ref design) = perch_design {
+        apply_perch_design(transfer, design)?;
     }
 
     let waypoints = to_waypoints(&input.waypoints);
@@ -764,7 +764,7 @@ pub fn replan_from_transfer(
             input,
             propagator: &propagator,
             auto_drag: None,
-            suggestion,
+            perch_design,
             safety,
             precomputed_covariance: None,
         },

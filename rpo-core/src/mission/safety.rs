@@ -71,7 +71,7 @@ pub enum SafetyError {
 /// E/I vector separation metrics for a single ROE state.
 ///
 /// See [`compute_ei_separation`]. Used by both safety analysis and formation
-/// design enrichment.
+/// design.
 #[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
 #[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]

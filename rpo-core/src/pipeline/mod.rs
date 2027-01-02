@@ -28,22 +28,22 @@ pub use convert::{resolve_propagator, to_propagation_model, to_waypoints};
 pub use delta_v::plan_total_dv_km_s;
 pub use errors::{PipelineError, SafetyAnalysisError};
 pub use execute::{
-    accept_waypoint_enrichment, apply_perch_enrichment, build_lean_plan_result, build_output,
+    accept_passively_safe_arrival, apply_perch_design, build_lean_plan_result, build_output,
     BuildOutputCtx, compute_formation_report,
     compute_free_drift_analysis, compute_free_drift_poca, compute_mission_covariance,
     compute_poca_analysis, compute_safety_analysis, execute_mission_from_transfer,
-    plan_waypoints_from_transfer, replan_from_transfer, resolve_cola_config, suggest_enrichment,
-    suggest_enrichment_from_parts,
+    plan_waypoints_from_transfer, replan_from_transfer, resolve_cola_config, design_perch_for_mission,
+    design_perch,
 };
 pub use projections::{
     LeanPlanResult, LegSummary, LegTrajectory, TrajectoryPoint, TransferSummary,
     propagated_to_point, resample_propagated,
 };
 pub use transfer::{
-    compute_transfer, compute_transfer_with_enrichment, execute_mission, plan_mission,
+    compute_transfer, compute_transfer_with_perch_design, execute_mission, plan_mission,
     ArcDensificationError,
 };
-pub use crate::mission::formation::EnrichmentSuggestion;
+pub use crate::mission::formation::PerchDesign;
 pub use types::{
     default_perch, MissionInput, PipelineInput, PipelineOutput,
     PlanVariant, PropagatorChoice, SafetyAnalysis, SafetyCheck, SafetyCheckFailure, SpacecraftChoice,

@@ -1,6 +1,6 @@
 # RPO WASM Engine
 
-The `rpo-wasm` crate provides WebAssembly bindings for the RPO analytical engine. It covers classification, Lambert transfer (in-tree Izzo solver), waypoint mission planning, safety analysis, covariance propagation, eclipse computation, formation design enrichment, state queries, orbital elements and frame conversions. All functions run entirely in the browser with no server round-trip. TypeScript definitions are auto-generated via `tsify-next`.
+The `rpo-wasm` crate provides WebAssembly bindings for the RPO analytical engine. It covers classification, Lambert transfer (in-tree Izzo solver), waypoint mission planning, safety analysis, covariance propagation, eclipse computation, passively safe perches and arrivals, state queries, orbital elements and frame conversions. All functions run entirely in the browser with no server round-trip. TypeScript definitions are auto-generated via `tsify-next`.
 
 ## Build
 
@@ -146,18 +146,18 @@ const mission = plan_waypoint_mission(
 
 In-tree Izzo Lambert solver. Single solver code path. Multi-rev respects the requested direction. `TransferDirection::Auto` evaluates short-way and long-way and returns the lower-Δv branch.
 
-| Function                          | Return                  | Fallible |
-| --------------------------------- | ----------------------- | -------- |
-| `solve_lambert`                   | `LambertTransfer`       | yes      |
-| `solve_lambert_with_config`       | `LambertTransfer`       | yes      |
-| `solve_lambert_branches`          | `LambertTransfer[]`     | yes      |
-| `compute_transfer_with_enrichment`| `ComputeTransferOutput` | yes      |
+| Function                             | Return                  | Fallible |
+| ------------------------------------ | ----------------------- | -------- |
+| `solve_lambert`                      | `LambertTransfer`       | yes      |
+| `solve_lambert_with_config`          | `LambertTransfer`       | yes      |
+| `solve_lambert_branches`             | `LambertTransfer[]`     | yes      |
+| `compute_transfer_with_perch_design` | `ComputeTransferOutput` | yes      |
 
 ```typescript
 solve_lambert(departure: StateVector, arrival: StateVector): LambertTransfer
 solve_lambert_with_config(departure: StateVector, arrival: StateVector, config: LambertConfig): LambertTransfer
 solve_lambert_branches(departure: StateVector, arrival: StateVector, max_revs: number): LambertTransfer[]
-compute_transfer_with_enrichment(input: TransferComputationInput, safety_requirements: SafetyRequirements | null | undefined, propagator: PropagatorChoice): ComputeTransferOutput
+compute_transfer_with_perch_design(input: TransferComputationInput, safety_requirements: SafetyRequirements | null | undefined, propagator: PropagatorChoice): ComputeTransferOutput
 ```
 
 `solve_lambert` solves the single-revolution direct problem with `TransferDirection::Auto`.
@@ -168,7 +168,7 @@ These three functions solve the two-body problem. In LEO, J2 moves the real arri
 
 `solve_lambert_branches` returns every feasible Lambert branch (short-way + long-way, 0..=max_revs revolutions) sorted by Δv ascending. Designed for "browse transfer options" UX where the operator picks a branch.
 
-`compute_transfer_with_enrichment` is the higher-level pipeline: classify → Lambert → J2 correction → perch geometry → arc densification, with optional perch enrichment. The two-body Lambert solution is the first guess; the burns are then corrected so that the deputy reaches the perch with J2 acting on both spacecraft. `transfer.plan.transfer.dynamics` is `"j2"` for a corrected transfer. A transfer that passes below the surface and cannot be corrected is returned uncorrected, with `dynamics: "two_body"` and `feasibility.kind: "sub_surface"`. Output bundles a `TransferResult` and an `EnrichmentSuggestion` (`status` is `"proximity_start"` when the deputy is already in proximity, else `"baseline"` when no requirements are supplied and `"enriched"` on success). The perch is designed for the dynamics in `propagator`. Lambert-stage failures, including a J2 correction that does not converge, throw `WasmError` with code `lambert`; enrichment failures throw with code `formation`.
+`compute_transfer_with_perch_design` is the higher-level pipeline: classify → Lambert → J2 correction → perch geometry → arc densification, with an optional passively safe perch. The two-body Lambert solution is the first guess; the burns are then corrected so that the deputy reaches the perch with J2 acting on both spacecraft. `transfer.plan.transfer.dynamics` is `"j2"` for a corrected transfer. A transfer that passes below the surface and cannot be corrected is returned uncorrected, with `dynamics: "two_body"` and `feasibility.kind: "sub_surface"`. Output bundles a `TransferResult` and a `PerchDesign` (`status` is `"proximity_start"` when the deputy is already in proximity, else `"nominal"` when no requirements are supplied and `"passively_safe"` on success). The perch is designed for the dynamics in `propagator`. Lambert-stage failures, including a J2 correction that does not converge, throw `WasmError` with code `lambert`; perch design failures throw with code `formation`.
 
 ```typescript
 // Single-rev, auto direction
@@ -184,10 +184,10 @@ const m2 = solve_lambert_with_config(departure, arrival, {
 const branches = solve_lambert_branches(departure, arrival, 2);
 
 // Full far-field pipeline
-const { transfer: tx, enrichment } = compute_transfer_with_enrichment(
+const { transfer: tx, perch_design } = compute_transfer_with_perch_design(
   transferInput,
-  safetyRequirements,  // pass null for the baseline-only path
-  "j2",                // dynamics that an enriched perch is designed for
+  safetyRequirements,  // pass null for the nominal perch
+  "j2",                // dynamics that a passively safe perch is designed for
 );
 ```
 
@@ -205,7 +205,7 @@ execute_mission_from_transfer(transfer: TransferResult, input: MissionInput): Mi
 replan_from_transfer(transfer: TransferResult, input: MissionInput, modified_index: number, cached_mission?: WaypointMission | null): MissionResult
 ```
 
-`execute_mission_from_transfer` runs the full analytical pipeline from a `TransferResult` produced by `compute_transfer_with_enrichment` (or any other route that yields one).
+`execute_mission_from_transfer` runs the full analytical pipeline from a `TransferResult` produced by `compute_transfer_with_perch_design` (or any other route that yields one).
 
 `replan_from_transfer` re-executes the mission after modifying a waypoint. When a `cached_mission` is provided, converged legs before `modified_index` are preserved, avoiding redundant re-targeting.
 
@@ -407,64 +407,64 @@ try {
 }
 ```
 
-### Enrichment
+### Passive safety
 
-Formation design enrichment: suggest safe-perch alternatives, apply them, and re-execute the mission with enriched waypoints. An enriched perch or waypoint keeps `min_separation_km` from the flight path of the chief for `coast_s` without burns (default one day), under the J2 and drag of the given propagator. See [formation-design.md](formation-design.md).
+Design passively safe perches and arrivals, apply them, and re-execute the mission with them. A passively safe perch or arrival keeps `min_separation_km` from the flight path of the chief for `coast_s` without burns (default one day), under the J2 and drag of the given propagator. See [formation-design.md](formation-design.md).
 
-| Function                     | Return                   | Fallible |
-| ---------------------------- | ------------------------ | -------- |
-| `suggest_enrichment`         | `EnrichmentSuggestion?`  | yes      |
-| `apply_perch_enrichment`     | `TransferResult`         | yes      |
-| `accept_waypoint_enrichment` | `EnrichmentAcceptResult` | yes      |
-| `enrich_waypoint`            | `EnrichedWaypoint`       | yes      |
-| `roe_to_ric`                 | `RICState`               | yes      |
+| Function                        | Return                 | Fallible |
+| ------------------------------- | ---------------------- | -------- |
+| `design_perch_for_mission`      | `PerchDesign?`         | yes      |
+| `apply_perch_design`            | `TransferResult`       | yes      |
+| `accept_passively_safe_arrival` | `AcceptArrivalResult`  | yes      |
+| `design_passively_safe_arrival` | `PassivelySafeArrival` | yes      |
+| `roe_to_ric`                    | `RICState`             | yes      |
 
 ```typescript
-suggest_enrichment(transfer: TransferResult, input: MissionInput): EnrichmentSuggestion | undefined
-apply_perch_enrichment(transfer: TransferResult, suggestion: EnrichmentSuggestion): TransferResult
-accept_waypoint_enrichment(input: MissionInput, transfer: TransferResult, waypoint_index: number, enriched_roe: QuasiNonsingularROE, chief_at_waypoint: MeanElements): EnrichmentAcceptResult
-enrich_waypoint(position_ric_km: [number, number, number], velocity_ric_km_s: [number, number, number] | null, chief_mean: MeanElements, requirements: SafetyRequirements, propagator: PropagatorChoice): EnrichedWaypoint
+design_perch_for_mission(transfer: TransferResult, input: MissionInput): PerchDesign | undefined
+apply_perch_design(transfer: TransferResult, design: PerchDesign): TransferResult
+accept_passively_safe_arrival(input: MissionInput, transfer: TransferResult, waypoint_index: number, safe_roe: QuasiNonsingularROE, chief_at_waypoint: MeanElements): AcceptArrivalResult
+design_passively_safe_arrival(position_ric_km: [number, number, number], velocity_ric_km_s: [number, number, number] | null, chief_mean: MeanElements, requirements: SafetyRequirements, propagator: PropagatorChoice): PassivelySafeArrival
 roe_to_ric(roe: QuasiNonsingularROE, chief_mean: MeanElements): RICState
 ```
 
-`suggest_enrichment` checks whether perch enrichment is available for a given transfer and pipeline input, designed for the dynamics in `input.propagator`. Returns `undefined` if safety requirements are not configured. For a deputy already in proximity the status is `"proximity_start"`: no transfer ends at a perch, so there is none to design, and the mission starts from the deputy's own state.
+`design_perch_for_mission` designs a passively safe perch for a given transfer and pipeline input, under the dynamics in `input.propagator`. Returns `undefined` if safety requirements are not configured. For a deputy already in proximity the status is `"proximity_start"`: no transfer ends at a perch, so there is none to design, and the mission starts from the deputy's own state.
 
-`apply_perch_enrichment` re-solves the Lambert transfer so it arrives at the enriched safe perch, keeping the time of flight, direction and revolutions. It returns the updated transfer, including its new Δv and perch states. Other suggestions change nothing. Throws if no transfer on that branch reaches the enriched perch, or if an enriched perch is applied to a mission that starts in proximity.
+`apply_perch_design` re-solves the Lambert transfer so it arrives at the passively safe perch, keeping the time of flight, direction and revolutions. It returns the updated transfer, including its new Δv and perch states. Other designs change nothing. Throws if no transfer on that branch reaches that perch, or if a passively safe perch is applied to a mission that starts in proximity.
 
-`accept_waypoint_enrichment` updates a waypoint's ROE target to enriched values, then re-runs the full mission pipeline. Returns both the new pipeline output and the mutated input/transfer.
+`accept_passively_safe_arrival` updates a waypoint's velocity target to the safe arrival, then re-runs the full mission pipeline. Returns both the new pipeline output and the mutated input/transfer.
 
-`enrich_waypoint` computes a safe arrival at a single RIC (Radial-In-track-Cross-track) position for a "safe alternative" card. `baseline_coast_min_separation_km` and `enriched_coast_min_separation_km` are the smallest separations over the coast, before and after. A planned arrival that is already safe comes back unchanged. Throws if the position has no safe arrival, which is the case for every position closer to the flight path than the separation, such as one straight ahead or behind. The `position_ric_km` and `velocity_ric_km_s` parameters accept plain arrays, deserialized internally via `serde_wasm_bindgen` -- see [JsValue Parameters](#jsvalue-parameters).
+`design_passively_safe_arrival` computes a safe arrival at a single RIC (Radial-In-track-Cross-track) position for a "safe alternative" card. `nominal_coast_min_separation_km` and `safe_coast_min_separation_km` are the smallest separations over the coast, before and after. A planned arrival that is already safe comes back unchanged. Throws if the position has no safe arrival, which is the case for every position closer to the flight path than the separation, such as one straight ahead or behind. The `position_ric_km` and `velocity_ric_km_s` parameters accept plain arrays, deserialized internally via `serde_wasm_bindgen` -- see [JsValue Parameters](#jsvalue-parameters).
 
-`roe_to_ric` converts an ROE state to RIC position and velocity. Use the velocity of `EnrichedWaypoint.roe` as a waypoint's `velocity_ric_km_s` to fly the safe alternative.
+`roe_to_ric` converts an ROE state to RIC position and velocity. Use the velocity of `PassivelySafeArrival.roe` as a waypoint's `velocity_ric_km_s` to fly the safe alternative.
 
 ```typescript
-// Check for enrichment suggestion
-const suggestion = suggest_enrichment(transfer, pipelineInput);
-if (suggestion !== undefined) {
-  // Apply perch enrichment
-  const enrichedTransfer = apply_perch_enrichment(transfer, suggestion);
+// Design a passively safe perch
+const design = design_perch_for_mission(transfer, pipelineInput);
+if (design !== undefined) {
+  // Aim the transfer at it
+  const safeTransfer = apply_perch_design(transfer, design);
 }
 
-// Accept enrichment for a specific waypoint
+// Accept a passively safe arrival at a waypoint
 try {
   const {
     output,
     input: updatedInput,
     transfer: updatedTransfer,
-  } = accept_waypoint_enrichment(
+  } = accept_passively_safe_arrival(
     pipelineInput,
     transfer,
     1,
-    enrichedRoe,
+    safeRoe,
     chiefAtWaypoint,
   );
 } catch (e) {
-  console.error("Enrichment accept failed:", e.message);
+  console.error("Safe arrival not accepted:", e.message);
 }
 
-// Per-waypoint enrichment preview
+// Preview of a safe arrival
 try {
-  const enriched = enrich_waypoint(
+  const safeArrival = design_passively_safe_arrival(
     [0.3, -2.0, 0.2], // position_ric_km
     null, // velocity_ric_km_s (optional)
     chiefMean,
@@ -472,7 +472,7 @@ try {
     { j2_drag: { drag } }, // or "j2"
   );
 } catch (e) {
-  console.error("Waypoint enrichment failed:", e.message);
+  console.error("No safe arrival:", e.message);
 }
 ```
 
@@ -560,16 +560,16 @@ engine_constants(): EngineConstants
 
 Output-only structs that exist solely for WASM boundary compatibility. These wrap collections or combine multiple return values that cannot be passed directly across the WASM boundary. They are `Tsify` structs with `into_wasm_abi` only (never passed from JS to Rust).
 
-| Type                     | Fields                                                                       | Description                                             |
-| ------------------------ | ---------------------------------------------------------------------------- | ------------------------------------------------------- |
-| `MissionResult`          | `output: PipelineOutput`, `transfer: TransferResult`                         | Combined pipeline output and mutated transfer           |
-| `EnrichmentAcceptResult` | `output: PipelineOutput`, `input: MissionInput`, `transfer: TransferResult` | Pipeline output, mutated input, and mutated transfer    |
-| `FreeDriftResult`        | `analyses: FreeDriftAnalysis[]`                                              | Per-leg free-drift analysis results                     |
-| `PocaResult`             | `legs: ClosestApproach[][]`                                                  | Per-leg POCA results (outer = legs, inner = approaches) |
-| `ResampledTrajectory`    | `states: PropagatedState[]`                                                  | Resampled propagated states along a leg                 |
-| `ComputeTransferOutput`  | `transfer: TransferResult`, `enrichment: EnrichmentSuggestion`               | Transfer and its perch enrichment outcome               |
-| `TransitSafetyResult`    | `legs: (TransitSafetyReport \| undefined)[]`                                 | Per-leg e/i separation profiles                         |
-| `WasmError`              | `code: WasmErrorCode`, `message: string`, `details?: string`                 | Structured error with machine-readable code             |
+| Type                    | Fields                                                                      | Description                                             |
+| ----------------------- | --------------------------------------------------------------------------- | ------------------------------------------------------- |
+| `MissionResult`         | `output: PipelineOutput`, `transfer: TransferResult`                        | Combined pipeline output and mutated transfer           |
+| `AcceptArrivalResult`   | `output: PipelineOutput`, `input: MissionInput`, `transfer: TransferResult` | Pipeline output, mutated input, and mutated transfer    |
+| `FreeDriftResult`       | `analyses: FreeDriftAnalysis[]`                                             | Per-leg free-drift analysis results                     |
+| `PocaResult`            | `legs: ClosestApproach[][]`                                                 | Per-leg POCA results (outer = legs, inner = approaches) |
+| `ResampledTrajectory`   | `states: PropagatedState[]`                                                 | Resampled propagated states along a leg                 |
+| `ComputeTransferOutput` | `transfer: TransferResult`, `perch_design: PerchDesign`                     | Transfer and its perch design                           |
+| `TransitSafetyResult`   | `legs: (TransitSafetyReport \| undefined)[]`                                | Per-leg e/i separation profiles                         |
+| `WasmError`             | `code: WasmErrorCode`, `message: string`, `details?: string`                | Structured error with machine-readable code             |
 
 For full field definitions, consult the generated `rpo_wasm.d.ts`.
 
@@ -577,11 +577,11 @@ For full field definitions, consult the generated `rpo_wasm.d.ts`.
 
 Three parameters across two functions use `JsValue` instead of typed Tsify bindings. This is required when tsify cannot generate `FromWasmAbi` for bare `Vec<T>` or fixed-size arrays.
 
-| Function                | Parameter           | Expected JS Type                   | Reason                                                     |
-| ----------------------- | ------------------- | ---------------------------------- | ---------------------------------------------------------- |
-| `plan_waypoint_mission` | `waypoints`         | `WaypointInput[]`                  | tsify cannot generate `FromWasmAbi` for `Vec<T>`           |
-| `enrich_waypoint`       | `position_ric_km`   | `[number, number, number]`         | tsify cannot generate `FromWasmAbi` for `[f64; 3]`         |
-| `enrich_waypoint`       | `velocity_ric_km_s` | `[number, number, number] \| null` | tsify cannot generate `FromWasmAbi` for `Option<[f64; 3]>` |
+| Function                        | Parameter           | Expected JS Type                   | Reason                                                     |
+| ------------------------------- | ------------------- | ---------------------------------- | ---------------------------------------------------------- |
+| `plan_waypoint_mission`         | `waypoints`         | `WaypointInput[]`                  | tsify cannot generate `FromWasmAbi` for `Vec<T>`           |
+| `design_passively_safe_arrival` | `position_ric_km`   | `[number, number, number]`         | tsify cannot generate `FromWasmAbi` for `[f64; 3]`         |
+| `design_passively_safe_arrival` | `velocity_ric_km_s` | `[number, number, number] \| null` | tsify cannot generate `FromWasmAbi` for `Option<[f64; 3]>` |
 
 These parameters are deserialized internally via `serde_wasm_bindgen`. Pass plain JavaScript objects/arrays -- they are serialized automatically. On deserialization failure, a `WasmError` with code `deserialization` is thrown.
 
@@ -605,15 +605,15 @@ A far-field mission begins with a Lambert transfer computed locally in the brows
 Browser (WASM)                              Server
 --------------                              ------
 classify_separation() -> far_field
-compute_transfer_with_enrichment()
+compute_transfer_with_perch_design()
                                             extract_drag -> drag_result
 execute_mission_from_transfer()
 compute_safety_analysis()
 compute_mission_covariance()
 compute_mission_eclipse()
-suggest_enrichment()
-  ... user reviews enrichment ...
-apply_perch_enrichment()
+design_perch_for_mission()
+  ... user reviews the perch ...
+apply_perch_design()
   ... user edits waypoints ...
 replan_from_transfer()
 compute_safety_analysis()
@@ -624,13 +624,13 @@ compute_safety_analysis()
 
 ### Proximity Mission
 
-A proximity mission needs no Lambert transfer (spacecraft are already co-orbital). `compute_transfer_with_enrichment` still accepts it, and returns the `TransferResult` that `replan_from_transfer` and `accept_waypoint_enrichment` take, with no `plan.transfer`. The server is used only for drag extraction and final validation.
+A proximity mission needs no Lambert transfer (spacecraft are already co-orbital). `compute_transfer_with_perch_design` still accepts it, and returns the `TransferResult` that `replan_from_transfer` and `accept_passively_safe_arrival` take, with no `plan.transfer`. The server is used only for drag extraction and final validation.
 
 ```
 Browser (WASM)                              Server
 --------------                              ------
 classify_separation() -> proximity
-compute_transfer_with_enrichment()
+compute_transfer_with_perch_design()
                                             extract_drag -> drag_result
 execute_mission_from_transfer()
 compute_safety_analysis()
@@ -638,8 +638,8 @@ compute_mission_covariance()
 compute_mission_eclipse()
   ... user edits waypoints ...
 replan_from_transfer()
-enrich_waypoint()                           (per-waypoint safe alternative preview)
-accept_waypoint_enrichment()
+design_passively_safe_arrival()             (per-waypoint safe alternative preview)
+accept_passively_safe_arrival()
 compute_safety_analysis()
   ... user reviews mission ...
                                             validate -> progress* + validation_result

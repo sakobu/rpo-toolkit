@@ -268,7 +268,7 @@ The browser handles all analytical operations via WASM. The server is called onl
 Browser (WASM)                              Server
 ──────────────                              ──────
 classify_separation() → far_field
-compute_transfer_with_enrichment() (μs)
+compute_transfer_with_perch_design() (μs)
                                             extract_drag → drag_result (~3s)
 plan_waypoint_mission()
 compute_safety_analysis()

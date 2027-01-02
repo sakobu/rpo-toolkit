@@ -67,12 +67,12 @@ pub(crate) fn write_summary_block_mission(
         );
         let ei_status = if assessment.ei_separation_pass {
             status_emoji(true)
-        } else if output.starts_at_enriched_perch() {
+        } else if output.starts_at_passively_safe_perch() {
             "\u{26a0}\u{fe0f} BELOW THRESHOLD"
         } else {
             status_emoji(false)
         };
-        let ei_label = if output.starts_at_enriched_perch() {
+        let ei_label = if output.starts_at_passively_safe_perch() {
             "Min guided-trajectory e/i"
         } else {
             "Min e/i separation"

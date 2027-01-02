@@ -62,7 +62,7 @@ pub enum PipelineError {
     /// Lambert visualization-arc densification error.
     #[error(transparent)]
     ArcDensification(#[from] ArcDensificationError),
-    /// Formation-design / perch-enrichment error.
+    /// Formation-design error.
     #[error(transparent)]
     FormationDesign(#[from] FormationDesignError),
     /// The chief state at transfer arrival defines no RIC frame.

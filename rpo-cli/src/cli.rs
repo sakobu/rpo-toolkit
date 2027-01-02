@@ -1,7 +1,7 @@
 //! CLI definition: clap parser and command enum.
 //!
 //! Porcelain commands (Mission, Validate, MC) share identical flag sets for
-//! output mode, COLA, and formation enrichment via [`PorcelainArgs`] with
+//! output mode, COLA, and passive safety via [`PorcelainArgs`] with
 //! `#[command(flatten)]`. Command-specific flags (e.g., `--auto-drag`,
 //! `--samples-per-leg`) live on the individual variants.
 
@@ -22,7 +22,7 @@ pub enum OutputMode {
 
 /// Shared flags for all porcelain commands.
 ///
-/// Groups output mode, file destination, COLA, and formation enrichment
+/// Groups output mode, file destination, COLA, and passive safety
 /// flags to avoid duplication across Mission / Validate / MC variants.
 #[derive(Args, Debug)]
 pub struct PorcelainArgs {
@@ -45,16 +45,16 @@ pub struct PorcelainArgs {
     /// be cleared.
     #[arg(long)]
     pub apply_cola: bool,
-    /// Enable formation design enrichment with default 0.1 km separation threshold.
-    /// Replaces the perch by one that keeps the separation for a day without burns,
+    /// Design for passive safety, with a passive separation of 0.1 km by default.
+    /// Replaces the perch by one that keeps the separation for a day of free drift,
     /// under the J2 and drag of the plan (D'Amico Eq. 2.21), and computes per-leg
     /// transit safety profiles.
     #[arg(long)]
-    pub auto_enrich: bool,
-    /// Custom min separation threshold (km) for formation design enrichment.
-    /// Implies `--auto-enrich`. Overrides the default 0.1 km threshold.
-    #[arg(long, value_name = "KM")]
-    pub auto_enrich_threshold: Option<f64>,
+    pub passive_safety: bool,
+    /// Passive separation to design for (km), instead of the default 0.1 km.
+    /// Implies `--passive-safety`.
+    #[arg(long = "passive-separation", value_name = "KM")]
+    pub passive_separation_km: Option<f64>,
 }
 
 impl PorcelainArgs {
@@ -68,15 +68,15 @@ impl PorcelainArgs {
         }
     }
 
-    /// Build overlay flags from COLA and enrichment CLI flags.
+    /// Build overlay flags from COLA and passive safety CLI flags.
     #[must_use]
     pub fn overlay_flags(&self) -> OverlayFlags {
         OverlayFlags {
             cola_threshold: self.cola_threshold,
             cola_budget: self.cola_budget,
             apply_cola: self.apply_cola,
-            auto_enrich: self.auto_enrich,
-            auto_enrich_threshold: self.auto_enrich_threshold,
+            passive_safety: self.passive_safety,
+            passive_separation_km: self.passive_separation_km,
         }
     }
 }
@@ -104,7 +104,7 @@ pub enum Command {
         /// Path to JSON input file with chief/deputy states, perch, and waypoints.
         #[arg(short, long)]
         input: PathBuf,
-        /// Shared porcelain flags (output mode, COLA, enrichment).
+        /// Shared porcelain flags (output mode, COLA, passive safety).
         #[command(flatten)]
         args: PorcelainArgs,
     },
@@ -113,7 +113,7 @@ pub enum Command {
         /// Path to JSON input file with chief/deputy states, perch, waypoints, and spacecraft configs.
         #[arg(short, long)]
         input: PathBuf,
-        /// Shared porcelain flags (output mode, COLA, enrichment).
+        /// Shared porcelain flags (output mode, COLA, passive safety).
         #[command(flatten)]
         args: PorcelainArgs,
         /// Number of sample points per leg for validation comparison.
@@ -128,7 +128,7 @@ pub enum Command {
         /// Path to JSON input file.
         #[arg(short, long)]
         input: PathBuf,
-        /// Shared porcelain flags (output mode, COLA, enrichment).
+        /// Shared porcelain flags (output mode, COLA, passive safety).
         #[command(flatten)]
         args: PorcelainArgs,
         /// Auto-derive differential drag config from spacecraft properties via Nyx.
