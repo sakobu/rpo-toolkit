@@ -24,11 +24,11 @@ use crate::types::{MeanElements, QuasiNonsingularROE, RICState};
 use super::passive_coast::{perturbation_norm, Candidate, PassiveCoast, SizedFormation};
 use super::relative_ellipse::{roe_at_position, smallest_through};
 use super::{
-    AppliedEiAlignment, EiAlignment, EnrichedWaypoint, EnrichmentMode, FormationDesignError,
+    AppliedEiAlignment, EiAlignment, PassivelySafeArrival, ArrivalConstraint, FormationDesignError,
     SafetyRequirements,
 };
 
-/// Distance from the requested position at which an enriched waypoint has reached
+/// Distance from the requested position at which a safe arrival has reached
 /// it (km). One micrometer: far below any real requirement, and two orders above
 /// the rounding of ECI positions.
 const POSITION_TOL_KM: f64 = 1e-9;
@@ -43,7 +43,7 @@ const POSITION_MAX_ITER: usize = 50;
 /// With a velocity, the planned arrival is fully determined. It is returned
 /// unchanged if it already keeps the separation over the whole coast, and the
 /// safe arrival at the same position replaces it otherwise. Without one, the
-/// baseline is the smallest ROE at the position.
+/// nominal arrival is the smallest ROE at the position.
 ///
 /// The safe arrival has no semi-major axis offset at mid-coast, so it stays near
 /// the chief, and is the smallest relative ellipse that keeps the separation.
@@ -77,44 +77,44 @@ const POSITION_MAX_ITER: usize = 50;
 ///
 /// # References
 /// - D'Amico Eq. 2.17 (position), Eqs. 2.21 to 2.23 (separation)
-#[must_use = "enrichment result should be inspected"]
-pub fn enrich_waypoint(
+#[must_use = "arrival design should be inspected"]
+pub fn design_passively_safe_arrival(
     position_ric_km: &Vector3<f64>,
     velocity_ric_km_s: Option<&Vector3<f64>>,
     chief_mean: &MeanElements,
     requirements: &SafetyRequirements,
     propagator: &PropagationModel,
-) -> Result<EnrichedWaypoint, FormationDesignError> {
+) -> Result<PassivelySafeArrival, FormationDesignError> {
     let coast = PassiveCoast::new(chief_mean, propagator, requirements.coast_s)?;
-    let (baseline, mode) = match velocity_ric_km_s {
-        None => (ric_position_to_roe(position_ric_km, chief_mean)?, EnrichmentMode::PositionOnly),
+    let (nominal, constraint) = match velocity_ric_km_s {
+        None => (ric_position_to_roe(position_ric_km, chief_mean)?, ArrivalConstraint::PositionOnly),
         Some(velocity) => {
             let arrival = RICState {
                 position_ric_km: *position_ric_km,
                 velocity_ric_km_s: *velocity,
             };
-            (ric_to_roe(&arrival, chief_mean)?, EnrichmentMode::VelocityConstrained)
+            (ric_to_roe(&arrival, chief_mean)?, ArrivalConstraint::VelocityConstrained)
         }
     };
-    let baseline_held_km = coast.min_separation_km(&baseline)?;
-    let keeps_plan = mode == EnrichmentMode::VelocityConstrained
-        && baseline_held_km >= requirements.min_separation_km;
-    let (enriched, alignment) = if keeps_plan {
-        let unchanged = SizedFormation { roe: baseline, min_separation_km: baseline_held_km };
-        (unchanged, nearest_alignment(&baseline))
+    let nominal_held_km = coast.min_separation_km(&nominal)?;
+    let keeps_plan = constraint == ArrivalConstraint::VelocityConstrained
+        && nominal_held_km >= requirements.min_separation_km;
+    let (safe, alignment) = if keeps_plan {
+        let unchanged = SizedFormation { roe: nominal, min_separation_km: nominal_held_km };
+        (unchanged, nearest_alignment(&nominal))
     } else {
-        safe_orbit_at_position(&baseline, position_ric_km, chief_mean, requirements, &coast)?
+        safe_orbit_at_position(&nominal, position_ric_km, chief_mean, requirements, &coast)?
     };
-    Ok(EnrichedWaypoint {
-        roe: enriched.roe,
-        baseline_roe: baseline,
+    Ok(PassivelySafeArrival {
+        roe: safe.roe,
+        nominal_roe: nominal,
         position_ric_km: *position_ric_km,
-        enriched_ei: compute_ei_separation(&enriched.roe, chief_mean),
-        baseline_ei: compute_ei_separation(&baseline, chief_mean),
-        enriched_coast_min_separation_km: enriched.min_separation_km,
-        baseline_coast_min_separation_km: baseline_held_km,
-        perturbation_norm: perturbation_norm(&baseline, &enriched.roe),
-        mode,
+        safe_ei: compute_ei_separation(&safe.roe, chief_mean),
+        nominal_ei: compute_ei_separation(&nominal, chief_mean),
+        safe_coast_min_separation_km: safe.min_separation_km,
+        nominal_coast_min_separation_km: nominal_held_km,
+        perturbation_norm: perturbation_norm(&nominal, &safe.roe),
+        constraint,
         resolved_alignment: alignment,
     })
 }
@@ -130,13 +130,13 @@ pub(super) fn nearest_alignment(roe: &QuasiNonsingularROE) -> AppliedEiAlignment
 
 /// Smallest safe relative orbit through a RIC position.
 ///
-/// `baseline` decides between the alignments for [`EiAlignment::Auto`]: the one
+/// `nominal` decides between the alignments for [`EiAlignment::Auto`]: the one
 /// with the smaller change is taken.
 ///
 /// # Errors
-/// As for [`enrich_waypoint`].
+/// As for [`design_passively_safe_arrival`].
 pub(super) fn safe_orbit_at_position(
-    baseline: &QuasiNonsingularROE,
+    nominal: &QuasiNonsingularROE,
     position_ric_km: &Vector3<f64>,
     chief_mean: &MeanElements,
     requirements: &SafetyRequirements,
@@ -151,7 +151,7 @@ pub(super) fn safe_orbit_at_position(
     }
     let design = |alignment| {
         coast
-            .size_for(baseline, requirements.min_separation_km, |size_km| {
+            .size_for(nominal, requirements.min_separation_km, |size_km| {
                 orbit_through(position_ric_km, size_km, alignment, chief_mean, coast)
             })
             .map(|formation| (formation, alignment))
@@ -160,7 +160,7 @@ pub(super) fn safe_orbit_at_position(
         EiAlignment::Parallel => design(AppliedEiAlignment::Parallel),
         EiAlignment::AntiParallel => design(AppliedEiAlignment::AntiParallel),
         EiAlignment::Auto => {
-            let change = |formation: &SizedFormation| perturbation_norm(baseline, &formation.roe);
+            let change = |formation: &SizedFormation| perturbation_norm(nominal, &formation.roe);
             match (design(AppliedEiAlignment::Parallel), design(AppliedEiAlignment::AntiParallel)) {
                 (Ok(parallel), Ok(anti)) => {
                     Ok(if change(&anti.0) < change(&parallel.0) { anti } else { parallel })
@@ -248,7 +248,7 @@ mod tests {
                     [EiAlignment::Parallel, EiAlignment::AntiParallel, EiAlignment::Auto]
                 {
                     for model in models() {
-                        let safe = enrich_waypoint(
+                        let safe = design_passively_safe_arrival(
                             &position,
                             None,
                             &chief,
@@ -258,7 +258,7 @@ mod tests {
                         .unwrap();
                         let miss_km = position_miss_km(&safe.roe, &chief, &position);
                         assert!(miss_km < POSITION_CHECK_KM, "{position:?}: off by {miss_km} km");
-                        assert!(safe.enriched_coast_min_separation_km >= REQUIRED_KM);
+                        assert!(safe.safe_coast_min_separation_km >= REQUIRED_KM);
                         // It has to stay near the chief: no more height than half the
                         // decay of a day, 30 m here.
                         let offset_km = (safe.roe.da * chief.a_km).abs();
@@ -276,7 +276,7 @@ mod tests {
         let chief = iss_like_elements();
         for position in [Vector3::new(0.0, 5.0, 0.0), Vector3::new(0.1, -3.0, 0.1)] {
             for velocity in [None, Some(Vector3::zeros())] {
-                let result = enrich_waypoint(
+                let result = design_passively_safe_arrival(
                     &position,
                     velocity.as_ref(),
                     &chief,
@@ -297,7 +297,7 @@ mod tests {
         let chief = iss_like_elements();
         let position = Vector3::new(0.0, 5.0, REQUIRED_KM + 0.01);
         let [j2, drag] = models().map(|model| {
-            enrich_waypoint(&position, None, &chief, &requirements(EiAlignment::Parallel), &model)
+            design_passively_safe_arrival(&position, None, &chief, &requirements(EiAlignment::Parallel), &model)
         });
         assert!(j2.is_ok(), "{j2:?}");
         match drag {
@@ -317,8 +317,8 @@ mod tests {
         let size = 0.21 / chief.a_km;
         let planned = QuasiNonsingularROE { dey: size, diy: size, ..Default::default() };
         let arrival = roe_to_ric(&planned, &chief).unwrap();
-        let enrich = |model| {
-            enrich_waypoint(
+        let design = |model| {
+            design_passively_safe_arrival(
                 &arrival.position_ric_km,
                 Some(&arrival.velocity_ric_km_s),
                 &chief,
@@ -326,13 +326,13 @@ mod tests {
                 model,
             )
         };
-        let kept = enrich(&j2).unwrap();
+        let kept = design(&j2).unwrap();
         assert!(kept.perturbation_norm < f64::EPSILON, "{}", kept.perturbation_norm);
-        assert!(kept.baseline_coast_min_separation_km >= REQUIRED_KM);
-        let replaced = enrich(&drag).unwrap();
-        assert!(replaced.baseline_ei.min_separation_km >= REQUIRED_KM);
-        assert!(replaced.baseline_coast_min_separation_km < REQUIRED_KM);
-        assert!(replaced.enriched_coast_min_separation_km >= REQUIRED_KM);
+        assert!(kept.nominal_coast_min_separation_km >= REQUIRED_KM);
+        let replaced = design(&drag).unwrap();
+        assert!(replaced.nominal_ei.min_separation_km >= REQUIRED_KM);
+        assert!(replaced.nominal_coast_min_separation_km < REQUIRED_KM);
+        assert!(replaced.safe_coast_min_separation_km >= REQUIRED_KM);
     }
 
     #[test]
@@ -342,7 +342,7 @@ mod tests {
         let [auto, parallel, anti] =
             [EiAlignment::Auto, EiAlignment::Parallel, EiAlignment::AntiParallel].map(|alignment| {
                 let model = PropagationModel::J2Stm;
-                enrich_waypoint(&position, None, &chief, &requirements(alignment), &model)
+                design_passively_safe_arrival(&position, None, &chief, &requirements(alignment), &model)
                     .unwrap()
                     .perturbation_norm
             });
@@ -355,7 +355,7 @@ mod tests {
     fn position_is_met_for_an_eccentric_chief() {
         let chief = MeanElements { e: 0.1, ..eccentric_elements() };
         let position = Vector3::new(0.5, 3.0, 0.5);
-        let safe = enrich_waypoint(
+        let safe = design_passively_safe_arrival(
             &position,
             None,
             &chief,

@@ -20,13 +20,13 @@ use crate::error::CliError;
 
 use super::io::status;
 
-/// Default formation design enrichment threshold (km).
-/// 100 m — a reasonable passive safety margin for close proximity operations.
-const DEFAULT_ENRICHMENT_THRESHOLD_KM: f64 = 0.1;
+/// Default passive separation to design for (km).
+/// 100 m — a reasonable margin for close proximity operations.
+const DEFAULT_PASSIVE_SEPARATION_KM: f64 = 0.1;
 
 /// CLI overlay flags that mutate a [`PipelineInput`] before execution.
 ///
-/// Groups COLA and formation design enrichment flags to avoid
+/// Groups COLA and passive safety flags to avoid
 /// long argument lists in porcelain command `run()` functions.
 #[derive(Debug, Clone, Default)]
 pub struct OverlayFlags {
@@ -36,15 +36,15 @@ pub struct OverlayFlags {
     pub cola_budget: Option<f64>,
     /// Fly a COLA on every leg that passes too close.
     pub apply_cola: bool,
-    /// Enable formation design enrichment.
-    pub auto_enrich: bool,
-    /// Custom min separation threshold (km) for formation design.
-    pub auto_enrich_threshold: Option<f64>,
+    /// Design for passive safety.
+    pub passive_safety: bool,
+    /// Passive separation to design for (km), instead of the default.
+    pub passive_separation_km: Option<f64>,
 }
 
 /// Apply all CLI overlay flags onto a [`PipelineInput`].
 ///
-/// Handles COLA configuration and formation design enrichment in one call.
+/// Handles COLA configuration and passive safety in one call.
 pub fn apply_overlays(input: &mut PipelineInput, flags: &OverlayFlags) {
     // COLA overlay
     if let Some(threshold) = flags.cola_threshold {
@@ -61,13 +61,13 @@ pub fn apply_overlays(input: &mut PipelineInput, flags: &OverlayFlags) {
         }
     }
 
-    // Formation design enrichment overlay
-    let separation_km = match (flags.auto_enrich_threshold, flags.auto_enrich) {
+    // Passive safety overlay
+    let min_separation_km = match (flags.passive_separation_km, flags.passive_safety) {
         (Some(t), _) => Some(t),
-        (None, true) => Some(DEFAULT_ENRICHMENT_THRESHOLD_KM),
+        (None, true) => Some(DEFAULT_PASSIVE_SEPARATION_KM),
         (None, false) => None,
     };
-    if let Some(min_separation_km) = separation_km {
+    if let Some(min_separation_km) = min_separation_km {
         input.base.safety_requirements = Some(SafetyRequirements {
             min_separation_km,
             coast_s: DEFAULT_COAST_S,

@@ -698,7 +698,7 @@ fn compute_safety_analysis_without_config() {
     let _ = format!("{result:?}");
 }
 
-/// An accepted suggestion is what the plan then flies.
+/// An accepted design is what the plan then flies.
 #[test]
 fn accepted_cola_suggestion_is_flown() {
     use rpo_core::mission::avoidance::ColaConfig;
@@ -822,12 +822,12 @@ fn compute_avoidance_bad_epoch() {
 }
 
 // ---------------------------------------------------------------------------
-// enrichment.rs boundary tests
+// formation.rs boundary tests
 // ---------------------------------------------------------------------------
 
 #[test]
-fn proximity_start_has_no_perch_to_enrich() {
-    use rpo_core::mission::formation::{EnrichmentSuggestion, SafetyRequirements};
+fn proximity_start_has_no_perch_to_design() {
+    use rpo_core::mission::formation::{PerchDesign, SafetyRequirements};
 
     let transfer = test_transfer_result();
     let mut input = test_mission_input();
@@ -837,24 +837,24 @@ fn proximity_start_has_no_perch_to_enrich() {
         alignment: EiAlignment::default(),
     });
 
-    // Get a suggestion first (needs safety_requirements).
-    let suggestion = rpo_wasm::enrichment::suggest_enrichment(transfer.clone(), input)
-        .expect("enrichment should succeed")
+    // Get a design first (needs safety_requirements).
+    let design = rpo_wasm::formation::design_perch_for_mission(transfer.clone(), input)
+        .expect("perch design should succeed")
         .expect("safety_requirements are set");
-    assert!(matches!(suggestion, EnrichmentSuggestion::ProximityStart));
+    assert!(matches!(design, PerchDesign::ProximityStart));
 
     // Applying it leaves the start where the deputy is.
     let start = transfer.plan.perch_roe;
-    let applied = rpo_wasm::enrichment::apply_perch_enrichment(transfer, suggestion)
+    let applied = rpo_wasm::formation::apply_perch_design(transfer, design)
         .expect("a proximity start is a no-op");
     assert_eq!(applied.plan.perch_roe.to_vector(), start.to_vector());
 }
 
 #[test]
-fn accept_waypoint_enrichment_nominal() {
+fn accept_passively_safe_arrival_nominal() {
     let input = test_mission_input();
     let transfer = test_transfer_result();
-    let enriched_roe = QuasiNonsingularROE {
+    let safe_roe = QuasiNonsingularROE {
         da: 0.0,
         dlambda: 0.001,
         dex: 0.0002,
@@ -864,23 +864,23 @@ fn accept_waypoint_enrichment_nominal() {
     };
     let chief_at_waypoint = iss_like_elements();
 
-    let result = rpo_wasm::enrichment::accept_waypoint_enrichment(
+    let result = rpo_wasm::formation::accept_passively_safe_arrival(
         input,
         transfer,
         0, // waypoint_index: first and only waypoint
-        enriched_roe,
+        safe_roe,
         chief_at_waypoint,
     );
-    assert!(result.is_ok(), "accept_waypoint_enrichment should succeed");
+    assert!(result.is_ok(), "accept_passively_safe_arrival should succeed");
 }
 
 #[test]
-fn accept_waypoint_enrichment_index_out_of_bounds() {
+fn accept_passively_safe_arrival_index_out_of_bounds() {
     let input = test_mission_input();
     let transfer = test_transfer_result();
     let roe = test_roe();
 
-    let result = rpo_wasm::enrichment::accept_waypoint_enrichment(
+    let result = rpo_wasm::formation::accept_passively_safe_arrival(
         input,
         transfer,
         999, // way beyond the 1 waypoint
@@ -1178,7 +1178,7 @@ mod wasm_boundary {
     }
 
     #[wasm_bindgen_test]
-    fn enrich_waypoint_nominal() {
+    fn design_passively_safe_arrival_nominal() {
         let chief_mean = iss_like_elements();
         let pos_js = serde_wasm_bindgen::to_value(&[0.3_f64, 0.5, 0.2]).expect("pos ser");
         let vel_js =
@@ -1190,18 +1190,18 @@ mod wasm_boundary {
         };
 
         let result =
-            rpo_wasm::enrichment::enrich_waypoint(
+            rpo_wasm::formation::design_passively_safe_arrival(
                 pos_js, vel_js, chief_mean, requirements, PropagatorChoice::J2,
             );
-        assert!(result.is_ok(), "enrich_waypoint should succeed: {result:?}");
+        assert!(result.is_ok(), "design_passively_safe_arrival should succeed: {result:?}");
     }
 
     #[wasm_bindgen_test]
-    fn roe_to_ric_keeps_enriched_waypoint_position() {
+    fn roe_to_ric_keeps_safe_arrival_position() {
         /// Above the tolerance that the engine places the arrival with.
         const POSITION_TOL_KM: f64 = 1e-6;
         let position_km = [0.3_f64, 0.5, 0.2];
-        let enriched = rpo_wasm::enrichment::enrich_waypoint(
+        let safe = rpo_wasm::formation::design_passively_safe_arrival(
             serde_wasm_bindgen::to_value(&position_km).expect("pos ser"),
             serde_wasm_bindgen::to_value(&Option::<[f64; 3]>::None).expect("vel ser"),
             iss_like_elements(),
@@ -1212,21 +1212,21 @@ mod wasm_boundary {
             },
             PropagatorChoice::J2,
         )
-        .expect("enrich_waypoint should succeed");
+        .expect("design_passively_safe_arrival should succeed");
 
-        let ric = rpo_wasm::enrichment::roe_to_ric(enriched.roe, iss_like_elements())
+        let ric = rpo_wasm::formation::roe_to_ric(safe.roe, iss_like_elements())
             .expect("roe_to_ric should succeed");
         for (axis, expected_km) in position_km.iter().enumerate() {
             assert!(
                 (ric.position_ric_km[axis] - expected_km).abs() < POSITION_TOL_KM,
-                "enrichment must not move the waypoint: {:?}",
+                "the safe arrival must not move the waypoint: {:?}",
                 ric.position_ric_km
             );
         }
     }
 
     #[wasm_bindgen_test]
-    fn enrich_waypoint_bad_position_returns_deserialization_error() {
+    fn design_passively_safe_arrival_bad_position_returns_deserialization_error() {
         let chief_mean = iss_like_elements();
         let bad_pos = serde_wasm_bindgen::to_value("not an array").expect("ser");
         let vel_js =
@@ -1238,7 +1238,7 @@ mod wasm_boundary {
         };
 
         let result =
-            rpo_wasm::enrichment::enrich_waypoint(
+            rpo_wasm::formation::design_passively_safe_arrival(
                 bad_pos, vel_js, chief_mean, requirements, PropagatorChoice::J2,
             );
         assert!(result.is_err(), "should fail on bad position");
@@ -1251,11 +1251,11 @@ mod wasm_boundary {
     }
 
     #[wasm_bindgen_test]
-    fn suggest_enrichment_returns_none_without_safety() {
+    fn design_perch_for_mission_returns_none_without_requirements() {
         let transfer = super::test_transfer_result();
         let input = super::test_mission_input();
 
-        let result = rpo_wasm::enrichment::suggest_enrichment(transfer, input)
+        let result = rpo_wasm::formation::design_perch_for_mission(transfer, input)
             .expect("no requirements should not error");
         assert!(result.is_none(), "should be None without safety_requirements");
     }

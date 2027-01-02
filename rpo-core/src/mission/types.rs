@@ -106,7 +106,7 @@ pub struct Waypoint {
     ///   station-keeping.
     /// - `Some(v)`: concrete velocity target; solver targets `v` exactly.
     ///
-    /// **Formation enrichment** ([`crate::mission::formation::waypoint::enrich_waypoint`]):
+    /// **Formation design** ([`crate::mission::formation::waypoint::design_passively_safe_arrival`]):
     /// a safe arrival is suggested for the position. With `Some(v)` only if the
     /// planned one does not already keep the separation.
     #[cfg_attr(feature = "wasm", tsify(type = "[number, number, number] | null"))]

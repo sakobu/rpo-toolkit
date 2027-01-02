@@ -37,15 +37,15 @@ pub(crate) fn write_failed_checks_section(out: &mut String, failures: &[SafetyCh
 
 /// How to render the overall passive safety result.
 ///
-/// Determined from the verdict + enrichment state before entering the safety
-/// section. Replaces two interdependent boolean flags (`enrichment_active`,
+/// Determined from the verdict + perch design before entering the safety
+/// section. Replaces two interdependent boolean flags (`passively_safe_perch`,
 /// `verdict_feasible`) with an explicit enum per Codebase "enums over boolean
 /// flags" rule.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum PassiveSafetyOutcome {
     /// All safety checks pass (e/i included).
     Pass,
-    /// 3D distance governs; e/i is advisory (enrichment active, verdict feasible).
+    /// 3D distance governs; e/i is advisory (passively safe perch, verdict feasible).
     AdvisoryEi,
     /// Safety checks fail.
     Fail,
@@ -72,12 +72,12 @@ pub(crate) fn format_leg_list(legs: &[usize]) -> String {
 /// Determine the passive safety rendering outcome from the assessment and context.
 pub(crate) fn passive_safety_outcome(
     assessment: &SafetyAssessment,
-    enrichment_active: bool,
+    passively_safe_perch: bool,
     vr: &VerdictResult,
 ) -> PassiveSafetyOutcome {
     if assessment.overall_pass {
         PassiveSafetyOutcome::Pass
-    } else if enrichment_active && vr.verdict.is_feasible() {
+    } else if passively_safe_perch && vr.verdict.is_feasible() {
         PassiveSafetyOutcome::AdvisoryEi
     } else {
         PassiveSafetyOutcome::Fail

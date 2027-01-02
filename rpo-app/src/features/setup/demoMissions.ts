@@ -80,7 +80,7 @@ function toSnapshot(mission: MissionFile, { file }: DemoMission): Snapshot {
       colaSettings: toColaSettings(mission),
       safetyRequirements: null,
       formationHoldS: DEFAULT_HOLD_S,
-      planView: 'baseline',
+      planView: 'nominal',
       propagatorModel: 'j2',
       waypoints: toWaypoints(mission),
       selectedWaypointId: null,

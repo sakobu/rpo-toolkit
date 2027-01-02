@@ -1,16 +1,21 @@
-import type { QuasiNonsingularROE } from 'rpo-wasm';
+import type { QuasiNonsingularROE, SafetyRequirements } from 'rpo-wasm';
 
+import { DEFAULT_HOLD_S } from '@/features/safety/missionSafety';
 import { QNS_COMPONENTS, QNS_LABELS } from '@/features/transfer/lambertRequest';
-import { formatRoeComponent } from '@/utils/format';
+import { formatDistanceKm, formatDurationShort, formatRoeComponent } from '@/utils/format';
 
 export function PerchRoeDetails({
   roe,
-  enriched,
+  passiveSafety,
 }: {
   roe: QuasiNonsingularROE;
-  enriched: boolean;
+  /// What the perch was designed for, `null` for a nominal perch.
+  passiveSafety: SafetyRequirements | null;
 }) {
-  const label = enriched ? 'Enriched perch ROE' : 'Perch ROE';
+  const label =
+    passiveSafety === null
+      ? 'Perch ROE'
+      : `Passively safe perch ROE, ${formatDistanceKm(passiveSafety.min_separation_km)} for ${formatDurationShort(passiveSafety.coast_s ?? DEFAULT_HOLD_S)}`;
   return (
     <details className="group rounded-xs border border-border bg-surface-2 px-2 py-1">
       <summary className="flex cursor-pointer items-center justify-between text-xs text-text-muted hover:text-text">

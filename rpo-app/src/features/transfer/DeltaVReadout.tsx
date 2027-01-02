@@ -1,5 +1,5 @@
 import {
-  selectIsEnriched,
+  selectPassiveSafety,
   selectTransfer,
   selectTransferSubSurface,
   usePlanner,
@@ -12,7 +12,7 @@ import { PerchRoeDetails } from './PerchRoeDetails';
 
 export function DeltaVReadout() {
   const transfer = usePlanner(selectTransfer);
-  const enriched = usePlanner(selectIsEnriched);
+  const passiveSafety = usePlanner(selectPassiveSafety);
   const subSurface = usePlanner(selectTransferSubSurface);
 
   if (transfer === null) {
@@ -38,7 +38,7 @@ export function DeltaVReadout() {
           </>
         ) : null}
       </div>
-      <PerchRoeDetails roe={transfer.plan.perch_roe} enriched={enriched} />
+      <PerchRoeDetails roe={transfer.plan.perch_roe} passiveSafety={passiveSafety} />
       {subSurface ? (
         <Callout tone="abort">
           <div className="flex flex-col gap-1">

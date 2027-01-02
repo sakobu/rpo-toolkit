@@ -16,8 +16,8 @@ use rpo_core::elements::eci_ric_dcm::eci_to_ric_relative;
 use rpo_core::elements::keplerian_conversions::{keplerian_to_state, state_to_keplerian};
 use rpo_core::elements::mean_osculating::mean_to_state;
 use rpo_core::elements::roe::deputy_from_roe;
-use rpo_core::mission::formation::perch::enrich_perch;
-use rpo_core::mission::formation::waypoint::enrich_waypoint;
+use rpo_core::mission::formation::perch::design_passively_safe_perch;
+use rpo_core::mission::formation::waypoint::design_passively_safe_arrival;
 use rpo_core::mission::formation::{EiAlignment, SafetyRequirements, DEFAULT_COAST_S};
 use rpo_core::mission::types::PerchGeometry;
 use rpo_core::propagation::propagator::PropagationModel;
@@ -106,10 +106,10 @@ fn check_designs(altitude_km: f64, waypoint_ric_km: [f64; 3], j2_loss_km: f64) {
     };
     let perch = |model| {
         let geometry = PerchGeometry::VBar { along_track_km: 5.0 };
-        enrich_perch(&geometry, &chief, &requirements, model).unwrap().roe
+        design_passively_safe_perch(&geometry, &chief, &requirements, model).unwrap().roe
     };
     let position = Vector3::from(waypoint_ric_km);
-    let arrival = enrich_waypoint(&position, None, &chief, &requirements, &with_drag).unwrap().roe;
+    let arrival = design_passively_safe_arrival(&position, None, &chief, &requirements, &with_drag).unwrap().roe;
     let designs = [perch(&with_drag), arrival, perch(&PropagationModel::J2Stm)];
 
     let [held_at_perch, held_at_waypoint, without_drag] = std::thread::scope(|scope| {

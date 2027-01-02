@@ -12,14 +12,14 @@
 //!
 //! # Method
 //!
-//! Both drifts are close to linear in time. A formation that is in its nominal
+//! Both drifts are close to linear in time. A formation that is in its safe
 //! shape halfway through the coast strays from it half as far as one that starts
-//! nominal. So the nominal shape is laid out at mid-coast and carried back to the
+//! in it. So the safe shape is laid out at mid-coast and carried back to the
 //! start with the propagation model itself ([`PassiveCoast::start_for_mid_coast`]),
 //! which covers every drift that the model knows.
 //!
 //! What is left of the drift is made up for by size, as D'Amico Sec. 2.2.2
-//! recommends. [`PassiveCoast::size_for`] enlarges the nominal shape until the
+//! recommends. [`PassiveCoast::size_for`] enlarges the safe shape until the
 //! smallest separation over the coast is the required one.
 //!
 //! # References
@@ -122,10 +122,10 @@ impl<'a> PassiveCoast<'a> {
     /// Smallest formation that keeps `required_km` over the whole coast.
     ///
     /// # Arguments
-    /// * `baseline` - ROE that the formation replaces
+    /// * `nominal` - ROE that the formation replaces
     /// * `required_km` - Separation to keep
     /// * `candidate_of_size` - Formation at the start of the coast, for the
-    ///   smallest semi-axis of its nominal ellipse (km)
+    ///   smallest semi-axis of its ellipse at mid-coast (km)
     ///
     /// # Errors
     /// - [`FormationDesignError::SeparationUnachievable`] if the change of the ROE
@@ -134,7 +134,7 @@ impl<'a> PassiveCoast<'a> {
     /// - Any error of `candidate_of_size`
     pub(super) fn size_for(
         &self,
-        baseline: &QuasiNonsingularROE,
+        nominal: &QuasiNonsingularROE,
         required_km: f64,
         candidate_of_size: impl Fn(f64) -> Result<Candidate, FormationDesignError>,
     ) -> Result<SizedFormation, FormationDesignError> {
@@ -143,7 +143,7 @@ impl<'a> PassiveCoast<'a> {
         let mut best_km = 0.0_f64;
         for _ in 0..SIZING_MAX_ITER {
             let Candidate { roe, at_limit } = candidate_of_size(size_km)?;
-            let perturbation = perturbation_norm(baseline, &roe);
+            let perturbation = perturbation_norm(nominal, &roe);
             if perturbation > LINEARIZATION_PERTURBATION_BOUND {
                 return Err(FormationDesignError::SeparationUnachievable {
                     requested_km: required_km,
@@ -221,13 +221,13 @@ mod tests {
         let model = PropagationModel::J2DragStm { drag };
         let duration_s = 10.0 * chief.period().unwrap();
         let coast = PassiveCoast::new(&chief, &model, duration_s).unwrap();
-        let nominal = circle(0.2, &chief);
-        let started_nominal = coast.min_separation_km(&nominal).unwrap();
+        let safe_shape = circle(0.2, &chief);
+        let started_in_shape = coast.min_separation_km(&safe_shape).unwrap();
         let centered =
-            coast.min_separation_km(&coast.start_for_mid_coast(&nominal).unwrap()).unwrap();
+            coast.min_separation_km(&coast.start_for_mid_coast(&safe_shape).unwrap()).unwrap();
         // 50 m of drift. J2 turns the e-vector by 2 degrees in this time, which
         // costs up to 4 m more.
-        assert!((0.146..=0.151).contains(&started_nominal), "{started_nominal}");
+        assert!((0.146..=0.151).contains(&started_in_shape), "{started_in_shape}");
         assert!((0.172..=0.176).contains(&centered), "{centered}");
     }
 

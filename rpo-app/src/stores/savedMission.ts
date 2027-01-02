@@ -12,7 +12,7 @@ import { useFormDrafts } from './formDrafts';
 import { planVerdict, selectProximityConfig, usePlanner } from './planner';
 
 /// Raise the number when the saved shape changes. Older saves are then ignored.
-const STORAGE_KEY = 'rpo-mission-v3';
+const STORAGE_KEY = 'rpo-mission-v4';
 const SAVE_DELAY_MS = 300;
 
 // ─── Snapshot ──────────────────────────────────────────────────────────────

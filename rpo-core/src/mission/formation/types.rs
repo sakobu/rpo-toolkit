@@ -1,4 +1,4 @@
-//! Types for formation design: configuration, enrichment results, transit safety.
+//! Types for formation design: configuration, perch and arrival designs, transit safety.
 
 use nalgebra::Vector3;
 use serde::{Deserialize, Serialize};
@@ -23,11 +23,11 @@ fn default_coast_s() -> f64 {
     DEFAULT_COAST_S
 }
 
-/// Safety requirements for formation design enrichment.
+/// Passive safety requirements for formation design.
 ///
 /// No `Default` — every construction site must specify a positive
 /// `min_separation_km`, a coast and an explicit alignment. The "no requirements requested" state is modeled by the
-/// [`EnrichmentSuggestion::Baseline`] variant rather than a zero-valued
+/// [`PerchDesign::Nominal`] variant rather than a zero-valued
 /// sentinel of this struct.
 #[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
 #[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
@@ -47,7 +47,7 @@ pub struct SafetyRequirements {
 /// E/I vector alignment strategy for formation design.
 ///
 /// Controls how the eccentricity vector is oriented relative to the
-/// inclination vector after enrichment. Both `Parallel` and `AntiParallel`
+/// inclination vector in a passively safe design. Both `Parallel` and `AntiParallel`
 /// maximize the passive safety metric (D'Amico Eq. 2.23).
 #[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
 #[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
@@ -86,47 +86,49 @@ impl From<AppliedEiAlignment> for EiAlignment {
 }
 
 // ---------------------------------------------------------------------------
-// Enrichment results
+// Perch and arrival designs
 // ---------------------------------------------------------------------------
 
-/// What the baseline of an enriched waypoint was.
+/// What the plan gives at a waypoint, which sets the nominal arrival that a
+/// [`PassivelySafeArrival`] is compared with.
 #[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
 #[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum EnrichmentMode {
-    /// Only the position is given. The baseline is the smallest ROE at it.
+pub enum ArrivalConstraint {
+    /// Only the position is given. The nominal arrival is the smallest ROE at it.
     PositionOnly,
-    /// Position and velocity are given, which determines the baseline. It is kept
-    /// if it is safe already, otherwise the enriched ROE is a proposal that
+    /// Position and velocity are given, which determines the nominal arrival. It is kept
+    /// if it is safe already, otherwise the safe ROE is a proposal that
     /// needs another velocity.
     VelocityConstrained,
 }
 
-/// Result of formation design enrichment for a single waypoint.
+/// Arrival at a waypoint that keeps the required separation over the required
+/// coast without burns, by e/i separation.
 #[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
 #[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct EnrichedWaypoint {
-    /// The safety-enriched ROE target.
+pub struct PassivelySafeArrival {
+    /// The passively safe ROE target.
     pub roe: QuasiNonsingularROE,
-    /// The ROE before enrichment, see [`EnrichmentMode`].
-    pub baseline_roe: QuasiNonsingularROE,
+    /// The ROE of the nominal arrival, see [`ArrivalConstraint`].
+    pub nominal_roe: QuasiNonsingularROE,
     /// RIC position, the one that was asked for. Both ROE are at it.
     #[cfg_attr(feature = "wasm", tsify(type = "[number, number, number]"))]
     pub position_ric_km: Vector3<f64>,
-    /// E/I separation of the enriched state at the waypoint.
-    pub enriched_ei: EiSeparation,
-    /// E/I separation of the baseline (unenriched) state at the waypoint.
-    pub baseline_ei: EiSeparation,
-    /// Smallest separation of the enriched state over the required coast (km).
-    pub enriched_coast_min_separation_km: f64,
-    /// Smallest separation of the baseline over the required coast (km).
-    pub baseline_coast_min_separation_km: f64,
-    /// Euclidean norm of the change from the baseline (dimensionless ROE).
+    /// E/I separation of the safe arrival at the waypoint.
+    pub safe_ei: EiSeparation,
+    /// E/I separation of the nominal arrival at the waypoint.
+    pub nominal_ei: EiSeparation,
+    /// Smallest separation of the safe arrival over the required coast (km).
+    pub safe_coast_min_separation_km: f64,
+    /// Smallest separation of the nominal arrival over the required coast (km).
+    pub nominal_coast_min_separation_km: f64,
+    /// Euclidean norm of the change from the nominal arrival (dimensionless ROE).
     pub perturbation_norm: f64,
-    /// How enrichment was applied (position-only vs velocity-constrained).
-    pub mode: EnrichmentMode,
+    /// What the plan gives at the waypoint.
+    pub constraint: ArrivalConstraint,
     /// The e/i alignment that was resolved and applied.
     /// When `SafetyRequirements::alignment` is `Auto`, this reports which
     /// concrete alignment (`Parallel` or `AntiParallel`) was selected.
@@ -139,9 +141,9 @@ pub struct EnrichedWaypoint {
 #[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
-pub enum WaypointEnrichment {
+pub enum ArrivalDesign {
     /// There is one, possibly the planned arrival itself.
-    Available(EnrichedWaypoint),
+    Available(PassivelySafeArrival),
     /// There is none.
     Unavailable {
         /// Human-readable cause.
@@ -149,31 +151,32 @@ pub enum WaypointEnrichment {
     },
 }
 
-impl WaypointEnrichment {
+impl ArrivalDesign {
     /// The safe arrival, if there is one.
     #[must_use]
-    pub const fn available(&self) -> Option<&EnrichedWaypoint> {
+    pub const fn available(&self) -> Option<&PassivelySafeArrival> {
         match self {
-            Self::Available(enriched) => Some(enriched),
+            Self::Available(arrival) => Some(arrival),
             Self::Unavailable { .. } => None,
         }
     }
 }
 
-impl From<Result<EnrichedWaypoint, FormationDesignError>> for WaypointEnrichment {
-    fn from(result: Result<EnrichedWaypoint, FormationDesignError>) -> Self {
+impl From<Result<PassivelySafeArrival, FormationDesignError>> for ArrivalDesign {
+    fn from(result: Result<PassivelySafeArrival, FormationDesignError>) -> Self {
         result.map_or_else(|error| Self::Unavailable { reason: error.to_string() }, Self::Available)
     }
 }
 
-/// Result of enriching a perch geometry with safe e/i vectors.
+/// Perch that keeps the required separation over the required coast without
+/// burns, by e/i separation.
 #[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
 #[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct SafePerch {
-    /// Geometric perch ROE before enrichment.
-    pub baseline_roe: QuasiNonsingularROE,
-    /// The enriched ROE (geometric perch + safe e/i vectors).
+pub struct PassivelySafePerch {
+    /// ROE of the nominal perch, the one that was asked for.
+    pub nominal_roe: QuasiNonsingularROE,
+    /// ROE of the passively safe perch.
     pub roe: QuasiNonsingularROE,
     /// E-vector magnitude (km, dimensional = a * |δe|).
     pub de_magnitude_km: f64,
@@ -185,49 +188,49 @@ pub struct SafePerch {
     pub alignment: AppliedEiAlignment,
 }
 
-/// Outcome of perch enrichment — what the engine suggests to the caller.
+/// Outcome of designing the perch — what the engine suggests to the caller.
 ///
 /// One of three:
-/// - [`Self::Enriched`]: requirements were supplied and the projection
-///   succeeded; carries the safe perch and the requirements that produced
+/// - [`Self::PassivelySafe`]: requirements were supplied and can be met;
+///   carries the safe perch and the requirements that produced
 ///   it (with `EiAlignment::Auto` already resolved to a concrete alignment).
-/// - [`Self::Baseline`]: no requirements were supplied; carries the
-///   geometric perch ROE so callers can render the "no enrichment" state
+/// - [`Self::Nominal`]: no requirements were supplied; carries the
+///   ROE of the perch that was asked for, so callers can render it
 ///   without nullable plumbing.
 /// - [`Self::ProximityStart`]: the deputy is already in proximity, so no
 ///   transfer ends at a perch and there is none to design.
 ///
-/// Enrichment-time errors propagate as [`super::FormationDesignError`] up
+/// Design errors propagate as [`super::FormationDesignError`] up
 /// the call chain rather than being smuggled into a third "fallback"
 /// variant.
 #[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
 #[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
-pub enum EnrichmentSuggestion {
-    /// Enrichment succeeded — the enriched ROE replaces the geometric
+pub enum PerchDesign {
+    /// The requirements can be met — the safe ROE replaces the nominal
     /// perch as the departure state on accept.
-    Enriched {
+    PassivelySafe {
         /// Safe perch geometry (e/i vectors aligned to maximize passive safety).
-        safe_perch: SafePerch,
-        /// Requirements that produced this suggestion. `alignment` reflects
+        safe_perch: PassivelySafePerch,
+        /// Requirements that produced this design. `alignment` reflects
         /// the resolved choice (`Auto` will be `Parallel` or `AntiParallel`).
         requirements: SafetyRequirements,
     },
-    /// No requirements requested — geometric perch ROE preserved.
-    Baseline {
-        /// Geometric perch ROE (unchanged from `transfer.plan.perch_roe`).
+    /// No requirements requested — the nominal perch stays.
+    Nominal {
+        /// Nominal perch ROE (unchanged from `transfer.plan.perch_roe`).
         perch_roe: QuasiNonsingularROE,
     },
     /// The mission starts at the deputy's own state, which no design can change.
     ProximityStart,
 }
 
-impl EnrichmentSuggestion {
-    /// Resolved safety requirements when enrichment succeeded.
+impl PerchDesign {
+    /// Resolved requirements of a passively safe perch.
     ///
-    /// Returns `Some` only for [`Self::Enriched`]; the requirements'
-    /// `alignment` is the concrete choice made during projection (so a
+    /// Returns `Some` only for [`Self::PassivelySafe`]; the requirements'
+    /// `alignment` is the concrete choice made in the design (so a
     /// caller that requested `Auto` sees `Parallel` / `AntiParallel`
     /// here). Returns `None` otherwise — callers that need
     /// requirements then must source them elsewhere
@@ -235,8 +238,8 @@ impl EnrichmentSuggestion {
     #[must_use]
     pub const fn resolved_requirements(&self) -> Option<&SafetyRequirements> {
         match self {
-            Self::Enriched { requirements, .. } => Some(requirements),
-            Self::Baseline { .. } | Self::ProximityStart => None,
+            Self::PassivelySafe { requirements, .. } => Some(requirements),
+            Self::Nominal { .. } | Self::ProximityStart => None,
         }
     }
 }
@@ -289,10 +292,10 @@ pub struct TransitSafetyReport {
 #[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FormationDesignReport {
-    /// Perch enrichment outcome.
-    pub perch: EnrichmentSuggestion,
-    /// Per-waypoint enrichment results (advisory), indexed by leg.
-    pub waypoints: Vec<WaypointEnrichment>,
+    /// Perch design outcome.
+    pub perch: PerchDesign,
+    /// Passively safe arrival per waypoint (advisory), indexed by leg.
+    pub waypoints: Vec<ArrivalDesign>,
     /// Per-leg transit safety profiles, indexed by leg.
     /// `None` if assessment failed for that leg.
     pub transit_safety: Vec<Option<TransitSafetyReport>>,

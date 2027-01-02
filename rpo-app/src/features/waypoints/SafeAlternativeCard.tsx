@@ -8,7 +8,7 @@ import { ALIGNMENT_LABELS, DEFAULT_HOLD_S } from '@/features/safety/missionSafet
 import { InlineActionButton } from '@/ui/InlineActionButton';
 import { KV } from '@/ui/KV';
 import { formatDistanceKm, formatDurationShort } from '@/utils/format';
-import { type SafeAlternative, safeAlternative } from '@/wasm/enrichment';
+import { type SafeAlternative, safeAlternative } from '@/wasm/formationDesign';
 
 import { isGivenArrival, isSafeArrival, type WaypointDraft, type WaypointPatch } from './waypoint';
 

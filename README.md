@@ -136,7 +136,7 @@ flowchart TD
 | Transfer to perch (J2)       | `compute_transfer()`                                                                   | Numerical  | milliseconds |
 | Drag estimation              | `extract_drag_rates()`                                                                 | nyx-space  | ~3 s         |
 | Waypoint targeting + eclipse | `plan_waypoint_mission()`                                                              | Analytical | milliseconds |
-| Formation design             | `suggest_enrichment_from_parts()`, `enrich_waypoint()`, `accept_waypoint_enrichment()` | Analytical | microseconds |
+| Formation design             | `design_perch()`, `design_passively_safe_arrival()`, `accept_passively_safe_arrival()` | Analytical | microseconds |
 | Safety analysis              | `assess_safety()`                                                                      | Analytical | microseconds |
 | Free-drift abort analysis    | `compute_free_drift_analysis()`                                                        | Analytical | microseconds |
 | Closest approach (POCA)      | `compute_poca_analysis()`                                                              | Analytical | microseconds |
@@ -153,7 +153,7 @@ What this tool _is_, in one contrast:
 PRISMA FSW     : sensor → classify → compute correction → execute maneuver
                  (autonomous, closed-loop, onboard)
 
-RPO Toolkit    : compute baseline + enriched plans → present both →
+RPO Toolkit    : compute nominal + passively safe perch → present both →
                  analyst decides → replan
                  (advisory, human-in-the-loop, ground)
 ```
@@ -210,7 +210,7 @@ Farther apart the error grows with the separation. Two identical spacecraft 34 k
 
 ### Rust
 
-For the full pipeline (classify -> Lambert -> waypoints -> covariance -> eclipse), use `rpo_nyx::pipeline::execute_mission()`. For WASM/browser contexts, the analytical Lambert solver lives in `rpo_core::propagation::lambert` and `rpo_core::pipeline::compute_transfer_with_enrichment()`; pair it with `rpo_core::pipeline::execute_mission_from_transfer()` for end-to-end browser-side planning. The sketch below shows the lower-level waypoint planning API (analytical only, no nyx dependency); `examples/mission.json` is a complete runnable scenario driven via `rpo-cli`.
+For the full pipeline (classify -> Lambert -> waypoints -> covariance -> eclipse), use `rpo_nyx::pipeline::execute_mission()`. For WASM/browser contexts, the analytical Lambert solver lives in `rpo_core::propagation::lambert` and `rpo_core::pipeline::compute_transfer_with_perch_design()`; pair it with `rpo_core::pipeline::execute_mission_from_transfer()` for end-to-end browser-side planning. The sketch below shows the lower-level waypoint planning API (analytical only, no nyx dependency); `examples/mission.json` is a complete runnable scenario driven via `rpo-cli`.
 
 ```rust
 use rpo_core::prelude::*;
@@ -247,7 +247,7 @@ The `rpo-wasm` crate compiles to WebAssembly with auto-generated TypeScript defi
 ```typescript
 import init, {
   classify_separation,
-  compute_transfer_with_enrichment,
+  compute_transfer_with_perch_design,
   plan_waypoint_mission,
   compute_safety_analysis,
 } from "rpo-wasm";
@@ -259,7 +259,7 @@ const phase = classify_separation(chief, deputy, { roe_threshold: 0.005 });
 if (!("proximity" in phase)) {
   // Far-field: solve the transfer locally (milliseconds, no server round-trip),
   // then resume from the perch state.
-  const { transfer } = compute_transfer_with_enrichment(transferInput, null);
+  const { transfer } = compute_transfer_with_perch_design(transferInput, null);
   // ... use `transfer` as the departure for the proximity-ops loop below.
 }
 
@@ -283,7 +283,7 @@ const safety = compute_safety_analysis(
 );
 
 // Everything above runs in about 10 ms in the browser. See docs/WASM.md for POCA,
-// COLA, covariance, eclipse, formation enrichment, and the full API.
+// COLA, covariance, eclipse, passively safe perches and arrivals, and the full API.
 ```
 
 All input/output types have full TypeScript definitions. See [docs/WASM.md](docs/WASM.md) for the complete API reference.

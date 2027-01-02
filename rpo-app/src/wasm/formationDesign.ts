@@ -3,9 +3,9 @@ import { flatMapWith, mapWith, type Result } from '@railway-ts/pipelines/result'
 
 import type {
   EiAlignment,
-  EnrichedWaypoint,
-  EnrichmentSuggestion,
   ManeuverLeg,
+  PassivelySafeArrival,
+  PerchDesign,
   PerchGeometry,
   PropagatorChoice,
   RICState,
@@ -14,14 +14,19 @@ import type {
   Vec3,
   WasmError,
 } from 'rpo-wasm';
-import { apply_perch_enrichment, enrich_waypoint, roe_to_ric, suggest_enrichment } from 'rpo-wasm';
+import {
+  apply_perch_design,
+  design_passively_safe_arrival,
+  design_perch_for_mission,
+  roe_to_ric,
+} from 'rpo-wasm';
 
 import { callWasm } from './error';
 
 /// Solve `transfer` again so it arrives at a perch that keeps the separation
 /// without burns, under the dynamics in `propagator`. The requirements come back
 /// with `auto` alignment resolved.
-export function enrichPerch(
+export function designPerch(
   transfer: TransferResult,
   perch: PerchGeometry,
   requirements: SafetyRequirements,
@@ -36,15 +41,13 @@ export function enrichPerch(
     propagator,
   };
   return pipe(
-    callWasm(() => suggest_enrichment(transfer, input)),
-    flatMapWith((suggestion: EnrichmentSuggestion | undefined) =>
+    callWasm(() => design_perch_for_mission(transfer, input)),
+    flatMapWith((design: PerchDesign | undefined) =>
       pipe(
-        callWasm(() =>
-          suggestion === undefined ? transfer : apply_perch_enrichment(transfer, suggestion),
-        ),
-        mapWith((enriched: TransferResult) => ({
-          transfer: enriched,
-          requirements: suggestion?.status === 'enriched' ? suggestion.requirements : requirements,
+        callWasm(() => (design === undefined ? transfer : apply_perch_design(transfer, design))),
+        mapWith((safe: TransferResult) => ({
+          transfer: safe,
+          requirements: design?.status === 'passively_safe' ? design.requirements : requirements,
         })),
       ),
     ),
@@ -76,7 +79,7 @@ export function safeAlternative(
 ): Result<SafeAlternative, WasmError> {
   return pipe(
     callWasm(() =>
-      enrich_waypoint(
+      design_passively_safe_arrival(
         leg.to_position_ric_km,
         leg.target_velocity_ric_km_s,
         leg.arrival_chief_mean,
@@ -84,14 +87,14 @@ export function safeAlternative(
         propagator,
       ),
     ),
-    flatMapWith((enriched: EnrichedWaypoint) =>
+    flatMapWith((safe: PassivelySafeArrival) =>
       pipe(
-        callWasm(() => roe_to_ric(enriched.roe, leg.arrival_chief_mean)),
+        callWasm(() => roe_to_ric(safe.roe, leg.arrival_chief_mean)),
         mapWith((ric: RICState) => ({
-          plannedSeparationKm: enriched.baseline_coast_min_separation_km,
-          safeSeparationKm: enriched.enriched_coast_min_separation_km,
-          alignment: enriched.resolved_alignment,
-          perturbationNorm: enriched.perturbation_norm,
+          plannedSeparationKm: safe.nominal_coast_min_separation_km,
+          safeSeparationKm: safe.safe_coast_min_separation_km,
+          alignment: safe.resolved_alignment,
+          perturbationNorm: safe.perturbation_norm,
           velocityRicKmS: ric.velocity_ric_km_s,
         })),
       ),

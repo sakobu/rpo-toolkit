@@ -10,7 +10,7 @@ const RELATIVE_TOLERANCE = 0.01;
 /// at mission start, or `null` when it is within linearization error.
 ///
 /// The server flies the plan's burns from the deputy's actual state. When the
-/// plan assumes a different start (an accepted safety-enriched perch changes
+/// plan assumes a different start (an accepted passively safe perch changes
 /// the planned ROE but not the arrival state), the whole offset shows up as
 /// position error and has nothing to do with model fidelity.
 export function planStartOffsetKm({ mission, chief, deputy }: MissionSlot): number | null {

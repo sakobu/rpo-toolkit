@@ -27,7 +27,7 @@ pub struct EngineConstants {
     /// (D'Amico §2.3.4). Source: [`LINEARIZATION_PERTURBATION_BOUND`].
     pub linearization_perturbation_bound: f64,
     /// Worst-case ratio of perturbation norm to dimensionless `d_min` for a
-    /// V-bar/R-bar parallel zero-baseline perch. Frontend uses this to
+    /// V-bar/R-bar parallel perch without e/i vectors. Frontend uses this to
     /// derive the achievable separation cap
     /// `min_separation_km ≤ a · linearization_perturbation_bound
     /// / vbar_rbar_perturbation_ratio`. Source:

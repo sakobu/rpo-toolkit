@@ -38,7 +38,7 @@ pub fn validation_to_markdown(
     let mut out = String::with_capacity(8192);
 
     let sc = input.base.config.safety.unwrap_or_default();
-    let enrichment_active = output.starts_at_enriched_perch();
+    let passively_safe_perch = output.starts_at_passively_safe_perch();
 
     let vr = determine_verdict(output, &sc, Some(report));
     summary::write_summary_block_mission(&mut out, &vr, output, &sc, Some(report));
@@ -66,7 +66,7 @@ pub fn validation_to_markdown(
 
     if let Some(ref safety_metrics) = output.mission.safety {
         let assessment = assess_safety(safety_metrics, &sc);
-        let outcome = safety::passive_safety_outcome(&assessment, enrichment_active, &vr);
+        let outcome = safety::passive_safety_outcome(&assessment, passively_safe_perch, &vr);
         safety::write_safety_section(
             &mut out,
             safety_metrics,
@@ -401,11 +401,11 @@ mod tests {
         }
     }
 
-    /// Load `examples/mission.json` with enrichment enabled so that the
+    /// Load `examples/mission.json` with a passively safe perch so that the
     /// `(AT MARGIN)` verdict qualifier path is reachable (the qualifier only
     /// downgrades from `OperationallyFeasible`, which in turn requires
-    /// enrichment to be active when e/i fails).
-    fn load_example_mission_with_enrichment() -> (PipelineInput, PipelineOutput) {
+    /// a passively safe perch when e/i fails).
+    fn load_example_mission_with_passive_safety() -> (PipelineInput, PipelineOutput) {
         let mut input: PipelineInput = serde_json::from_str(
             &std::fs::read_to_string(examples_dir().join("mission.json")).unwrap(),
         )
@@ -421,7 +421,7 @@ mod tests {
 
     #[test]
     fn validate_report_says_why_a_safety_check_failed() {
-        let (input, mut output) = load_example_mission_with_enrichment();
+        let (input, mut output) = load_example_mission_with_passive_safety();
         output.safety.failures = vec![rpo_core::pipeline::SafetyCheckFailure {
             check: rpo_core::pipeline::SafetyCheck::FreeDrift,
             leg_index: 0,
@@ -436,7 +436,7 @@ mod tests {
 
     #[test]
     fn validate_report_emits_at_margin_qualifier_on_tight_margin_and_cola_miss() {
-        let (input, output) = load_example_mission_with_enrichment();
+        let (input, output) = load_example_mission_with_passive_safety();
         let report = synthetic_validation_report(/* tight */ true, /* cola_miss */ true);
         let ctx = ValidationContext {
             auto_drag: true,
@@ -454,7 +454,7 @@ mod tests {
 
     #[test]
     fn validate_report_safety_comparison_uses_absolute_delta_and_ratio() {
-        let (input, output) = load_example_mission_with_enrichment();
+        let (input, output) = load_example_mission_with_passive_safety();
         let report = synthetic_validation_report(/* tight */ true, /* cola_miss */ false);
         let ctx = ValidationContext {
             auto_drag: true,

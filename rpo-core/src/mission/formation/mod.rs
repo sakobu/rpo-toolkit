@@ -1,4 +1,4 @@
-//! Formation design: safe e/i vector enrichment for passive safety.
+//! Formation design: perches and arrivals that are passively safe by e/i separation.
 //!
 //! Designs relative orbits that keep a radial/cross-track separation from the
 //! chief over a coast without burns, with the drift from J2 and differential drag
@@ -6,12 +6,12 @@
 //!
 //! # Architecture
 //!
-//! - [`perch`] (enforced): replaces the geometric perch by a safe one before
+//! - [`perch`] (enforced): replaces the nominal perch by a passively safe one before
 //!   targeting.
-//! - [`waypoint`] (advisory): the safe arrival at each waypoint position, without
+//! - [`waypoint`] (advisory): the passively safe arrival at each waypoint position, without
 //!   modifying targeting.
 //! - [`transit`] (advisory): separation along the planned coast arcs.
-//! - `relative_ellipse`: nominal shapes in closed form.
+//! - `relative_ellipse`: safe shapes in closed form.
 //! - `passive_coast`: drift over the coast, and the size that makes up for it.
 //!
 //! # References
@@ -30,9 +30,9 @@ pub mod waypoint;
 
 pub use errors::FormationDesignError;
 pub use types::{
-    AppliedEiAlignment, EiAlignment, EiSample, EnrichedWaypoint, EnrichmentMode,
-    EnrichmentSuggestion, FormationDesignReport, SafePerch, SafetyRequirements,
-    TransitSafetyReport, WaypointEnrichment, DEFAULT_COAST_S,
+    AppliedEiAlignment, EiAlignment, EiSample, PassivelySafeArrival, ArrivalConstraint,
+    PerchDesign, FormationDesignReport, PassivelySafePerch, SafetyRequirements,
+    TransitSafetyReport, ArrivalDesign, DEFAULT_COAST_S,
 };
 
 /// Largest change of the ROE (dimensionless norm) that a formation design may make.

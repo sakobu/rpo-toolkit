@@ -15,7 +15,7 @@ pub mod analysis;
 pub mod constants;
 pub mod eclipse;
 pub mod elements;
-pub mod enrichment;
+pub mod formation;
 pub mod frames;
 pub mod lambert;
 pub mod mission;

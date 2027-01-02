@@ -21,7 +21,7 @@ pub fn mission_to_markdown(
     let mut out = String::with_capacity(4096);
 
     let sc = input.base.config.safety.unwrap_or_default();
-    let enrichment_active = output.starts_at_enriched_perch();
+    let passively_safe_perch = output.starts_at_passively_safe_perch();
 
     // Summary block at top
     let vr = determine_verdict(output, &sc, None);
@@ -40,7 +40,7 @@ pub fn mission_to_markdown(
 
     if let Some(ref safety_metrics) = output.mission.safety {
         let assessment = assess_safety(safety_metrics, &sc);
-        let outcome = safety::passive_safety_outcome(&assessment, enrichment_active, &vr);
+        let outcome = safety::passive_safety_outcome(&assessment, passively_safe_perch, &vr);
         safety::write_safety_section(
             &mut out,
             safety_metrics,
@@ -104,7 +104,7 @@ mod tests {
     /// the `(input, output)` tuple used by report-rendering tests.
     ///
     /// Mirrors the pattern in `mission_markdown_contains_expected_sections`.
-    /// The default `examples/mission.json` does not enable enrichment, so
+    /// The default `examples/mission.json` does not ask for passive safety, so
     /// `output.formation_design` is `None` on return.
     fn load_example_mission() -> (PipelineInput, PipelineOutput) {
         let input: PipelineInput = serde_json::from_str(
@@ -116,22 +116,22 @@ mod tests {
     }
 
     #[test]
-    fn perch_roe_heading_says_enriched_for_an_enriched_perch() {
-        let md = render_mission_with_enrichment();
-        assert!(md.contains("### Enriched Perch ROE"), "got:\n{md}");
+    fn perch_roe_heading_says_passively_safe_with_its_numbers() {
+        let md = render_mission_with_passive_safety();
+        assert!(md.contains("### Passively Safe Perch ROE (100.0 m for 1d 00h of free drift)\n"), "got:\n{md}");
         assert!(!md.contains("\n### Perch ROE\n"), "got:\n{md}");
     }
 
     /// The reconfiguration demo starts in proximity: asking for passive separation
     /// reports on the plan and leaves it alone.
     #[test]
-    fn proximity_report_does_not_claim_an_enriched_perch() {
+    fn proximity_report_does_not_claim_a_passively_safe_perch() {
         let missions = examples_dir().join("../rpo-app/public/missions");
         let mut input: PipelineInput = serde_json::from_str(
             &std::fs::read_to_string(missions.join("reconfiguration.json")).unwrap(),
         )
         .unwrap();
-        input.base.safety_requirements = Some(enrichment_requirements());
+        input.base.safety_requirements = Some(passive_safety_requirements());
         let output = execute_mission(&input).unwrap();
 
         let md = mission_to_markdown(&output, &input, false);
@@ -148,18 +148,18 @@ mod tests {
         let (input, output) = load_example_mission();
         assert!(
             output.formation_design.is_none(),
-            "baseline example must not enable enrichment",
+            "the example must not ask for passive safety",
         );
 
         let md = mission_to_markdown(&output, &input, false);
 
         assert!(
             md.contains("### Perch ROE"),
-            "baseline heading stays when no enrichment; got:\n{md}",
+            "heading stays bare for a nominal perch; got:\n{md}",
         );
         assert!(
-            !md.contains("### Enriched Perch ROE"),
-            "must not claim enrichment when None; got:\n{md}",
+            !md.contains("Passively Safe Perch"),
+            "must not claim a passively safe perch; got:\n{md}",
         );
     }
 
@@ -226,7 +226,7 @@ mod tests {
     // absence of earlier phrasings so regressions in either direction
     // surface immediately.
 
-    fn enrichment_requirements() -> rpo_core::mission::SafetyRequirements {
+    fn passive_safety_requirements() -> rpo_core::mission::SafetyRequirements {
         rpo_core::mission::SafetyRequirements {
             min_separation_km: 0.100,
             coast_s: rpo_core::mission::formation::DEFAULT_COAST_S,
@@ -234,15 +234,15 @@ mod tests {
         }
     }
 
-    /// End-to-end render from `examples/mission.json` with enrichment
-    /// enabled via `safety_requirements`. Returns the rendered markdown
+    /// End-to-end render from `examples/mission.json` with a passively safe
+    /// perch, asked for via `safety_requirements`. Returns the rendered markdown
     /// along with the input/output/propagator tuple for further assertions.
-    fn render_mission_with_enrichment() -> String {
+    fn render_mission_with_passive_safety() -> String {
         let mut input: PipelineInput = serde_json::from_str(
             &std::fs::read_to_string(examples_dir().join("mission.json")).unwrap(),
         )
         .unwrap();
-        input.base.safety_requirements = Some(enrichment_requirements());
+        input.base.safety_requirements = Some(passive_safety_requirements());
         let output = execute_mission(&input).unwrap();
         mission_to_markdown(&output, &input, false)
     }
@@ -262,7 +262,7 @@ mod tests {
 
     #[test]
     fn mission_report_transit_safety_footnote_names_the_mechanism() {
-        let md = render_mission_with_enrichment();
+        let md = render_mission_with_passive_safety();
         assert!(
             md.contains("Guided waypoint targeting enforces RIC position and velocity at each waypoint"),
             "transit safety footnote must name the RIC-targeting mechanism; got:\n{md}"
@@ -275,7 +275,7 @@ mod tests {
 
     #[test]
     fn mission_report_passive_safety_renders_shortfall_row_when_below_threshold() {
-        let md = render_mission_with_enrichment();
+        let md = render_mission_with_passive_safety();
         // V-bar perch geometry has zero e/i separation by construction — the
         // Passive Safety table must render a Shortfall row, never a negative
         // Margin row.
