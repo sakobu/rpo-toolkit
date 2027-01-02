@@ -107,8 +107,10 @@ pub fn propagate_mission_covariance(
                 .to_u32()
                 .unwrap_or(n);
             for j in 0..=coast_n {
-                let state =
-                    coast.state_at(segment.duration_s * f64::from(j) / f64::from(coast_n))?;
+                // The fraction is exactly 1 at the last sample, so that one is not
+                // later than the burn after it.
+                let fraction = f64::from(j) / f64::from(coast_n);
+                let state = coast.state_at(segment.duration_s * fraction)?;
                 let sample = state.report();
                 // After the last sample of the last leg these are the values at
                 // the end of the mission.

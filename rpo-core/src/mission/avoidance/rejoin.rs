@@ -188,9 +188,12 @@ impl ColaContext<'_> {
         let after_burn = state_after_burn(&before, &burn.dv_ric_km_s, burn_s)?;
         let coast =
             Path::coast(after_burn, plain.tof_s - burn_s, self.propagator);
-        let rejoin_s = self.cheapest_rejoin_s(&coast, burn_s)?;
+        let to_rejoin_s = self.cheapest_rejoin_s(&coast, burn_s)? - burn_s;
+        // The rejoin burn fires where the coast ends, to the last bit. Otherwise a
+        // sample at the end of the coast could come after the burn.
+        let rejoin_s = burn_s + to_rejoin_s;
 
-        let at_rejoin = coast.state_at(rejoin_s - burn_s)?;
+        let at_rejoin = coast.state_at(to_rejoin_s)?;
         let rejoin = self.transfer_from(&DepartureState {
             roe: at_rejoin.roe,
             chief: at_rejoin.chief_mean,
@@ -198,7 +201,7 @@ impl ColaContext<'_> {
         }, plain.tof_s - rejoin_s)?;
 
         let to_rejoin_km =
-            Path::coast(after_burn, rejoin_s - burn_s, self.propagator).min_distance_km()?;
+            Path::coast(after_burn, to_rejoin_s, self.propagator).min_distance_km()?;
         let to_waypoint_km =
             Path::coast(rejoin.coast_departure(), plain.tof_s - rejoin_s, self.propagator)
                 .min_distance_km()?;
@@ -214,7 +217,7 @@ impl ColaContext<'_> {
                 pre_burn_roe: before.state_at(burn_s)?.roe,
                 coast: after_burn,
                 start_s: burn_s,
-                duration_s: rejoin_s - burn_s,
+                duration_s: to_rejoin_s,
             },
             rejoin: LegSegment {
                 burn: rejoin.departure_maneuver,
@@ -465,7 +468,9 @@ mod tests {
                 apply_maneuver(&end.roe, &pair[1].burn.dv_ric_km_s, &end.chief_mean).unwrap();
             let gap = (after.to_vector() - pair[1].coast.roe.to_vector()).norm();
             assert!(gap < 1e-12, "{label}: gap {gap}");
-            assert!((pair[1].start_s - pair[0].start_s - pair[0].duration_s).abs() < 1e-9);
+            // To the last bit, so that samples of the leg stay in time order.
+            let end_s = pair[0].start_s + pair[0].duration_s;
+            assert_eq!(pair[1].start_s.to_bits(), end_s.to_bits(), "{label}");
             assert!(pair[1].burn.epoch == pair[1].coast.epoch);
             assert!(pair[1].duration_s >= COLA_MIN_COAST_S - 1e-9, "{label}");
         }
