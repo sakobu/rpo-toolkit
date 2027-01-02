@@ -40,6 +40,9 @@ const SAMPLES_PER_LEG: u32 = 50;
 /// Below this many sigma between the chief and the deputy the app warns.
 const MIN_SIGMA_DISTANCE: f64 = 3.0;
 
+/// The app shows less than this as "< 0.01%".
+const MAX_KEEP_OUT_PROBABILITY: f64 = 1.0e-4;
+
 struct Planned {
     input: PipelineInput,
     transfer: TransferResult,
@@ -178,6 +181,7 @@ fn assert_no_warnings(planned: &Planned) {
         input.base.navigation_accuracy.as_ref().expect("navigation accuracy"),
         input.base.maneuver_uncertainty.as_ref(),
         propagator,
+        Some(&limits),
     )
     .expect("covariance");
     assert!(
@@ -185,6 +189,8 @@ fn assert_no_warnings(planned: &Planned) {
         "{} sigma",
         covariance.min_mahalanobis_distance
     );
+    let inside = covariance.max_keep_out_probability.expect("keep-out probability");
+    assert!(inside < MAX_KEEP_OUT_PROBABILITY, "{inside}");
 }
 
 fn fly_plan(planned: &Planned) -> ValidationReport {

@@ -14,6 +14,7 @@ wasm = ["dep:tsify-next", "dep:wasm-bindgen"]
 [dependencies]
 nalgebra = { workspace = true, features = ["serde-serialize"] }
 hifitime = { workspace = true }
+libm = { workspace = true }
 num-traits = { workspace = true }
 serde = { workspace = true }
 thiserror = { workspace = true }

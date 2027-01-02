@@ -485,7 +485,7 @@ mod tests {
         let nav = NavigationAccuracy::default();
         let p0 = ric_accuracy_to_roe_covariance(&nav, &nominal_roe(), &chief).unwrap();
         let report =
-            propagate_mission_covariance(&mission, &p0, &nav, None, &propagator, 10).unwrap();
+            propagate_mission_covariance(&mission, &p0, &nav, None, &propagator, None, 10).unwrap();
 
         let json = serde_json::to_string(&report).expect("serialize should work");
         let deserialized: MissionCovarianceReport =

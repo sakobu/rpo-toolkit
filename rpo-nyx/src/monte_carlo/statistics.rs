@@ -254,11 +254,13 @@ mod tests {
                 states: vec![state],
                 max_sigma3_position_km: scalar_max,
                 min_mahalanobis_distance: 5.0,
+                max_keep_out_probability: None,
             }],
             navigation_accuracy: NavigationAccuracy::default(),
             maneuver_uncertainty: None,
             max_sigma3_position_km: scalar_max,
             min_mahalanobis_distance: 5.0,
+            max_keep_out_probability: None,
             terminal_position_ric_km: terminal_pos,
             terminal_sigma3_position_ric_km: sigma3_ric,
         }

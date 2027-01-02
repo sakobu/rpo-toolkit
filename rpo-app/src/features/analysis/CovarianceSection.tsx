@@ -26,9 +26,9 @@ type Props = Pick<MissionAnalysis, 'uncertainty' | 'mission'>;
 
 const formatSigma = (distance: number): string => `${formatNumber(distance, 1)} σ`;
 
-function formatBound(probability: number): string {
+function formatProbability(probability: number): string {
   if (probability < 1e-4) return '< 0.01%';
-  return `≤ ${(probability * 100).toFixed(probability < 0.1 ? 2 : 0)}%`;
+  return `${(probability * 100).toFixed(probability < 0.1 ? 2 : 0)}%`;
 }
 
 export function CovarianceSection({ uncertainty, mission }: Props) {
@@ -106,10 +106,15 @@ function SummaryReadout({ summary }: { summary: UncertaintySummary }) {
           <KV k="3σ along LOS" v={`± ${formatDistanceKm(miss.threeSigmaKm)}`} />
         </>
       ) : null}
-      <KV k="P(inside KOS)" v={formatBound(summary.insideKeepOutBound)} />
-      <Note>
-        Upper bound on the instantaneous probability at its peak, not over the whole plan.
-      </Note>
+      {summary.insideKeepOut === null ? null : (
+        <>
+          <KV k="P(inside KOS), open loop" v={formatProbability(summary.insideKeepOut)} />
+          <Note>
+            Instantaneous probability at its peak, not over the whole plan. Re-planning at the
+            waypoints moves the legs and can raise it: check with a closed-loop Monte Carlo.
+          </Note>
+        </>
+      )}
     </div>
   );
 }

@@ -16,7 +16,6 @@ import type {
 } from 'rpo-wasm';
 
 import { secondsBetween } from '@/utils/epoch';
-import { probabilityWithin } from '@/utils/gaussian';
 import { vectorMag } from '@/utils/math';
 
 import { missingCheckMessage } from './safetyChecks';
@@ -154,15 +153,6 @@ export const freeDrift = (
 
 // ─── Covariance ───────────────────────────────────────────────────────────
 
-const AXES: readonly RicKm[] = [
-  [1, 0, 0],
-  [0, 1, 0],
-  [0, 0, 1],
-];
-
-const dot = (a: readonly number[], b: readonly number[]): number =>
-  a.reduce((sum, v, i) => sum + v * b[i], 0);
-
 /// `covariance` is a symmetric 3x3 matrix as the engine sends it: 9 numbers.
 function sigmaAlong(direction: RicKm, covariance: readonly number[]): number {
   const variance = covariance.reduce(
@@ -177,31 +167,14 @@ const lineOfSight = (position: RicKm): RicKm | null => {
   return range === 0 ? null : [position[0] / range, position[1] / range, position[2] / range];
 };
 
-/// Upper bound on the chance that the deputy is inside a sphere around the
-/// chief at one instant. The sphere fits inside a slab of the same half-width
-/// in any direction, so each slab probability is a bound. Use the tightest of
-/// the line of sight and the three axes.
-export function insideSphereBound(
-  position: RicKm,
-  covariance: readonly number[],
-  radiusKm: number,
-): number {
-  const sight = lineOfSight(position);
-  const directions = sight ? [sight, ...AXES] : AXES;
-  return Math.min(
-    ...directions.map((u) =>
-      probabilityWithin(dot(u, position), sigmaAlong(u, covariance), radiusKm),
-    ),
-  );
-}
-
 export type UncertaintySummary = {
   minSigmaDistance: number;
   legMinSigmaDistance: number[];
   maxThreeSigmaKm: number;
   /// Planned miss distance with its 3-sigma spread along the line of sight.
   miss: { distanceKm: number; threeSigmaKm: number } | null;
-  insideKeepOutBound: number;
+  /// Largest probability at any one moment. Null without a keep-out sphere.
+  insideKeepOut: number | null;
 };
 
 const nearestInTime = (states: readonly CovarianceState[], elapsedS: number): CovarianceState =>
@@ -210,22 +183,12 @@ const nearestInTime = (states: readonly CovarianceState[], elapsedS: number): Co
   );
 
 export function summarizeUncertainty(
-  mission: WaypointMission,
   report: MissionCovarianceReport,
   approaches: readonly (LegApproach | null)[],
-  keepOutKm: number,
 ): UncertaintySummary {
   const closestLeg = approaches.findIndex((a) => a?.isMissionMinimum);
   const closest = approaches[closestLeg] ?? null;
   const sight = closest ? lineOfSight(closest.positionRicKm) : null;
-  const bounds = report.legs.flatMap(({ states }, i) =>
-    states.flatMap((s) => {
-      const position = positionAt(mission.legs[i].trajectory, s.elapsed_s);
-      return position
-        ? [insideSphereBound(position, s.covariance_ric_position_km2, keepOutKm)]
-        : [];
-    }),
-  );
   return {
     minSigmaDistance: report.min_mahalanobis_distance,
     legMinSigmaDistance: report.legs.map((leg) => leg.min_mahalanobis_distance),
@@ -243,7 +206,7 @@ export function summarizeUncertainty(
               ),
           }
         : null,
-    insideKeepOutBound: Math.max(0, ...bounds),
+    insideKeepOut: report.max_keep_out_probability ?? null,
   };
 }
 

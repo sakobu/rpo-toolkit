@@ -733,7 +733,7 @@ mod tests {
         let initial_cov = ric_accuracy_to_roe_covariance(&nav, &perch_roe, &chief_ke)
             .expect("covariance init should work");
         let cov_report =
-            propagate_mission_covariance(&mission, &initial_cov, &nav, None, &propagator, 20)
+            propagate_mission_covariance(&mission, &initial_cov, &nav, None, &propagator, None, 20)
                 .expect("covariance propagation should succeed");
 
         let input = MonteCarloInput {
@@ -806,7 +806,7 @@ mod tests {
         let initial_cov = ric_accuracy_to_roe_covariance(&nav, &perch_roe, &chief_ke)
             .expect("covariance init should work");
         let cov_report =
-            propagate_mission_covariance(&mission, &initial_cov, &nav, None, &propagator, 20)
+            propagate_mission_covariance(&mission, &initial_cov, &nav, None, &propagator, None, 20)
                 .expect("covariance propagation should succeed");
 
         let input = MonteCarloInput {
@@ -883,6 +883,7 @@ mod tests {
             &navigation,
             Some(&maneuver),
             &propagator,
+            None,
             1,
         )
         .unwrap();

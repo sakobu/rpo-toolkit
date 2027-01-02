@@ -122,6 +122,13 @@ pub struct LegCovarianceReport {
     /// Minimum Mahalanobis distance across leg (closest approach in
     /// sigma-space), also between `states`
     pub min_mahalanobis_distance: f64,
+    /// Largest probability, at any one moment, that the deputy is inside the
+    /// keep-out sphere. Not the probability of entering it at some point, which is higher.
+    /// Open loop: the planned burns are flown as planned. Re-planning at a waypoint moves
+    /// the path of the next leg, which can bring it closer to the chief.
+    /// Absent without safety limits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_keep_out_probability: Option<f64>,
 }
 
 /// Complete mission covariance propagation report.
@@ -139,6 +146,13 @@ pub struct MissionCovarianceReport {
     pub max_sigma3_position_km: f64,
     /// Minimum Mahalanobis distance across entire mission (closest approach in sigma-space)
     pub min_mahalanobis_distance: f64,
+    /// Largest probability, at any one moment, that the deputy is inside the
+    /// keep-out sphere. Not the probability of entering it at some point, which is higher.
+    /// Open loop: the planned burns are flown as planned. Re-planning at a waypoint moves
+    /// the path of the next leg, which can bring it closer to the chief.
+    /// Absent without safety limits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_keep_out_probability: Option<f64>,
     /// Predicted nominal RIC position at mission end (km).
     /// Used as the center for terminal 3-sigma box containment checks.
     #[cfg_attr(feature = "wasm", tsify(type = "[number, number, number]"))]

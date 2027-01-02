@@ -11,6 +11,7 @@ repository = "https://github.com/sakobu/rpo-toolkit"
 [workspace.dependencies]
 anise = "0.10"
 hifitime = "4"
+libm = "0.2"
 nalgebra = "0.35"
 num-traits = "0.2"
 serde = { version = "1", features = ["derive"] }

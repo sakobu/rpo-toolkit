@@ -238,14 +238,14 @@ Covariance propagation, free-drift analysis, POCA (Point of Closest Approach) re
 | `resample_leg_trajectory`     | `ResampledTrajectory`     | yes      |
 
 ```typescript
-compute_mission_covariance(mission: WaypointMission, chief_at_arrival: MeanElements, navigation_accuracy: NavigationAccuracy, maneuver_uncertainty: ManeuverUncertainty | null | undefined, propagator: PropagatorChoice): MissionCovarianceReport
+compute_mission_covariance(mission: WaypointMission, chief_at_arrival: MeanElements, navigation_accuracy: NavigationAccuracy, maneuver_uncertainty: ManeuverUncertainty | null | undefined, propagator: PropagatorChoice, safety: SafetyConfig | null | undefined): MissionCovarianceReport
 compute_free_drift_analysis(mission: WaypointMission, propagator: PropagatorChoice): FreeDriftResult
 compute_poca_analysis(mission: WaypointMission, propagator: PropagatorChoice): PocaResult
 compute_transit_safety(mission: WaypointMission, requirements: SafetyRequirements, propagator: PropagatorChoice): TransitSafetyResult
 resample_leg_trajectory(leg: ManeuverLeg, n_steps: number, propagator: PropagatorChoice): ResampledTrajectory
 ```
 
-`compute_mission_covariance` propagates position/velocity uncertainty through the mission. When `maneuver_uncertainty` is `null`/`undefined`, perfect maneuver execution is assumed (no covariance injection at burn epochs).
+`compute_mission_covariance` propagates position/velocity uncertainty through the mission. When `maneuver_uncertainty` is `null`/`undefined`, perfect maneuver execution is assumed (no covariance injection at burn epochs). With `safety`, the report and each leg have `max_keep_out_probability`: the largest probability at any one moment that the deputy is within `min_distance_3d_km` of the chief, between the samples too. All of it is open loop: the burns are flown as planned. Re-planning at the waypoints moves the legs and can bring them closer to the chief, so use a closed-loop Monte Carlo run for that case.
 
 `compute_free_drift_analysis` evaluates abort-case safety for all legs (what happens if maneuvers are not executed). Throws if a leg fails. The message names the leg, counted from one, and the cause.
 
@@ -263,6 +263,7 @@ const covReport = compute_mission_covariance(
   navAccuracy,
   maneuverUncertainty,
   propagator,
+  safetyConfig,
 );
 
 // Free-drift and POCA

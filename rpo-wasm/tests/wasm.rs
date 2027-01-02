@@ -386,6 +386,7 @@ fn replan_from_transfer_index_out_of_bounds() {
 
 #[test]
 fn compute_mission_covariance_nominal() {
+    use rpo_core::mission::config::SafetyConfig;
     use rpo_core::propagation::covariance::types::NavigationAccuracy;
 
     let mission = test_mission();
@@ -397,8 +398,10 @@ fn compute_mission_covariance_nominal() {
         nav,
         None,
         PropagatorChoice::J2,
+        Some(SafetyConfig::default()),
     );
-    assert!(result.is_ok(), "compute_mission_covariance should succeed: {result:?}");
+    let report = result.expect("compute_mission_covariance should succeed");
+    assert!(report.max_keep_out_probability.is_some());
 }
 
 #[test]
@@ -419,6 +422,7 @@ fn compute_mission_covariance_invalid_chief() {
         nav,
         None,
         PropagatorChoice::J2,
+        None,
     );
     assert!(result.is_err(), "should fail with invalid chief elements");
     let err = result.unwrap_err();
