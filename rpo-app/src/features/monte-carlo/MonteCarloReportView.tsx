@@ -79,7 +79,7 @@ export function MonteCarloReportView({ report, limits, missionDurationS }: Props
           color={hasSafety ? alertColor(stats.collision_probability) : 'text-text-dim'}
         />
         <KV
-          k="Keep-out sphere violations"
+          k="KOS violations"
           v={hasSafety && limits ? formatPercent(stats.keepout_violation_rate) : 'No limit set'}
           color={hasSafety && limits ? alertColor(stats.keepout_violation_rate) : 'text-text-dim'}
         />
@@ -143,7 +143,7 @@ export function MonteCarloReportView({ report, limits, missionDurationS }: Props
             k="σ ratio (R I C)"
             v={crossCheck.sigma_ratio_ric.map((r) => formatNumber(r)).join('  ')}
           />
-          <KV k="Min Mahalanobis distance" v={formatNumber(crossCheck.min_mahalanobis_distance)} />
+          <KV k="Min Mahalanobis" v={formatNumber(crossCheck.min_mahalanobis_distance)} />
         </div>
       ) : null}
     </div>

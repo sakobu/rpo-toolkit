@@ -95,7 +95,7 @@ When `transfer` is given, `report.transfer` says how close the deputy came to th
 | ------------- | ----------- | ---------------------------------------------- |
 | `leg_index`   | `usize`     | Index of the mission leg this burn applies to  |
 | `elapsed_s`   | `f64`       | Time from leg departure to COLA burn (seconds) |
-| `dv_ric_km_s` | `[R, I, C]` | Delta-v in RIC frame (km/s)                    |
+| `dv_ric_km_s` | `[R, I, C]` | Δv in RIC frame (km/s)                         |
 
 When COLA burns were injected, `report.cola_effectiveness` is an array with these fields per entry. Without COLA burns the field is left out:
 

@@ -1,7 +1,6 @@
 import type {
   DepartureState,
   LambertTransfer,
-  ManeuverLeg,
   MissionConfig,
   MissionPhase,
   PropagatorChoice,
@@ -11,8 +10,6 @@ import type {
   TransferResult,
   WaypointMission,
 } from 'rpo-wasm';
-
-import { vectorMag } from '@/utils/math';
 
 type RicKm = [number, number, number];
 
@@ -137,12 +134,5 @@ export function assessPlan(
     passiveBelowThreshold: minEiKm !== null && minEiKm < config.min_ei_separation_km,
     freeDriftPocaKm: minFreeDriftPocaKm(safety),
     failedChecks: safety.failures.length,
-  };
-}
-
-export function legBurnsKmS(leg: ManeuverLeg): { departure: number; arrival: number } {
-  return {
-    departure: vectorMag(leg.departure_maneuver.dv_ric_km_s),
-    arrival: vectorMag(leg.arrival_maneuver.dv_ric_km_s),
   };
 }

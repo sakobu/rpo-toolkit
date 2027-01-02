@@ -4,7 +4,7 @@ use wasm_bindgen::prelude::*;
 
 use rpo_core::mission::config::{MissionConfig, ProximityConfig};
 use rpo_core::mission::types::{MissionPhase, Waypoint, WaypointMission};
-use rpo_core::pipeline::types::{PropagatorChoice, WaypointInput};
+use rpo_core::pipeline::types::{PropagatorChoice, TransferResult, WaypointInput};
 use rpo_core::pipeline::{to_propagation_model, to_waypoints};
 use rpo_core::types::DepartureState;
 
@@ -58,4 +58,22 @@ pub fn plan_waypoint_mission(
     let model = to_propagation_model(&propagator);
     rpo_core::mission::waypoints::plan_waypoint_mission(&departure, &wps, &config, &model)
         .map_err(WasmError::from)
+}
+
+/// Total Δv (km/s) of a transfer followed by a waypoint mission.
+///
+/// Burns at the same epoch count as one, including the transfer arrival burn and
+/// the first waypoint burn, so this can be lower than the two Δv values added up.
+///
+/// # Arguments
+///
+/// * `transfer` — Transfer that ends where `mission` starts.
+/// * `mission` — Waypoint mission planned from that transfer.
+///
+/// # Errors
+///
+/// Returns [`WasmError`] if the chief state at arrival defines no RIC frame.
+#[wasm_bindgen]
+pub fn plan_total_dv(transfer: TransferResult, mission: WaypointMission) -> Result<f64, WasmError> {
+    rpo_core::pipeline::plan_total_dv_km_s(&transfer, &mission).map_err(WasmError::from)
 }

@@ -24,7 +24,7 @@ pub struct LegSummary {
     pub arrival_maneuver: Maneuver,
     /// Time of flight for this leg (seconds).
     pub tof_s: f64,
-    /// Total delta-v for this leg (km/s).
+    /// Cost of this leg flown alone, |departure| + |arrival| (km/s).
     pub total_dv_km_s: f64,
     /// Departure RIC position (km).
     #[cfg_attr(feature = "wasm", tsify(type = "[number, number, number]"))]
@@ -103,7 +103,8 @@ pub struct LeanPlanResult {
     pub perch_roe: QuasiNonsingularROE,
     /// Per-leg summaries.
     pub legs: Vec<LegSummary>,
-    /// Total delta-v: Lambert + waypoint legs (km/s).
+    /// Total Δv of transfer and waypoints (km/s), burns at the same epoch
+    /// combined, see [`crate::pipeline::plan_total_dv_km_s`].
     pub total_dv_km_s: f64,
     /// Total duration: Lambert + waypoint legs (seconds).
     pub total_duration_s: f64,

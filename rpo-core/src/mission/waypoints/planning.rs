@@ -6,6 +6,7 @@
 
 use hifitime::Duration;
 
+use crate::mission::burns::{mission_burns, total_dv_km_s};
 use crate::mission::config::{MissionConfig, SafetyConfig};
 use crate::mission::errors::MissionError;
 use crate::mission::safety::analyze_mission_safety;
@@ -22,7 +23,7 @@ fn build_mission(
     safety_config: Option<&SafetyConfig>,
     propagator: &PropagationModel,
 ) -> Result<WaypointMission, MissionError> {
-    let total_dv_km_s: f64 = legs.iter().map(|l| l.total_dv_km_s).sum();
+    let total_dv_km_s = total_dv_km_s(&mission_burns(&legs));
     let total_duration_s: f64 = legs.iter().map(|l| l.tof_s).sum();
     let safety = match safety_config {
         Some(_) => analyze_mission_safety(&legs, propagator)?,
@@ -233,6 +234,11 @@ mod tests {
     /// search stops at 1 us, and each leg starts from elements rounded anew.
     const ECLIPSE_TIME_TOL_S: f64 = 1.0e-5;
 
+    /// Velocity jump between two coasts against the burns between them (km/s).
+    /// The exact burn map changes only the velocity, up to rounding in the
+    /// elements.
+    const COAST_JUMP_TOL_KM_S: f64 = 1.0e-10;
+
     /// Tolerance for f64 scalar/vector roundtrips where both values come from
     /// the same computation path (serde, kept-leg identity, Δv sums).
     /// No independent evaluation — agreement limited only by f64 representation.
@@ -279,6 +285,45 @@ mod tests {
     }
 
     /// Single waypoint mission.
+    /// A waypoint on the way is one firing: the velocity change between the coast
+    /// that arrives and the coast that leaves, read from the planned trajectories.
+    #[test]
+    fn total_dv_counts_each_waypoint_as_one_burn() {
+        let initial = DepartureState {
+            roe: QuasiNonsingularROE::default(),
+            chief: iss_like_elements(),
+            epoch: test_epoch(),
+        };
+        let waypoints = [[0.0, 2.0, 0.0], [0.0, 1.0, 0.3], [0.5, 0.0, 0.0]].map(|position| Waypoint {
+            position_ric_km: Vector3::from(position),
+            velocity_ric_km_s: Some(Vector3::zeros()),
+            tof_s: Some(4_000.0),
+        });
+        let mission =
+            plan_waypoint_mission(&initial, &waypoints, &MissionConfig::default(), &PropagationModel::J2Stm)
+                .unwrap();
+
+        let coast_velocity = |leg: &ManeuverLeg, at_end: bool| {
+            let state = if at_end { leg.trajectory.last() } else { leg.trajectory.first() };
+            state.unwrap().ric.velocity_ric_km_s
+        };
+        let legs = &mission.legs;
+        let flown_km_s = legs[0].departure_maneuver.dv_ric_km_s.norm()
+            + legs
+                .windows(2)
+                .map(|w| (coast_velocity(&w[1], false) - coast_velocity(&w[0], true)).norm())
+                .sum::<f64>()
+            + legs[2].arrival_maneuver.dv_ric_km_s.norm();
+        let leg_by_leg_km_s: f64 = legs.iter().map(|l| l.total_dv_km_s).sum();
+
+        assert!(
+            (mission.total_dv_km_s - flown_km_s).abs() < COAST_JUMP_TOL_KM_S,
+            "total {} km/s, flown {flown_km_s} km/s",
+            mission.total_dv_km_s,
+        );
+        assert!(mission.total_dv_km_s < 0.9 * leg_by_leg_km_s, "{leg_by_leg_km_s} km/s leg by leg");
+    }
+
     #[test]
     fn single_waypoint() {
         let departure = zero_departure();

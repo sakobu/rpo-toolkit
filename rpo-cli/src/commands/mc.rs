@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use rpo_core::mission::MissionPhase;
-use rpo_core::pipeline::{build_output, compute_mission_covariance, compute_safety_analysis, PipelineInput};
+use rpo_core::pipeline::{build_output, compute_mission_covariance, compute_safety_analysis, plan_total_dv_km_s, PipelineInput};
 use rpo_nyx::monte_carlo::{run_monte_carlo, MonteCarloInput};
 
 use crate::cli::OutputMode;
@@ -46,6 +46,7 @@ pub fn run(
     let baseline = McBaseline {
         lambert_dv_km_s: plan.transfer.lambert_dv_km_s,
         lambert_tof_s: plan.transfer.plan.transfer.as_ref().map_or(0.0, |t| t.tof_s),
+        total_dv_km_s: plan_total_dv_km_s(&plan.transfer, &plan.wp_mission)?,
         waypoint_dv_km_s: plan.wp_mission.total_dv_km_s,
         waypoint_duration_s: plan.wp_mission.total_duration_s,
         num_legs: plan.wp_mission.legs.len(),
@@ -118,7 +119,7 @@ pub fn run(
             precomputed_covariance: covariance_report,
         },
         plan.wp_mission,
-    );
+    )?;
 
     match mode {
         OutputMode::Json => {

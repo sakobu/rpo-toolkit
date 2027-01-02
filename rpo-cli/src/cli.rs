@@ -35,7 +35,7 @@ pub struct PorcelainArgs {
     /// Target miss distance for collision avoidance (km). Enables COLA.
     #[arg(long, value_name = "KM")]
     pub cola_threshold: Option<f64>,
-    /// Maximum delta-v budget for collision avoidance (km/s).
+    /// Maximum Δv budget for collision avoidance (km/s).
     #[arg(long, value_name = "KM_S", requires = "cola_threshold")]
     pub cola_budget: Option<f64>,
     /// Enable formation design enrichment with default 0.1 km separation threshold.

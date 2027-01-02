@@ -34,7 +34,7 @@ End-to-end analytical mission: classification, Lambert transfer corrected for J2
 | `--json`                  | bool | false    | Output JSON instead of markdown summary                                  |
 | `-o, --output`            | path | none     | Write output to file instead of stdout                                   |
 | `--cola-threshold`        | f64  | none     | Target miss distance for collision avoidance (km). Enables COLA          |
-| `--cola-budget`           | f64  | 0.01     | Maximum delta-v budget for COLA (km/s). Requires `--cola-threshold`      |
+| `--cola-budget`           | f64  | 0.01     | Maximum Δv budget for COLA (km/s). Requires `--cola-threshold`           |
 | `--auto-enrich`           | bool | false    | Enable formation design enrichment with 0.1 km separation threshold      |
 | `--auto-enrich-threshold` | f64  | none     | Custom min separation (km) for formation design. Implies `--auto-enrich` |
 
@@ -64,7 +64,7 @@ Mission planning + nyx high-fidelity validation. Compares analytical trajectorie
 | `--samples-per-leg`       | u32  | 50       | Comparison points per leg; closest distances are refined between them    |
 | `--auto-drag`             | bool | false    | Auto-derive differential drag rates from spacecraft properties via nyx   |
 | `--cola-threshold`        | f64  | none     | Target miss distance for collision avoidance (km). Enables COLA          |
-| `--cola-budget`           | f64  | 0.01     | Maximum delta-v budget for COLA (km/s). Requires `--cola-threshold`      |
+| `--cola-budget`           | f64  | 0.01     | Maximum Δv budget for COLA (km/s). Requires `--cola-threshold`           |
 | `--auto-enrich`           | bool | false    | Enable formation design enrichment with 0.1 km separation threshold      |
 | `--auto-enrich-threshold` | f64  | none     | Custom min separation (km) for formation design. Implies `--auto-enrich` |
 
@@ -88,7 +88,7 @@ Full-physics Monte Carlo ensemble analysis. Requires `monte_carlo` config in the
 | `-o, --output`            | path | none     | Write output to file instead of stdout                                   |
 | `--auto-drag`             | bool | false    | Auto-derive differential drag rates before MC                            |
 | `--cola-threshold`        | f64  | none     | Target miss distance for collision avoidance (km). Enables COLA          |
-| `--cola-budget`           | f64  | 0.01     | Maximum delta-v budget for COLA (km/s). Requires `--cola-threshold`      |
+| `--cola-budget`           | f64  | 0.01     | Maximum Δv budget for COLA (km/s). Requires `--cola-threshold`           |
 | `--auto-enrich`           | bool | false    | Enable formation design enrichment with 0.1 km separation threshold      |
 | `--auto-enrich-threshold` | f64  | none     | Custom min separation (km) for formation design. Implies `--auto-enrich` |
 

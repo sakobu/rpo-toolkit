@@ -17,6 +17,7 @@
 //! `constants → types → elements → propagation → mission → pipeline`
 
 pub mod convert;
+pub mod delta_v;
 pub mod errors;
 pub mod execute;
 pub mod projections;
@@ -24,6 +25,7 @@ pub mod transfer;
 pub mod types;
 
 pub use convert::{resolve_propagator, to_propagation_model, to_waypoints};
+pub use delta_v::plan_total_dv_km_s;
 pub use errors::{PipelineError, SafetyAnalysisError};
 pub use execute::{
     accept_waypoint_enrichment, apply_perch_enrichment, build_lean_plan_result, build_output,

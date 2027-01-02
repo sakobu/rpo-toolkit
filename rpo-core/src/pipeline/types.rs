@@ -364,7 +364,8 @@ pub struct PipelineOutput {
     pub perch_roe: QuasiNonsingularROE,
     /// Waypoint mission result.
     pub mission: WaypointMission,
-    /// Combined Lambert + waypoint Δv.
+    /// Total Δv of transfer and waypoints (km/s), burns at the same epoch
+    /// combined, see [`crate::pipeline::plan_total_dv_km_s`].
     pub total_dv_km_s: f64,
     /// Combined Lambert + waypoint duration.
     pub total_duration_s: f64,

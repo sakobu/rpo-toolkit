@@ -57,7 +57,7 @@ export const MC_FIELD_LABELS: Record<MonteCarloNumericField, string> = {
   seed: 'Seed',
   position_sigma_m: 'Position (m)',
   velocity_sigma_m_s: 'Velocity (m/s)',
-  dv_magnitude_sigma_pct: 'Δv size (%)',
+  dv_magnitude_sigma_pct: 'Δv magnitude (%)',
   dv_pointing_sigma_deg: 'Δv pointing (°)',
   drag_coeff_sigma_pct: 'Deputy Cd (%)',
   drag_area_sigma_pct: 'Drag area (%)',

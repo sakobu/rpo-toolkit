@@ -314,7 +314,7 @@
         },
         "dv_cap_km_s": {
           "type": "number",
-          "description": "Cap on any single delta-v component in km/s.",
+          "description": "Cap on any single Δv component in km/s.",
           "exclusiveMinimum": 0
         },
         "trajectory_steps": {
@@ -478,7 +478,7 @@
         },
         "max_dv_km_s": {
           "type": "number",
-          "description": "Maximum available delta-v budget for avoidance in km/s.",
+          "description": "Maximum available Δv budget for avoidance in km/s.",
           "exclusiveMinimum": 0
         }
       },
@@ -611,7 +611,7 @@
         },
         "pointing_sigma_rad": {
           "type": "number",
-          "description": "1-sigma pointing error in radians about each of the two axes perpendicular to the delta-v.",
+          "description": "1-sigma pointing error in radians about each of the two axes perpendicular to the Δv.",
           "minimum": 0
         }
       },
@@ -726,7 +726,7 @@
         },
         "pointing_sigma_rad": {
           "type": "number",
-          "description": "1-sigma pointing error in radians about each of the two axes perpendicular to the delta-v.",
+          "description": "1-sigma pointing error in radians about each of the two axes perpendicular to the Δv.",
           "minimum": 0
         }
       },

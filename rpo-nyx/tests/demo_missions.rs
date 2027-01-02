@@ -258,9 +258,10 @@ fn rendezvous_stays_clear_in_full_physics() {
     assert!(flown_closest_km(&report) > limits(&planned.input).min_distance_3d_km);
 }
 
-/// The app's 100 runs come no closer than 114 m (measured, same seed), and the
-/// median miss stays at 33 to 115 m instead of growing with every waypoint. These
-/// few runs notice a broken mission in a tenth of the time.
+/// Measured with more runs than here: one of the app's 100 (same seed) enters the
+/// 100 m keep-out sphere, and 3 of 500 with other seeds do. The median miss stays
+/// at 34 to 157 m instead of growing with every waypoint. These few runs notice a
+/// broken mission in a tenth of the time.
 #[test]
 #[ignore = "requires MetaAlmanac (network on first run)"]
 fn rendezvous_stays_clear_in_monte_carlo() {

@@ -24,11 +24,9 @@ pub(crate) fn write_waypoint_section(
     );
     let _ = writeln!(out, "| --- | --- | --- | --- | --- | --- | --- |");
 
-    let mut total_dv = 0.0;
     for (i, leg) in output.mission.legs.iter().enumerate() {
         let dv1 = leg.departure_maneuver.dv_ric_km_s.norm();
         let dv2 = leg.arrival_maneuver.dv_ric_km_s.norm();
-        total_dv += leg.total_dv_km_s;
         let v_target = fmt_velocity_target(&leg.target_velocity_ric_km_s);
         let label = input
             .base.waypoints
@@ -51,7 +49,14 @@ pub(crate) fn write_waypoint_section(
         out,
         "| **Total** | **{}** | | | **{:.2}** | | |",
         fmt_duration(output.mission.total_duration_s),
-        total_dv * KM_TO_M,
+        output.mission.total_dv_km_s * KM_TO_M,
     );
+    if output.mission.legs.len() > 1 {
+        let _ = writeln!(
+            out,
+            "\n> The arrival burn of a leg and the departure burn of the next are fired as one. \
+             The total counts their vector sum, so it can be lower than the sum of the legs.",
+        );
+    }
     let _ = writeln!(out);
 }
