@@ -78,6 +78,7 @@ impl From<PipelineError> for WasmError {
         let code = match &e {
             PipelineError::Mission(MissionError::Lambert(_)) => WasmErrorCode::Lambert,
             PipelineError::Mission(_) => WasmErrorCode::Mission,
+            PipelineError::Frame(_) => WasmErrorCode::Frame,
             PipelineError::Propagation(_) | PipelineError::ArcDensification(_) => {
                 WasmErrorCode::Propagation
             }

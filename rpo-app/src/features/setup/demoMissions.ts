@@ -32,7 +32,7 @@ export const DEMO_MISSIONS: readonly DemoMission[] = [
   {
     file: 'rendezvous.json',
     title: 'Rendezvous',
-    text: 'A 71 m/s far-field transfer, then three legs in to a relative orbit centered on the chief. Parallel e/i vectors keep it passively safe, and every check passes.',
+    text: 'A 71 m/s far-field transfer, then three legs in to a relative orbit centered on the chief. Parallel e/i vectors keep it passively safe, and every check of the plan passes. With burn and navigation errors, about 1 in 100 Monte Carlo runs still enters the 100 m keep-out sphere.',
   },
   {
     file: 'keep-out.json',

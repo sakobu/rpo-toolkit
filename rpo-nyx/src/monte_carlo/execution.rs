@@ -6,20 +6,14 @@ use rand::SeedableRng;
 use rand_chacha::ChaCha20Rng;
 
 use rpo_core::constants::{MC_DEFAULT_COLLISION_THRESHOLD_KM, MIN_SPACECRAFT_MASS_KG};
-use rpo_core::elements::eci_ric_dcm::{eci_to_ric_dcm, eci_to_ric_relative};
+use rpo_core::elements::eci_ric_dcm::eci_to_ric_relative;
 use rpo_core::elements::keplerian_conversions::state_to_keplerian;
-use rpo_core::elements::mean_osculating::state_to_mean;
-use rpo_core::elements::roe::compute_roe;
-use rpo_core::mission::config::{MissionConfig, SafetyConfig};
-use rpo_core::mission::errors::MissionError;
+use rpo_core::mission::config::SafetyConfig;
 use rpo_core::mission::monte_carlo::{
-    EnsembleStatistics, MonteCarloMode, SampleResult, SpacecraftDispersion, StateDispersion,
+    EnsembleStatistics, ManeuverDispersion, MonteCarloMode, SampleResult, SpacecraftDispersion, StateDispersion,
 };
 use rpo_core::mission::monte_carlo::MonteCarloError as CoreMonteCarloError;
-use rpo_core::mission::types::{Waypoint, WaypointMission};
-use rpo_core::mission::waypoints::plan_waypoint_mission;
-use rpo_core::propagation::propagator::PropagationModel;
-use rpo_core::types::{DepartureState, SpacecraftConfig, StateVector};
+use rpo_core::types::{SpacecraftConfig, StateVector};
 
 use nyx_space::md::prelude::SpacecraftDynamics;
 
@@ -29,10 +23,15 @@ use crate::nyx_bridge::{
 };
 use crate::run_control::FlightMeter;
 
-use super::sampling::{disperse_maneuver, sample_distribution};
+use super::guidance::{Guidance, Replanner};
+use super::sampling::{add_ric_error, disperse_maneuver, sample_distribution};
 use super::statistics::{compute_dispersion_envelope, require_percentile_stats};
 use super::types::{MonteCarloInput, SampleTrajectorySummary};
 use super::MonteCarloError;
+
+/// Random stream of the navigation errors, apart from stream 0 that draws the
+/// initial state, the spacecraft and the burn errors.
+const NAVIGATION_STREAM: u64 = 1;
 
 /// Result of a single MC sample execution (internal).
 pub(crate) struct SampleOutput {
@@ -52,20 +51,15 @@ struct LegPropagationResult {
     safety_samples: FlownSafetySamples,
 }
 
-/// Disperse the deputy initial state in RIC and validate the result.
-///
-/// Samples position and velocity deltas from the configured state dispersion,
-/// converts RIC deltas to ECI via DCM transpose, and validates that the
-/// resulting orbit is bound (`a > 0`, `0 <= e < 1`).
+/// Disperse the true deputy state at mission start and check that it is an orbit.
 ///
 /// # Invariants
-/// - `initial_chief` must have a non-degenerate position vector (for DCM).
+/// - `initial_chief` must define a RIC frame.
 ///
 /// # Errors
 /// - [`CoreMonteCarloError::NegativeSma`] / [`CoreMonteCarloError::InvalidEccentricity`]
 ///   if the dispersed state is not a bound orbit.
-/// - Sampling errors from [`sample_distribution`].
-/// - [`DcmError`] via [`MonteCarloError`] if DCM computation fails.
+/// - As for [`add_ric_error`].
 fn disperse_deputy_state<R: Rng>(
     initial_chief: &StateVector,
     initial_deputy: &StateVector,
@@ -73,30 +67,7 @@ fn disperse_deputy_state<R: Rng>(
     sample_index: u32,
     rng: &mut R,
 ) -> Result<StateVector, MonteCarloError> {
-    let dispersed = if let Some(disp) = state_disp {
-        let pos_ric_delta = Vector3::new(
-            sample_distribution(&disp.position_radial_km, rng)?,
-            sample_distribution(&disp.position_intrack_km, rng)?,
-            sample_distribution(&disp.position_crosstrack_km, rng)?,
-        );
-        let vel_ric_delta = Vector3::new(
-            sample_distribution(&disp.velocity_radial_km_s, rng)?,
-            sample_distribution(&disp.velocity_intrack_km_s, rng)?,
-            sample_distribution(&disp.velocity_crosstrack_km_s, rng)?,
-        );
-
-        // RIC → ECI via DCM transpose
-        let dcm = eci_to_ric_dcm(initial_chief)?;
-        let dcm_transpose = dcm.transpose();
-
-        StateVector {
-            epoch: initial_deputy.epoch,
-            position_eci_km: initial_deputy.position_eci_km + dcm_transpose * pos_ric_delta,
-            velocity_eci_km_s: initial_deputy.velocity_eci_km_s + dcm_transpose * vel_ric_delta,
-        }
-    } else {
-        *initial_deputy
-    };
+    let dispersed = add_ric_error(initial_chief, initial_deputy, state_disp, rng)?;
 
     // Validity check: ensure dispersed state is a bound orbit
     let ke = state_to_keplerian(&dispersed).map_err(|_| {
@@ -152,24 +123,27 @@ fn disperse_spacecraft<R: Rng>(
     }
 }
 
-/// Propagate chief and deputy through all mission legs with dispersed maneuvers.
+/// Fly chief and deputy through all mission legs with burn errors.
 ///
-/// For each leg: applies dispersed departure Δv, propagates both vehicles through
-/// nyx full-physics dynamics, collects chief/deputy snapshots for safety analysis,
-/// applies dispersed arrival Δv, and computes waypoint miss distance.
+/// Each leg is a burn and a full-physics coast. At a waypoint the arrival of one
+/// leg and the departure of the next are commanded at the same instant, so they
+/// are fired as one burn with one execution error (see
+/// [`rpo_core::mission::burns`]). The [`Guidance`] chooses the burns, and the
+/// miss is the true distance to the waypoint at arrival.
 ///
 /// # Invariants
-/// - `active_mission.legs` must be non-empty (caller responsibility).
+/// - `input.nominal_mission.legs` must be non-empty (caller responsibility).
 /// - `input.almanac` must contain required frames and force models.
 ///
 /// # Errors
 /// - Maneuver dispersion errors from [`disperse_maneuver`].
+/// - Errors of [`Guidance`].
 /// - Nyx propagation or impulse application errors.
 /// - [`CoreMonteCarloError::EmptyEnsemble`] if a trajectory segment is empty.
-fn propagate_dispersed_legs<R: Rng>(
+fn fly_legs<R: Rng>(
     input: &MonteCarloInput<'_>,
     dispersed_deputy: StateVector,
-    active_mission: &WaypointMission,
+    guidance: &mut Guidance<'_, R>,
     sample_deputy_config: &SpacecraftConfig,
     rng: &mut R,
     dynamics: &SpacecraftDynamics,
@@ -177,24 +151,23 @@ fn propagate_dispersed_legs<R: Rng>(
 ) -> Result<LegPropagationResult, MonteCarloError> {
     let maneuver_disp = input.config.dispersions.maneuver.as_ref();
     let traj_steps = input.config.trajectory_steps;
+    let legs = &input.nominal_mission.legs;
 
     let mut chief_state = *input.initial_chief;
     let mut deputy_state = dispersed_deputy;
     let mut total_dv = 0.0_f64;
-    let mut waypoint_miss_km = Vec::with_capacity(active_mission.legs.len());
+    // Commanded at arrival, fired together with the next departure
+    let mut arrival_dv = Vector3::zeros();
+    let mut waypoint_miss_km = Vec::with_capacity(legs.len());
     let mut elapsed_total_s = 0.0_f64;
     let mut safety_samples = FlownSafetySamples::default();
     let on_step = |step_s| meter.advance(step_s);
 
-    for leg in &active_mission.legs {
-        // Apply dispersed departure Δv
-        let dep_dv = if let Some(disp) = maneuver_disp {
-            disperse_maneuver(&leg.departure_maneuver.dv_ric_km_s, disp, rng)?
-        } else {
-            leg.departure_maneuver.dv_ric_km_s
-        };
-        deputy_state = apply_impulse(&deputy_state, &chief_state, &dep_dv)?;
-        total_dv += dep_dv.norm();
+    for leg in legs {
+        let commanded_dv = arrival_dv + guidance.departure_dv(leg, &chief_state);
+        let flown_dv = execute_burn(&commanded_dv, maneuver_disp, rng)?;
+        deputy_state = apply_impulse(&deputy_state, &chief_state, &flown_dv)?;
+        total_dv += flown_dv.norm();
 
         // Propagate chief + deputy through this leg
         let SamplePlan { n_flown, reported } = sample_plan(&chief_state, leg.tof_s, traj_steps);
@@ -228,22 +201,14 @@ fn propagate_dispersed_legs<R: Rng>(
             .map(|ts| ts.state)
             .ok_or(CoreMonteCarloError::EmptyEnsemble)?;
 
-        // Apply dispersed arrival Δv
-        let arr_dv = if let Some(disp) = maneuver_disp {
-            disperse_maneuver(&leg.arrival_maneuver.dv_ric_km_s, disp, rng)?
-        } else {
-            leg.arrival_maneuver.dv_ric_km_s
-        };
-        deputy_state = apply_impulse(&deputy_state, &chief_state, &arr_dv)?;
-        total_dv += arr_dv.norm();
+        let arrival = eci_to_ric_relative(&chief_state, &deputy_state)?;
+        waypoint_miss_km.push((arrival.position_ric_km - leg.to_position_ric_km).norm());
 
-        // Compute miss distance at waypoint arrival
-        let ric_rel = eci_to_ric_relative(&chief_state, &deputy_state)?;
-        let miss = (ric_rel.position_ric_km - leg.to_position_ric_km).norm();
-        waypoint_miss_km.push(miss);
+        arrival_dv = guidance.arrival_dv(leg, &chief_state, &deputy_state)?;
 
         elapsed_total_s += leg.tof_s;
     }
+    total_dv += execute_burn(&arrival_dv, maneuver_disp, rng)?.norm();
 
     Ok(LegPropagationResult {
         total_dv_km_s: total_dv,
@@ -252,11 +217,22 @@ fn propagate_dispersed_legs<R: Rng>(
     })
 }
 
+/// The burn that is flown when `commanded_dv` is asked for (km/s, RIC).
+fn execute_burn<R: Rng>(
+    commanded_dv: &Vector3<f64>,
+    dispersion: Option<&ManeuverDispersion>,
+    rng: &mut R,
+) -> Result<Vector3<f64>, MonteCarloError> {
+    dispersion.map_or(Ok(*commanded_dv), |d| disperse_maneuver(commanded_dv, d, rng))
+}
+
 /// Execute a single Monte Carlo sample.
 ///
 /// Propagates chief + deputy through nyx with dispersed initial state and
-/// maneuver execution errors. In closed-loop mode, re-targets the mission from
-/// the dispersed state before propagation.
+/// maneuver execution errors. [`Guidance`] decides which burns are commanded.
+///
+/// Navigation errors have a random stream of their own, so a sample starts from
+/// the same true state with the same spacecraft in both modes.
 ///
 /// # Invariants
 /// - `input.initial_chief` and `input.initial_deputy` must represent bound orbits.
@@ -298,29 +274,23 @@ pub(crate) fn run_single_sample(
         &mut rng,
     )?;
 
-    // Phase 3: Determine mission plan (open-loop nominal vs closed-loop retargeted)
-    let (mission_to_use, converged) = match config.mode {
-        MonteCarloMode::OpenLoop => (None, true),
-        MonteCarloMode::ClosedLoop => {
-            match retarget_from_dispersed(
-                input.initial_chief,
-                &dispersed_deputy,
-                input.nominal_mission,
-                input.mission_config,
-                input.propagator,
-            ) {
-                Ok(retargeted) => (Some(retargeted), true),
-                Err(_) => (None, false),
-            }
-        }
+    // Phase 3: Choose what commands the burns
+    let mut navigation_rng = rng.clone();
+    navigation_rng.set_stream(NAVIGATION_STREAM);
+    let mut guidance = match config.mode {
+        MonteCarloMode::OpenLoop => Guidance::OpenLoop,
+        MonteCarloMode::ClosedLoop => Guidance::ClosedLoop(Replanner::start(
+            input,
+            &dispersed_deputy,
+            navigation_rng,
+        )?),
     };
-    let active_mission = mission_to_use.as_ref().unwrap_or(input.nominal_mission);
 
-    // Phase 4: Propagate through legs with dispersed maneuvers
-    let prop_result = propagate_dispersed_legs(
+    // Phase 4: Fly the legs
+    let prop_result = fly_legs(
         input,
         dispersed_deputy,
-        active_mission,
+        &mut guidance,
         &sample_deputy_config,
         &mut rng,
         dynamics,
@@ -337,56 +307,10 @@ pub(crate) fn run_single_sample(
             total_dv_km_s: prop_result.total_dv_km_s,
             safety,
             waypoint_miss_km: prop_result.waypoint_miss_km,
-            converged,
+            converged: guidance.converged(),
         },
         trajectory: SampleTrajectorySummary::from_trajectory(&safety_states),
     })
-}
-
-/// Re-target the mission from a dispersed deputy state (closed-loop mode).
-///
-/// Converts the dispersed ECI states to a `DepartureState`, extracts waypoints
-/// from the nominal mission legs, and runs `plan_waypoint_mission` to produce
-/// a new mission plan with updated Δvs.
-///
-/// # Invariants
-/// - `chief` and `dispersed_deputy` must be convertible to mean elements
-///   (bound orbits, non-degenerate position vectors).
-/// - `nominal_mission.legs` must be non-empty.
-///
-/// # Errors
-/// - [`MissionError::Conversion`] if ECI → Keplerian or ROE computation fails.
-/// - Any [`MissionError`] variant from `plan_waypoint_mission` (e.g., targeting
-///   non-convergence).
-fn retarget_from_dispersed(
-    chief: &StateVector,
-    dispersed_deputy: &StateVector,
-    nominal_mission: &WaypointMission,
-    mission_config: &MissionConfig,
-    propagator: &PropagationModel,
-) -> Result<WaypointMission, MissionError> {
-    let chief_mean = state_to_mean(chief).map_err(MissionError::Conversion)?;
-    let deputy_mean = state_to_mean(dispersed_deputy).map_err(MissionError::Conversion)?;
-    let roe = compute_roe(&chief_mean, &deputy_mean).map_err(MissionError::Conversion)?;
-
-    let departure = DepartureState {
-        roe,
-        chief: chief_mean,
-        epoch: chief.epoch,
-    };
-
-    // Extract waypoints from nominal mission legs (same targets, same TOFs)
-    let waypoints: Vec<Waypoint> = nominal_mission
-        .legs
-        .iter()
-        .map(|leg| Waypoint {
-            position_ric_km: leg.to_position_ric_km,
-            velocity_ric_km_s: Some(leg.target_velocity_ric_km_s),
-            tof_s: Some(leg.tof_s),
-        })
-        .collect();
-
-    plan_waypoint_mission(&departure, &waypoints, mission_config, propagator)
 }
 
 /// Collect aggregate ensemble statistics from successful samples.
@@ -519,6 +443,7 @@ pub(crate) fn collect_ensemble_statistics(
 mod tests {
     use super::{disperse_deputy_state, disperse_spacecraft};
     use hifitime::Epoch;
+    use rpo_core::elements::eci_ric_dcm::eci_to_ric_relative;
     use nalgebra::Vector3;
     use rand::SeedableRng;
     use rand_chacha::ChaCha20Rng;
@@ -627,8 +552,10 @@ mod tests {
         let out = disperse_deputy_state(&chief, &deputy, Some(&disp), 0, &mut rng)
             .expect("small Gaussian dispersion must yield a bound orbit");
 
-        let dpos = (out.position_eci_km - deputy.position_eci_km).norm();
-        let dvel = (out.velocity_eci_km_s - deputy.velocity_eci_km_s).norm();
+        let before = eci_to_ric_relative(&chief, &deputy).unwrap();
+        let after = eci_to_ric_relative(&chief, &out).unwrap();
+        let dpos = (after.position_ric_km - before.position_ric_km).norm();
+        let dvel = (after.velocity_ric_km_s - before.velocity_ric_km_s).norm();
 
         // A ChaCha20(42) draw is non-zero for a non-degenerate Gaussian, so
         // the dispersed state must actually differ from the nominal.

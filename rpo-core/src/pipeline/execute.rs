@@ -35,6 +35,7 @@ use crate::types::DepartureState;
 use crate::mission::config::SafetyConfig;
 
 use super::convert::{to_propagation_model, to_waypoints};
+use super::delta_v::plan_total_dv_km_s;
 use super::errors::{PipelineError, SafetyAnalysisError};
 use super::projections::{LeanPlanResult, TransferSummary};
 use super::transfer::retarget_transfer;
@@ -168,16 +169,19 @@ pub struct BuildOutputCtx<'a> {
 /// Runs covariance propagation (if `navigation_accuracy` is present)
 /// and eclipse computation. Covariance and eclipse failures are non-fatal —
 /// the result is returned without that data.
-#[must_use]
+///
+/// # Errors
+/// Returns [`PipelineError::Frame`] if the chief state at transfer arrival
+/// defines no RIC frame.
 pub fn build_output(
     ctx: BuildOutputCtx<'_>,
     wp_mission: crate::mission::types::WaypointMission,
-) -> PipelineOutput {
+) -> Result<PipelineOutput, PipelineError> {
     let transfer_eclipse = ctx.transfer.plan.transfer.as_ref().and_then(|t| {
         compute_transfer_eclipse(t, &ctx.input.chief, DEFAULT_TRANSFER_ECLIPSE_SAMPLES).ok()
     });
 
-    let total_dv_km_s = ctx.transfer.lambert_dv_km_s + wp_mission.total_dv_km_s;
+    let total_dv_km_s = plan_total_dv_km_s(ctx.transfer, &wp_mission)?;
     let lambert_tof_s = ctx.transfer
         .plan
         .transfer
@@ -210,7 +214,7 @@ pub fn build_output(
         ))
     });
 
-    PipelineOutput {
+    Ok(PipelineOutput {
         phase: ctx.transfer.plan.phase.clone(),
         transfer: ctx.transfer.plan.transfer.clone(),
         transfer_eclipse,
@@ -223,7 +227,7 @@ pub fn build_output(
         monte_carlo: None,
         safety: ctx.safety,
         formation_design,
-    }
+    })
 }
 
 /// Compute safety assessment from a planned mission.
@@ -610,12 +614,15 @@ pub fn compute_formation_report(
 ///
 /// Used by both CLI `build_output()` and API handlers to produce the lean
 /// projection sent to frontends.
-#[must_use]
+///
+/// # Errors
+/// Returns [`PipelineError::Frame`] if the chief state at transfer arrival
+/// defines no RIC frame.
 pub fn build_lean_plan_result(
     transfer: &TransferResult,
     wp_mission: &crate::mission::types::WaypointMission,
     waypoint_inputs: &[WaypointInput],
-) -> LeanPlanResult {
+) -> Result<LeanPlanResult, PipelineError> {
     let transfer_summary = transfer.plan.transfer.as_ref().map(|lambert| TransferSummary {
         total_dv_km_s: transfer.lambert_dv_km_s,
         tof_s: lambert.tof_s,
@@ -623,7 +630,7 @@ pub fn build_lean_plan_result(
         arrival_epoch: transfer.arrival_epoch,
     });
 
-    let total_dv_km_s = transfer.lambert_dv_km_s + wp_mission.total_dv_km_s;
+    let total_dv_km_s = plan_total_dv_km_s(transfer, wp_mission)?;
     let total_duration_s = transfer
         .plan
         .transfer
@@ -641,7 +648,7 @@ pub fn build_lean_plan_result(
         })
         .collect();
 
-    LeanPlanResult {
+    Ok(LeanPlanResult {
         phase: transfer.plan.phase.clone(),
         transfer_summary,
         perch_roe: transfer.plan.perch_roe,
@@ -649,7 +656,7 @@ pub fn build_lean_plan_result(
         total_dv_km_s,
         total_duration_s,
         safety: wp_mission.safety,
-    }
+    })
 }
 
 /// Plan a mission from a pre-computed transfer result.
@@ -692,7 +699,7 @@ pub fn execute_mission_from_transfer(
         &wp_mission, input.config.safety.as_ref(), input.cola.as_ref(), &propagator,
     );
 
-    Ok(build_output(
+    build_output(
         BuildOutputCtx {
             transfer,
             input,
@@ -703,7 +710,7 @@ pub fn execute_mission_from_transfer(
             precomputed_covariance: None,
         },
         wp_mission,
-    ))
+    )
 }
 
 /// Replan a mission from a pre-computed transfer result.
@@ -768,7 +775,7 @@ pub fn replan_from_transfer(
         &wp_mission, input.config.safety.as_ref(), input.cola.as_ref(), &propagator,
     );
 
-    Ok(build_output(
+    build_output(
         BuildOutputCtx {
             transfer,
             input,
@@ -779,7 +786,7 @@ pub fn replan_from_transfer(
             precomputed_covariance: None,
         },
         wp_mission,
-    ))
+    )
 }
 
 

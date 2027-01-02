@@ -103,7 +103,7 @@ pub fn run(
             precomputed_covariance: None,
         },
         plan.wp_mission,
-    );
+    )?;
 
     match mode {
         OutputMode::Json => {

@@ -87,7 +87,7 @@ pub(crate) fn write_covariance_section(out: &mut String, report: &MissionCovaria
     // Open-loop fragility warning: when the terminal 3σ bound on any axis
     // exceeds the nominal position on that axis, the deputy's 3σ uncertainty
     // box extends past where the deputy is supposed to be. For closed-loop
-    // operations that's tolerable (retargeting pulls things back); for
+    // operations that's tolerable (re-planning pulls things back); for
     // open-loop operations it means the plan breaks under the stated
     // uncertainty. Make the operational consequence explicit so an FDO
     // doesn't have to compute the ratio in their head.
@@ -99,8 +99,8 @@ pub(crate) fn write_covariance_section(out: &mut String, report: &MissionCovaria
         out,
         "> Linear covariance propagation (\u{03a6} P \u{03a6}\u{1d40}) through the nominal \
          trajectory. Reflects how navigation uncertainty and maneuver execution errors grow \
-         across legs. Compare the terminal 3\u{03c3} bounds against the Monte Carlo dispersion \
-         envelope (if available) for empirical agreement.\n",
+         across legs without corrections. Only an open-loop Monte Carlo run is \
+         comparable with these bounds.\n",
     );
 }
 
@@ -144,7 +144,7 @@ fn open_loop_fragility_warning(report: &MissionCovarianceReport) -> Option<Strin
         "> \u{26a0}\u{fe0f} **Open-loop fragility:** terminal 3\u{03c3} {axis} ({sigma}) \
          exceeds the nominal {axis} position ({nominal}) by {ratio:.1}\u{00d7}. Open-loop \
          operations under the stated navigation accuracy would place the deputy well beyond \
-         the nominal trajectory on this axis. Closed-loop retargeting is required to \
+         the nominal trajectory on this axis. Closed-loop re-planning is required to \
          constrain the dispersion.",
         axis = axis_labels[axis_idx],
     ))

@@ -114,7 +114,7 @@ pub enum AvoidanceError {
         threshold_km: f64,
     },
     /// Required delta-v exceeds the available budget.
-    #[error("required delta-v {required_km_s:.6e} km/s exceeds budget {budget_km_s:.6e} km/s")]
+    #[error("required Δv {required_km_s:.6e} km/s exceeds budget {budget_km_s:.6e} km/s")]
     ExceedsBudget {
         /// Required delta-v magnitude (km/s).
         required_km_s: f64,

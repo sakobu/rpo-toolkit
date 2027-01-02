@@ -1,13 +1,14 @@
-//! Monte Carlo sampling primitives: distribution sampling and maneuver dispersion.
+//! Monte Carlo sampling primitives: distribution sampling and state errors and maneuver dispersion.
 
-use nalgebra::Vector3;
+use nalgebra::{Rotation3, Vector3};
 use rand::Rng;
 use rand_distr::{Normal, Uniform as RandUniform};
 
-use rpo_core::constants::{DV_NORM_ZERO_THRESHOLD_KM_S, RODRIGUES_AXIS_NORM_THRESHOLD};
-
-use rpo_core::mission::monte_carlo::{Distribution, ManeuverDispersion};
+use rpo_core::constants::DV_NORM_ZERO_THRESHOLD_KM_S;
+use rpo_core::elements::eci_ric_dcm::{eci_to_ric_relative, ric_to_eci_state};
+use rpo_core::mission::monte_carlo::{Distribution, ManeuverDispersion, StateDispersion};
 use rpo_core::mission::monte_carlo::MonteCarloError as CoreMonteCarloError;
+use rpo_core::types::{RICState, StateVector};
 use super::MonteCarloError;
 
 /// Draw a single value from a [`Distribution`].
@@ -52,74 +53,88 @@ pub(crate) fn sample_distribution<R: Rng>(
     }
 }
 
-/// Apply magnitude and pointing errors to a nominal Δv via Rodrigues' rotation.
+/// Add a random error to the state of the deputy relative to the chief.
+///
+/// The six errors are independent and apply to the RIC position and to the RIC
+/// velocity, which is the rate seen in the rotating frame
+/// ([`eci_to_ric_relative`]). The navigation accuracy of the covariance
+/// ([`ric_accuracy_to_roe_covariance`](rpo_core::propagation::covariance::ric_accuracy_to_roe_covariance))
+/// is defined the same way. Without a dispersion the state is returned as it is.
 ///
 /// # Invariants
-/// - `dispersion.magnitude_sigma >= 0`
-/// - Zero-norm `nominal_dv` (below [`DV_NORM_ZERO_THRESHOLD_KM_S`]) returns zero.
-///
-/// # Algorithm
-/// 1. Magnitude scaling: `(1 + N(0, magnitude_sigma)) * ‖nominal‖`
-/// 2. Pointing rotation: Rodrigues' formula about a random axis on the unit
-///    sphere, with angle drawn from `N(0, pointing_sigma_rad)`.
-///
-/// # Singularity handling
-/// If the random rotation axis has norm below [`RODRIGUES_AXIS_NORM_THRESHOLD`],
-/// falls back to the x-axis `[1, 0, 0]` to avoid division by zero in
-/// normalization. This degeneracy occurs with probability ~0 for continuous
-/// distributions and does not bias the result in practice.
+/// - `chief` and `deputy` at the same epoch, and `chief` must define a RIC frame.
 ///
 /// # Errors
-/// Returns [`CoreMonteCarloError::NegativeSigma`] if `magnitude_sigma < 0`.
+/// - Sampling errors from [`sample_distribution`].
+/// - [`DcmError`](rpo_core::elements::eci_ric_dcm::DcmError) if the chief defines no RIC frame.
+pub(crate) fn add_ric_error<R: Rng>(
+    chief: &StateVector,
+    deputy: &StateVector,
+    dispersion: Option<&StateDispersion>,
+    rng: &mut R,
+) -> Result<StateVector, MonteCarloError> {
+    let Some(dispersion) = dispersion else {
+        return Ok(*deputy);
+    };
+    let position_error_km = Vector3::new(
+        sample_distribution(&dispersion.position_radial_km, rng)?,
+        sample_distribution(&dispersion.position_intrack_km, rng)?,
+        sample_distribution(&dispersion.position_crosstrack_km, rng)?,
+    );
+    let velocity_error_km_s = Vector3::new(
+        sample_distribution(&dispersion.velocity_radial_km_s, rng)?,
+        sample_distribution(&dispersion.velocity_intrack_km_s, rng)?,
+        sample_distribution(&dispersion.velocity_crosstrack_km_s, rng)?,
+    );
+    let exact = eci_to_ric_relative(chief, deputy)?;
+    Ok(ric_to_eci_state(
+        chief,
+        &RICState {
+            position_ric_km: exact.position_ric_km + position_error_km,
+            velocity_ric_km_s: exact.velocity_ric_km_s + velocity_error_km_s,
+        },
+    )?)
+}
+
+/// Apply magnitude and pointing errors to a commanded Δv.
+///
+/// Same model as the covariance
+/// ([`update_covariance_at_maneuver`](rpo_core::propagation::covariance::update_covariance_at_maneuver)):
+/// `pointing_sigma_rad` is the standard deviation about each of the two axes
+/// perpendicular to the burn.
+///
+/// # Invariants
+/// - `dispersion.magnitude_sigma >= 0` and `dispersion.pointing_sigma_rad >= 0`
+/// - Zero-norm `commanded_dv` (below [`DV_NORM_ZERO_THRESHOLD_KM_S`]) returns zero.
+///
+/// # Algorithm
+/// 1. Scale by `1 + N(0, magnitude_sigma)`.
+/// 2. Rotate by a rotation vector perpendicular to the burn, with two independent
+///    components `N(0, pointing_sigma_rad)`.
+///
+/// # Errors
+/// Returns [`CoreMonteCarloError::NegativeSigma`] if a sigma is negative.
 pub(crate) fn disperse_maneuver<R: Rng>(
-    nominal_dv: &Vector3<f64>,
+    commanded_dv: &Vector3<f64>,
     dispersion: &ManeuverDispersion,
     rng: &mut R,
 ) -> Result<Vector3<f64>, MonteCarloError> {
-    let nominal_mag = nominal_dv.norm();
-    if nominal_mag < DV_NORM_ZERO_THRESHOLD_KM_S {
+    if commanded_dv.norm() < DV_NORM_ZERO_THRESHOLD_KM_S {
         return Ok(Vector3::zeros());
     }
+    let magnitude = Distribution::Gaussian { sigma: dispersion.magnitude_sigma };
+    let pointing = Distribution::Gaussian { sigma: dispersion.pointing_sigma_rad };
 
-    // Magnitude scaling
-    let mag_error = sample_distribution(
-        &Distribution::Gaussian {
-            sigma: dispersion.magnitude_sigma,
-        },
-        rng,
-    )?;
-    let scale = 1.0 + mag_error;
+    let scale = 1.0 + sample_distribution(&magnitude, rng)?;
 
-    // Pointing rotation via Rodrigues' formula
-    let angle = sample_distribution(
-        &Distribution::Gaussian {
-            sigma: dispersion.pointing_sigma_rad,
-        },
-        rng,
-    )?;
+    // The coordinate axis farthest from the burn is never parallel to it.
+    let farthest = Vector3::ith_axis(commanded_dv.iamin());
+    let first_axis = commanded_dv.cross(&farthest).normalize();
+    let second_axis = commanded_dv.normalize().cross(&first_axis);
+    let rotation_rad = first_axis * sample_distribution(&pointing, rng)?
+        + second_axis * sample_distribution(&pointing, rng)?;
 
-    // Random rotation axis on unit sphere (perpendicular to nominal direction)
-    let raw_axis = Vector3::new(
-        rng.sample::<f64, _>(rand_distr::StandardNormal),
-        rng.sample::<f64, _>(rand_distr::StandardNormal),
-        rng.sample::<f64, _>(rand_distr::StandardNormal),
-    );
-
-    let axis_norm = raw_axis.norm();
-    let k = if axis_norm < RODRIGUES_AXIS_NORM_THRESHOLD {
-        Vector3::x()
-    } else {
-        raw_axis / axis_norm
-    };
-
-    // Rodrigues: v_rot = v cos(θ) + (k × v) sin(θ) + k (k · v)(1 - cos(θ))
-    let unit_dv = nominal_dv / nominal_mag;
-    let cos_a = angle.cos();
-    let sin_a = angle.sin();
-    let v_rotated =
-        unit_dv * cos_a + k.cross(&unit_dv) * sin_a + k * k.dot(&unit_dv) * (1.0 - cos_a);
-
-    Ok(scale * nominal_mag * v_rotated)
+    Ok(Rotation3::from_scaled_axis(rotation_rad) * commanded_dv * scale)
 }
 
 #[cfg(test)]
@@ -128,6 +143,8 @@ mod tests {
     use crate::statistics::compute_percentile_stats;
     use rand::SeedableRng;
     use rand_chacha::ChaCha20Rng;
+    use rpo_core::elements::mean_osculating::mean_to_state;
+    use rpo_core::test_helpers::{iss_like_elements, test_epoch};
 
     /// Tolerance for Gaussian mean convergence: 100k samples of N(0,1)
     /// should have mean within 2% of zero with high probability.
@@ -141,11 +158,7 @@ mod tests {
     /// 1% magnitude sigma → expect mean ratio within 2% of 1.0.
     const MAGNITUDE_RATIO_TOL: f64 = 0.02;
 
-    /// Pointing cone bound: 4× pointing sigma covers >99.99% of
-    /// N(0, σ) samples (4-sigma bound).
-    const POINTING_CONE_SIGMA_BOUND: f64 = 4.0;
-
-    /// Tolerance for pointing-only magnitude preservation: Rodrigues
+    /// Tolerance for pointing-only magnitude preservation: the
     /// rotation is exact, so magnitude change should be at machine epsilon.
     const POINTING_MAGNITUDE_TOL: f64 = 1e-14;
 
@@ -274,23 +287,52 @@ mod tests {
         assert_eq!(result, Vector3::zeros(), "zero Δv should return zero");
     }
 
+    /// Both axes perpendicular to the burn get the full pointing sigma, and the
+    /// burn axis the magnitude sigma, as in `Q_dv` of the covariance.
     #[test]
-    fn maneuver_cone_bounded() {
-        let mut rng = ChaCha20Rng::seed_from_u64(42);
-        let nominal = Vector3::new(0.001, 0.0, 0.0);
-        let pointing_sigma = 0.01_f64;
-        let disp = ManeuverDispersion {
-            magnitude_sigma: 0.0,
-            pointing_sigma_rad: pointing_sigma,
-        };
-        for _ in 0..1000 {
-            let dispersed = disperse_maneuver(&nominal, &disp, &mut rng).unwrap();
-            let cos_angle = nominal.dot(&dispersed) / (nominal.norm() * dispersed.norm());
-            let angle = cos_angle.clamp(-1.0, 1.0).acos();
-            assert!(
-                angle < POINTING_CONE_SIGMA_BOUND * pointing_sigma,
-                "angle {angle} exceeds {POINTING_CONE_SIGMA_BOUND}*sigma bound"
-            );
+    fn maneuver_errors_match_the_covariance_model() {
+        let disp = ManeuverDispersion { magnitude_sigma: 0.02, pointing_sigma_rad: 0.01 };
+        for nominal in [
+            Vector3::new(0.001, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, -0.001),
+            Vector3::new(0.0004, -0.0007, 0.0002),
+        ] {
+            let mut rng = ChaCha20Rng::seed_from_u64(42);
+            let n = 10_000_u32;
+            let sum = (0..n).fold(nalgebra::Matrix3::zeros(), |sum, _| {
+                let error = disperse_maneuver(&nominal, &disp, &mut rng).unwrap() - nominal;
+                sum + error * error.transpose()
+            });
+            let along = nominal * nominal.transpose();
+            let across = nalgebra::Matrix3::identity() * nominal.norm_squared() - along;
+            let expected = along * disp.magnitude_sigma.powi(2)
+                + across * disp.pointing_sigma_rad.powi(2);
+            let relative = (sum / f64::from(n) - expected).norm() / expected.norm();
+            assert!(relative < SIGMA_RATIO_TOL, "{nominal:?}: {relative}");
         }
+    }
+
+    /// A position error alone leaves the RIC velocity as it is. Added in inertial
+    /// axes instead, it would change it by the rotation rate times the error.
+    #[test]
+    fn position_error_keeps_the_ric_velocity() {
+        // Rounding of 7000 km and 7.5 km/s in f64.
+        const ROUNDING_TOL: f64 = 1e-12;
+        let position = Distribution::Gaussian { sigma: 0.1 };
+        let none = Distribution::Gaussian { sigma: 0.0 };
+        let disp = StateDispersion {
+            position_radial_km: position,
+            position_intrack_km: position,
+            position_crosstrack_km: position,
+            velocity_radial_km_s: none,
+            velocity_intrack_km_s: none,
+            velocity_crosstrack_km_s: none,
+        };
+        let chief = mean_to_state(&iss_like_elements(), test_epoch()).unwrap();
+        let mut rng = ChaCha20Rng::seed_from_u64(42);
+        let moved = add_ric_error(&chief, &chief, Some(&disp), &mut rng).unwrap();
+        let ric = eci_to_ric_relative(&chief, &moved).unwrap();
+        assert!(ric.position_ric_km.norm() > 0.01);
+        assert!(ric.velocity_ric_km_s.norm() < ROUNDING_TOL, "{:?}", ric.velocity_ric_km_s);
     }
 }

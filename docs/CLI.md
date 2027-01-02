@@ -34,7 +34,7 @@ End-to-end analytical mission: classification, Lambert transfer corrected for J2
 | `--json`                  | bool | false    | Output JSON instead of markdown summary                                  |
 | `-o, --output`            | path | none     | Write output to file instead of stdout                                   |
 | `--cola-threshold`        | f64  | none     | Target miss distance for collision avoidance (km). Enables COLA          |
-| `--cola-budget`           | f64  | 0.01     | Maximum delta-v budget for COLA (km/s). Requires `--cola-threshold`      |
+| `--cola-budget`           | f64  | 0.01     | Maximum Δv budget for COLA (km/s). Requires `--cola-threshold`           |
 | `--auto-enrich`           | bool | false    | Enable formation design enrichment with 0.1 km separation threshold      |
 | `--auto-enrich-threshold` | f64  | none     | Custom min separation (km) for formation design. Implies `--auto-enrich` |
 
@@ -64,7 +64,7 @@ Mission planning + nyx high-fidelity validation. Compares analytical trajectorie
 | `--samples-per-leg`       | u32  | 50       | Comparison points per leg; closest distances are refined between them    |
 | `--auto-drag`             | bool | false    | Auto-derive differential drag rates from spacecraft properties via nyx   |
 | `--cola-threshold`        | f64  | none     | Target miss distance for collision avoidance (km). Enables COLA          |
-| `--cola-budget`           | f64  | 0.01     | Maximum delta-v budget for COLA (km/s). Requires `--cola-threshold`      |
+| `--cola-budget`           | f64  | 0.01     | Maximum Δv budget for COLA (km/s). Requires `--cola-threshold`           |
 | `--auto-enrich`           | bool | false    | Enable formation design enrichment with 0.1 km separation threshold      |
 | `--auto-enrich-threshold` | f64  | none     | Custom min separation (km) for formation design. Implies `--auto-enrich` |
 
@@ -79,6 +79,8 @@ cargo run -p rpo-cli -- validate -i examples/validate.json --auto-enrich
 
 Full-physics Monte Carlo ensemble analysis. Requires `monte_carlo` config in the input JSON. Uses rayon for parallel sample execution.
 
+`monte_carlo.mode` is `open_loop` (flies the nominal burns without corrections) or `closed_loop` (re-plans at the start and at every waypoint, from the true relative state plus a new navigation error). Dispersions that the file leaves out come from `navigation_accuracy`, which sets both the start error and the error of each navigation fix, and from `maneuver_uncertainty`. The report lists the errors it assumed. [API.md](API.md#run_mc) lists the assumptions of the closed loop.
+
 | Flag                      | Type | Default  | Description                                                              |
 | ------------------------- | ---- | -------- | ------------------------------------------------------------------------ |
 | `-i, --input`             | path | required | JSON input file (PipelineInput with spacecraft + MC configs)             |
@@ -86,7 +88,7 @@ Full-physics Monte Carlo ensemble analysis. Requires `monte_carlo` config in the
 | `-o, --output`            | path | none     | Write output to file instead of stdout                                   |
 | `--auto-drag`             | bool | false    | Auto-derive differential drag rates before MC                            |
 | `--cola-threshold`        | f64  | none     | Target miss distance for collision avoidance (km). Enables COLA          |
-| `--cola-budget`           | f64  | 0.01     | Maximum delta-v budget for COLA (km/s). Requires `--cola-threshold`      |
+| `--cola-budget`           | f64  | 0.01     | Maximum Δv budget for COLA (km/s). Requires `--cola-threshold`           |
 | `--auto-enrich`           | bool | false    | Enable formation design enrichment with 0.1 km separation threshold      |
 | `--auto-enrich-threshold` | f64  | none     | Custom min separation (km) for formation design. Implies `--auto-enrich` |
 

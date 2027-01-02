@@ -12,6 +12,13 @@ export const MC_MODE_LABELS: Record<MonteCarloMode, string> = {
   open_loop: 'Open loop',
 };
 
+export const MC_MODE_NOTES: Record<MonteCarloMode, string> = {
+  closed_loop:
+    'Re-plans at the start and at every waypoint with the plan’s model, from the true relative state plus a new navigation error. No corrections between waypoints.',
+  open_loop:
+    'Flies the nominal burns with no corrections. The navigation error only offsets the start state.',
+};
+
 const boundedNumber = (label: string, min: number, max: number) =>
   S.chain(
     S.parseNumber(`${label} must be a number`),
@@ -50,7 +57,7 @@ export const MC_FIELD_LABELS: Record<MonteCarloNumericField, string> = {
   seed: 'Seed',
   position_sigma_m: 'Position (m)',
   velocity_sigma_m_s: 'Velocity (m/s)',
-  dv_magnitude_sigma_pct: 'Δv size (%)',
+  dv_magnitude_sigma_pct: 'Δv magnitude (%)',
   dv_pointing_sigma_deg: 'Δv pointing (°)',
   drag_coeff_sigma_pct: 'Deputy Cd (%)',
   drag_area_sigma_pct: 'Drag area (%)',
@@ -58,9 +65,8 @@ export const MC_FIELD_LABELS: Record<MonteCarloNumericField, string> = {
 };
 
 export const MC_RUN_FIELDS = ['num_samples', 'trajectory_steps', 'seed'] as const;
-export const MC_SIGMA_FIELDS = [
-  'position_sigma_m',
-  'velocity_sigma_m_s',
+export const MC_NAVIGATION_FIELDS = ['position_sigma_m', 'velocity_sigma_m_s'] as const;
+export const MC_EXECUTION_FIELDS = [
   'dv_magnitude_sigma_pct',
   'dv_pointing_sigma_deg',
   'drag_coeff_sigma_pct',

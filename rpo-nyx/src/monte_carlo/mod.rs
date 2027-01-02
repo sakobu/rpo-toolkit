@@ -1,11 +1,13 @@
 //! Full-physics Monte Carlo ensemble analysis using nyx propagation.
 //!
 //! Each sample propagates chief + deputy through nyx with dispersed initial
-//! states and Δv execution errors. Uses rayon for parallel execution with
+//! states and Δv execution errors. Closed loop, each sample also re-plans its
+//! burns in flight (`guidance`). Uses rayon for parallel execution with
 //! deterministic per-sample seeding via `ChaCha20Rng`.
 
 pub mod errors;
 pub mod execution;
+mod guidance;
 pub mod sampling;
 pub mod statistics;
 pub mod types;
@@ -32,8 +34,8 @@ const DEFAULT_MC_SEED: u64 = 42;
 /// Run full-physics Monte Carlo ensemble analysis using nyx propagation.
 ///
 /// Each sample propagates chief + deputy through nyx with dispersed initial
-/// states and Δv execution errors. In closed-loop mode, each sample re-targets
-/// the mission from the dispersed initial state before propagation.
+/// states and Δv execution errors. In closed-loop mode, each sample re-plans its
+/// burns at the start and at every waypoint, from a state with navigation error.
 /// Uses rayon for parallel execution with deterministic per-sample seeding.
 ///
 /// # Invariants
@@ -75,7 +77,7 @@ pub fn run_monte_carlo(
     // (Arc-backed), so &dynamics is safely shared across rayon workers.
     let dynamics = build_full_physics_dynamics(input.almanac)?;
 
-    // Chief and deputy fly the whole mission in every sample. Re-targeted
+    // Chief and deputy fly the whole mission in every sample. Re-planned
     // samples keep the leg durations of the nominal plan.
     let mission_s: f64 = nominal_mission.legs.iter().map(|leg| leg.tof_s).sum();
     let meter = FlightMeter::new(
@@ -143,10 +145,8 @@ pub fn run_monte_carlo(
         input.mission_config.safety.as_ref(),
     )?;
 
-    // Covariance validation: only meaningful in open-loop mode. Closed-loop
-    // retargeting actively suppresses the empirical dispersion, so an
-    // open-loop linear covariance comparison is apples-to-oranges by design —
-    // skip it.
+    // The covariance has no corrections after the start, so only open-loop runs
+    // can be compared with it.
     let covariance_cross_check = match config.mode {
         MonteCarloMode::OpenLoop => input
             .covariance_report
@@ -177,11 +177,20 @@ mod tests {
 
     use crate::nyx_bridge::NyxBridgeError;
     use crate::run_control::{with_busy_global_pool, RunControl, RunProgress};
+    use rpo_core::mission::burns::mission_burns;
     use rpo_core::mission::config::MissionConfig;
     use rpo_core::mission::monte_carlo::{
-        DispersionConfig, MonteCarloConfig, MonteCarloMode, StateDispersion,
+        DispersionConfig, Distribution, MonteCarloConfig, MonteCarloMode, StateDispersion,
     };
+    use rpo_core::mission::covariance::propagate_mission_covariance;
+    use rpo_core::mission::monte_carlo::MonteCarloReport;
     use rpo_core::mission::types::{Waypoint, WaypointMission};
+    use rpo_core::propagation::covariance::types::{ManeuverUncertainty, NavigationAccuracy};
+    use rpo_core::propagation::covariance::{
+        propagate_covariance, ric_accuracy_to_roe_covariance, roe_covariance_to_ric_position,
+        update_covariance_at_maneuver,
+    };
+    use rpo_core::test_helpers::iss_like_elements;
     use rpo_core::mission::waypoints::plan_waypoint_mission;
     use rpo_core::propagation::propagator::PropagationModel;
     use rpo_core::types::{DepartureState, SpacecraftConfig, StateVector};
@@ -192,7 +201,7 @@ mod tests {
     const CONVERGENCE_RATE_TOL: f64 = 1e-10;
 
     /// Upper bound on collision probability for "safe" geometry test.
-    /// 5 km V-bar separation with 100 m dispersions should have Pc well below 10%.
+    /// 5 km V-bar separation with 10 m dispersions should have Pc well below 10%.
     const SAFE_COLLISION_PROB_BOUND: f64 = 0.1;
 
     /// Along-track hold distance (km) for the collision probability "safe" test.
@@ -207,7 +216,7 @@ mod tests {
     fn build_mc_test_fixtures(
         num_samples: u32,
         mode: MonteCarloMode,
-        dispersions: DispersionConfig,
+        dispersions: &DispersionConfig,
     ) -> (
         StateVector,
         StateVector,
@@ -248,7 +257,7 @@ mod tests {
 
         let mc_config = MonteCarloConfig {
             num_samples,
-            dispersions,
+            dispersions: *dispersions,
             mode,
             seed: Some(42),
             trajectory_steps: 10,
@@ -272,8 +281,8 @@ mod tests {
     fn default_state_dispersions() -> DispersionConfig {
         DispersionConfig {
             state: Some(StateDispersion::default()),
-            maneuver: None,
-            spacecraft: None,
+            navigation: Some(StateDispersion::default()),
+            ..DispersionConfig::default()
         }
     }
 
@@ -385,7 +394,7 @@ mod tests {
     #[ignore = "requires MetaAlmanac (network on first run)"]
     fn nyx_mc_single_sample() {
         let (chief, deputy, mission, mc_config, mission_config, propagator, almanac) =
-            build_mc_test_fixtures(1, MonteCarloMode::OpenLoop, default_state_dispersions());
+            build_mc_test_fixtures(1, MonteCarloMode::OpenLoop, &default_state_dispersions());
 
         let input = MonteCarloInput {
             nominal_mission: &mission,
@@ -415,7 +424,7 @@ mod tests {
     #[ignore = "requires MetaAlmanac (network on first run)"]
     fn nyx_mc_10_samples_statistics() {
         let (chief, deputy, mission, mc_config, mission_config, propagator, almanac) =
-            build_mc_test_fixtures(10, MonteCarloMode::OpenLoop, default_state_dispersions());
+            build_mc_test_fixtures(10, MonteCarloMode::OpenLoop, &default_state_dispersions());
 
         let input = MonteCarloInput {
             nominal_mission: &mission,
@@ -458,7 +467,7 @@ mod tests {
         let dispersions = default_state_dispersions();
 
         let (chief1, deputy1, mission1, mc1, mc_cfg1, prop1, alm1) =
-            build_mc_test_fixtures(5, MonteCarloMode::OpenLoop, dispersions);
+            build_mc_test_fixtures(5, MonteCarloMode::OpenLoop, &dispersions);
         let input1 = MonteCarloInput {
             nominal_mission: &mission1,
             initial_chief: &chief1,
@@ -476,7 +485,7 @@ mod tests {
 
         let dispersions2 = default_state_dispersions();
         let (chief2, deputy2, mission2, mc2, mc_cfg2, prop2, alm2) =
-            build_mc_test_fixtures(5, MonteCarloMode::OpenLoop, dispersions2);
+            build_mc_test_fixtures(5, MonteCarloMode::OpenLoop, &dispersions2);
         let input2 = MonteCarloInput {
             nominal_mission: &mission2,
             initial_chief: &chief2,
@@ -510,7 +519,7 @@ mod tests {
     #[ignore = "requires MetaAlmanac (network on first run)"]
     fn nyx_mc_report_serde_roundtrip() {
         let (chief, deputy, mission, mc_config, mission_config, propagator, almanac) =
-            build_mc_test_fixtures(3, MonteCarloMode::OpenLoop, default_state_dispersions());
+            build_mc_test_fixtures(3, MonteCarloMode::OpenLoop, &default_state_dispersions());
 
         let input = MonteCarloInput {
             nominal_mission: &mission,
@@ -548,8 +557,21 @@ mod tests {
         use rpo_core::test_helpers::{iss_like_elements, test_epoch};
         use rpo_core::types::{QuasiNonsingularROE, RICState};
 
-        let (chief, _, _, mc_config, mission_config, propagator, almanac) =
-            build_mc_test_fixtures(10, MonteCarloMode::OpenLoop, default_state_dispersions());
+        let (chief, _, _, mut mc_config, mission_config, propagator, almanac) =
+            build_mc_test_fixtures(10, MonteCarloMode::OpenLoop, &default_state_dispersions());
+
+        // Without corrections, 100 m and 0.1 m/s spread to 4 km in-track (1 sigma)
+        // in one orbit. A tenth of that keeps 5 km safe.
+        let (position, velocity) =
+            (Distribution::Gaussian { sigma: 0.01 }, Distribution::Gaussian { sigma: 1e-5 });
+        mc_config.dispersions.state = Some(StateDispersion {
+            position_radial_km: position,
+            position_intrack_km: position,
+            position_crosstrack_km: position,
+            velocity_radial_km_s: velocity,
+            velocity_intrack_km_s: velocity,
+            velocity_crosstrack_km_s: velocity,
+        });
 
         // The shared fixture starts at the chief, where the distance is zero.
         // Hold 5 km ahead of it for the whole mission instead.
@@ -594,7 +616,7 @@ mod tests {
         let report = run_monte_carlo(&input).expect("MC should succeed");
         assert!(
             report.statistics.collision_probability < SAFE_COLLISION_PROB_BOUND,
-            "5 km separation with 100 m dispersions should be safe, got Pc={}",
+            "5 km separation with 10 m dispersions should be safe, got Pc={}",
             report.statistics.collision_probability
         );
     }
@@ -665,7 +687,7 @@ mod tests {
     #[ignore = "requires MetaAlmanac (network on first run)"]
     fn nyx_mc_closed_loop_converges() {
         let (chief, deputy, mission, mc_config, mission_config, propagator, almanac) =
-            build_mc_test_fixtures(5, MonteCarloMode::ClosedLoop, default_state_dispersions());
+            build_mc_test_fixtures(5, MonteCarloMode::ClosedLoop, &default_state_dispersions());
 
         let input = MonteCarloInput {
             nominal_mission: &mission,
@@ -700,7 +722,7 @@ mod tests {
         use rpo_core::propagation::covariance::types::NavigationAccuracy;
 
         let (chief, deputy, mission, mc_config, mission_config, propagator, almanac) =
-            build_mc_test_fixtures(10, MonteCarloMode::OpenLoop, default_state_dispersions());
+            build_mc_test_fixtures(10, MonteCarloMode::OpenLoop, &default_state_dispersions());
 
         let nav = NavigationAccuracy::default();
         let chief_ke = rpo_core::test_helpers::iss_like_elements();
@@ -773,7 +795,7 @@ mod tests {
         use rpo_core::propagation::covariance::types::NavigationAccuracy;
 
         let (chief, deputy, mission, mc_config, mission_config, propagator, almanac) =
-            build_mc_test_fixtures(5, MonteCarloMode::ClosedLoop, default_state_dispersions());
+            build_mc_test_fixtures(5, MonteCarloMode::ClosedLoop, &default_state_dispersions());
 
         let nav = NavigationAccuracy::default();
         let chief_ke = rpo_core::test_helpers::iss_like_elements();
@@ -807,13 +829,163 @@ mod tests {
         );
     }
 
+    /// Samples of the ensembles that are compared with the linear prediction.
+    const COMPARED_SAMPLES: u32 = 60;
+
+    /// Allowed difference between a predicted spread and that of
+    /// [`COMPARED_SAMPLES`] runs: three standard errors, `3 / sqrt(2 n)`. A wrong
+    /// frame for the velocity error or a wrong pointing model is off by 40 percent
+    /// or more.
+    const SPREAD_TOL: f64 = 0.27;
+
+    /// Five seeds gave ratios from 0.85 to 1.22 that average 1. With 42 the first
+    /// samples happen to have a small cross-track spread, 0.71.
+    const COMPARED_SEED: u64 = 1000;
+
+    /// Navigation and burn errors well above the difference between the planning
+    /// model and full physics, and small enough for the linear prediction.
+    fn compared_errors() -> (NavigationAccuracy, ManeuverUncertainty) {
+        let navigation = NavigationAccuracy {
+            position_sigma_ric_km: Vector3::repeat(0.01),
+            velocity_sigma_ric_km_s: Vector3::repeat(1e-6),
+        };
+        (navigation, ManeuverUncertainty { magnitude_sigma: 0.01, pointing_sigma_rad: 0.02 })
+    }
+
+    /// Fly to waypoints at these in-track distances with [`compared_errors`], in
+    /// both the ensemble and the covariance.
+    fn fly_compared(mode: MonteCarloMode, in_track_km: &[f64]) -> (WaypointMission, MonteCarloReport) {
+        let (chief, deputy, _, _, mission_config, propagator, almanac) =
+            build_mc_test_fixtures(1, mode, &DispersionConfig::default());
+        let (navigation, maneuver) = compared_errors();
+        let departure = DepartureState {
+            roe: rpo_core::types::QuasiNonsingularROE::default(),
+            chief: iss_like_elements(),
+            epoch: chief.epoch,
+        };
+        // Times of flight away from whole orbits, where a burn cannot correct
+        // every direction.
+        let waypoint = |&in_track_km: &f64| Waypoint {
+            position_ric_km: Vector3::new(0.0, in_track_km, 0.0),
+            velocity_ric_km_s: Some(Vector3::zeros()),
+            tof_s: Some(0.7 * departure.chief.period().unwrap()),
+        };
+        let waypoints: Vec<Waypoint> = in_track_km.iter().map(waypoint).collect();
+        let mission =
+            plan_waypoint_mission(&departure, &waypoints, &mission_config, &propagator).unwrap();
+        let covariance = propagate_mission_covariance(
+            &mission,
+            &ric_accuracy_to_roe_covariance(&navigation, &departure.roe, &departure.chief).unwrap(),
+            &navigation,
+            Some(&maneuver),
+            &propagator,
+            1,
+        )
+        .unwrap();
+        let config = MonteCarloConfig {
+            num_samples: COMPARED_SAMPLES,
+            dispersions: DispersionConfig::default().resolved(Some(&navigation), Some(&maneuver)),
+            mode,
+            seed: Some(COMPARED_SEED),
+            trajectory_steps: 10,
+        };
+        let report = run_monte_carlo(&MonteCarloInput {
+            nominal_mission: &mission,
+            initial_chief: &chief,
+            initial_deputy: &deputy,
+            config: &config,
+            mission_config: &mission_config,
+            chief_config: &SpacecraftConfig::SERVICER_500KG,
+            deputy_config: &SpacecraftConfig::SERVICER_500KG,
+            propagator: &propagator,
+            almanac: &almanac,
+            covariance_report: Some(&covariance),
+            control: None,
+        })
+        .expect("ensemble");
+        assert_eq!(report.num_failures, 0);
+        (mission, report)
+    }
+
+    /// Without corrections the flown spread is the one the covariance predicts
+    /// from the same navigation and burn errors.
+    #[test]
+    #[ignore = "requires MetaAlmanac (network on first run)"]
+    fn open_loop_spread_matches_the_covariance() {
+        let (_, report) = fly_compared(MonteCarloMode::OpenLoop, &[5.0, 3.0]);
+        let ratio = report.covariance_cross_check.expect("covariance was given").sigma_ratio_ric;
+        for axis in 0..3 {
+            assert!((ratio[axis] - 1.0).abs() < SPREAD_TOL, "{ratio:?}");
+        }
+    }
+
+    /// Closed loop, the miss at a waypoint comes only from the navigation fix and
+    /// the burn at the one before. Errors of earlier legs are gone.
+    #[test]
+    #[ignore = "requires MetaAlmanac (network on first run)"]
+    fn closed_loop_miss_comes_from_the_last_leg_only() {
+        let (mission, report) = fly_compared(MonteCarloMode::ClosedLoop, &[5.0, 3.0]);
+        let (navigation, maneuver) = compared_errors();
+        let burns = mission_burns(&mission.legs);
+        assert!(report.samples.iter().all(|sample| sample.converged));
+        for (i, leg) in mission.legs.iter().enumerate() {
+            let (roe, chief) = (&leg.pre_departure_roe, &leg.departure_chief_mean);
+            let fixed = ric_accuracy_to_roe_covariance(&navigation, roe, chief).unwrap();
+            let burn = burns[i].dv_ric_km_s;
+            let departed =
+                update_covariance_at_maneuver(&fixed, &maneuver, &burn, roe, chief).unwrap();
+            let arrived = propagate_covariance(&departed, chief, leg.tof_s).unwrap();
+            let position = roe_covariance_to_ric_position(
+                &arrived,
+                &leg.pre_arrival_roe,
+                &leg.arrival_chief_mean,
+            )
+            .unwrap();
+            let predicted_km = position.trace().sqrt();
+            let sum_of_squares: f64 =
+                report.samples.iter().map(|sample| sample.waypoint_miss_km[i].powi(2)).sum();
+            let flown_km = (sum_of_squares / f64::from(COMPARED_SAMPLES)).sqrt();
+            let ratio = flown_km / predicted_km;
+            assert!((ratio - 1.0).abs() < SPREAD_TOL, "leg {}: {ratio}", i + 1);
+        }
+    }
+
+    /// A re-plan that finds no burn falls back to the nominal one and is counted.
+    #[test]
+    #[ignore = "requires MetaAlmanac (network on first run)"]
+    fn failed_replan_flies_the_nominal_burn_and_is_reported() {
+        let (chief, deputy, mission, mc_config, mut mission_config, propagator, almanac) =
+            build_mc_test_fixtures(2, MonteCarloMode::ClosedLoop, &DispersionConfig::default());
+        mission_config.targeting.max_iterations = 0;
+        let report = run_monte_carlo(&MonteCarloInput {
+            nominal_mission: &mission,
+            initial_chief: &chief,
+            initial_deputy: &deputy,
+            config: &mc_config,
+            mission_config: &mission_config,
+            chief_config: &SpacecraftConfig::SERVICER_500KG,
+            deputy_config: &SpacecraftConfig::SERVICER_500KG,
+            propagator: &propagator,
+            almanac: &almanac,
+            covariance_report: None,
+            control: None,
+        })
+        .expect("ensemble");
+        assert_eq!(report.num_failures, 0);
+        assert!(report.statistics.convergence_rate <= 0.0);
+        // No errors were drawn, so the nominal burns arrive at the waypoint.
+        for sample in &report.samples {
+            assert!(sample.waypoint_miss_km[0] < 0.05, "{} km", sample.waypoint_miss_km[0]);
+        }
+    }
+
     /// Run a 12-sample ensemble and pass every progress report and the cancel
     /// flag to `follow`.
     fn run_followed(
         follow: &(dyn Fn(RunProgress, &AtomicBool) + Sync),
     ) -> Result<rpo_core::mission::monte_carlo::MonteCarloReport, MonteCarloError> {
         let (chief, deputy, mission, mc_config, mission_config, propagator, almanac) =
-            build_mc_test_fixtures(12, MonteCarloMode::ClosedLoop, default_state_dispersions());
+            build_mc_test_fixtures(12, MonteCarloMode::ClosedLoop, &default_state_dispersions());
         let cancel = AtomicBool::new(false);
         let on_progress = |progress| follow(progress, &cancel);
         run_monte_carlo(&MonteCarloInput {

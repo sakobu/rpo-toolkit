@@ -30,7 +30,7 @@ pub(crate) struct McJobInput<'a> {
     pub chief_config: &'a SpacecraftConfig,
     /// Deputy spacecraft physical properties.
     pub deputy_config: &'a SpacecraftConfig,
-    /// Mission targeting configuration (for closed-loop re-targeting).
+    /// Mission targeting configuration (its targeting settings drive closed-loop re-planning).
     pub mission_config: &'a MissionConfig,
     /// Propagator selection (J2 or J2+Drag).
     pub propagator_choice: PropagatorChoice,

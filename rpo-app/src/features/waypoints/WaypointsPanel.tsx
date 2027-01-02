@@ -1,8 +1,10 @@
+import { useMemo } from 'react';
 import { useNavigate } from 'react-router';
 import { Plus } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 
 import { SidePanel } from '@/chrome/SidePanel';
+import { stopBurns } from '@/domain/burns';
 import type { MissionPlan } from '@/domain/missionPlan';
 import { PropagatorSwitch } from '@/features/drag/PropagatorSwitch';
 import { MissionSafetyCard } from '@/features/safety/MissionSafetyCard';
@@ -50,6 +52,7 @@ export function WaypointsPanel() {
   const selectWaypoint = usePlanner((s) => s.selectWaypoint);
   const slot = usePlanner(selectMissionSlot);
   const start = useMissionStart();
+  const burns = useMemo(() => (slot ? stopBurns(slot.mission) : []), [slot]);
   const requirements = usePlanner(selectWaypointRequirements);
   const accepted = usePlanner((s) => s.phases.px.state === 'done');
 
@@ -69,6 +72,12 @@ export function WaypointsPanel() {
       }
       footer={<PlanFooter plan={plan} accepted={accepted} />}
     >
+      {burns.length > 0 ? (
+        <div className="flex justify-between px-2.5 text-xs">
+          <span className="text-text-muted">Start, departure</span>
+          <span className="font-mono text-text">{`Δv ${formatDvKmS(burns[0].dvKmS)}`}</span>
+        </div>
+      ) : null}
       {waypoints.length > 0 ? (
         <ol className="flex flex-col gap-1.5">
           {waypoints.map((waypoint, index) => (
@@ -80,6 +89,7 @@ export function WaypointsPanel() {
               onToggle={() => selectWaypoint(waypoint.id === selectedId ? null : waypoint.id)}
               locked={accepted}
               leg={slot?.mission.legs[index] ?? null}
+              burn={burns[index + 1] ?? null}
               requirements={requirements}
               propagator={slot?.propagator ?? 'j2'}
               onChange={(patch) => updateWaypoint(waypoint.id, patch)}

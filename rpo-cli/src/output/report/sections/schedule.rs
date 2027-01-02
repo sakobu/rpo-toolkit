@@ -141,8 +141,8 @@ fn write_same_epoch_footnote(out: &mut String, burns: &[super::super::helpers::B
             out,
             "> Lambert arrival and WP1 departure share the same epoch. \
              The Lambert arrival impulse transitions the deputy onto the proximity orbit; \
-             the WP1 departure impulse begins the first waypoint-targeting leg. Both are \
-             applied instantaneously at the handoff point.\n",
+             the WP1 departure impulse begins the first waypoint-targeting leg. They are \
+             fired as one burn, and the total \u{0394}v counts their vector sum.\n",
         );
     }
 }

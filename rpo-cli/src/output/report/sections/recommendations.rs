@@ -152,8 +152,8 @@ pub(crate) fn write_mc_recommendations(
     // Convergence failures
     if stats.convergence_rate < 1.0 {
         items.push(
-            "Convergence below 100% \u{2014} inspect failing samples under Diagnostics \
-             and tighten waypoint tolerances."
+            "Convergence below 100% \u{2014} some re-plans found no burn in flight. Avoid \
+             times of flight near whole orbits, or assume smaller errors."
                 .to_string(),
         );
     }

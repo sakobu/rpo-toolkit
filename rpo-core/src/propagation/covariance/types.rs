@@ -52,8 +52,8 @@ impl Default for NavigationAccuracy {
 /// Maneuver execution uncertainty model.
 ///
 /// Magnitude error is proportional (e.g., 0.01 = 1% 1-sigma).
-/// Pointing error is a scalar 1-sigma (rad), applied as a rotation
-/// of the nominal Δv direction via Rodrigues' formula.
+/// Pointing error is the 1-sigma rotation (rad) of the Δv direction about each of
+/// the two axes perpendicular to it.
 ///
 /// This is the covariance-layer representation. The MC-layer counterpart
 /// is `ManeuverDispersion`, which uses the same (`magnitude_sigma`, `pointing_sigma_rad`)
@@ -64,7 +64,7 @@ impl Default for NavigationAccuracy {
 pub struct ManeuverUncertainty {
     /// Proportional 1-sigma magnitude error (dimensionless, e.g. 0.01 = 1%)
     pub magnitude_sigma: f64,
-    /// 1-sigma pointing error (rad), applied as isotropic rotation about Δv axis
+    /// 1-sigma pointing error (rad) about each of the two axes perpendicular to the Δv
     pub pointing_sigma_rad: f64,
 }
 
@@ -116,9 +116,11 @@ pub struct CovarianceState {
 pub struct LegCovarianceReport {
     /// Covariance states at sampled time points along the leg
     pub states: Vec<CovarianceState>,
-    /// Maximum 3-sigma position uncertainty across leg (km, any axis)
+    /// Maximum 3-sigma position uncertainty across leg (km, any axis), also
+    /// between `states`
     pub max_sigma3_position_km: f64,
-    /// Minimum Mahalanobis distance across leg (closest approach in sigma-space)
+    /// Minimum Mahalanobis distance across leg (closest approach in
+    /// sigma-space), also between `states`
     pub min_mahalanobis_distance: f64,
 }
 

@@ -30,15 +30,15 @@ pub mod mc {
     /// `verdict.rs`.
     pub const CONVERGENCE_ALERT: f64 = 0.95;
 
-    /// Open-loop 3σ / closed-loop p95 ratio below which the closed-loop
-    /// retargeting-benefit callout is suppressed as not operationally
+    /// Open-loop 3σ / closed-loop p95 ratio below which the callout on the
+    /// benefit of closed-loop re-planning is left out as not operationally
     /// interesting.
     ///
     /// Less than 2× suppression is barely a difference — either the
     /// dispersion is already small or the two propagations agree, in
     /// which case the operator can read the individual numbers from
     /// their respective tables. Empirical.
-    pub const RETARGETING_SUPPRESSION_MIN_RATIO: f64 = 2.0;
+    pub const REPLANNING_BENEFIT_MIN_RATIO: f64 = 2.0;
 
     /// Seed displayed when a Monte Carlo config omits one. Arbitrary
     /// but fixed so example rendering stays deterministic.
@@ -132,7 +132,7 @@ pub mod insight {
     pub const ERROR_GROWTH_RATIO_ALERT: f64 = 3.0;
 
     /// Final-waypoint p95 miss (metres) above which the MC report
-    /// emits the "closed-loop targeting degraded" insight. A
+    /// emits an insight. A
     /// kilometer-scale miss on the arrival waypoint implies a
     /// failed approach even with COLA active, so the operator
     /// needs visibility even when the ensemble otherwise reports

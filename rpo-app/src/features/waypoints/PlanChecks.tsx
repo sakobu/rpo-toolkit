@@ -1,5 +1,7 @@
 import { type ReactNode, useMemo } from 'react';
 
+import { match } from '@railway-ts/pipelines/result';
+
 import { SidePanel } from '@/chrome/SidePanel';
 import type { MissionPlan, SafetyVerdict } from '@/domain/missionPlan';
 import type { Verdict } from '@/domain/verdict';
@@ -11,6 +13,7 @@ import { Callout } from '@/ui/Callout';
 import { KV } from '@/ui/KV';
 import { VerdictLine } from '@/ui/VerdictLine';
 import { formatDistanceKm, formatDvKmS } from '@/utils/format';
+import { planTotalDvKmS } from '@/wasm/mission';
 
 import { EndStateSection } from './EndStateSection';
 import { PassiveSeparationSection } from './PassiveSeparationSection';
@@ -29,7 +32,17 @@ function summarize(plan: MissionPlan, verdict: Verdict | null): ReactNode {
 /** Everything the planner found out about the current plan. */
 export function PlanChecks() {
   const plan = usePlanner((s) => s.missionPlan);
-  const transferDvKmS = usePlanner((s) => selectTransfer(s)?.lambert_dv_km_s ?? 0);
+  const transfer = usePlanner(selectTransfer);
+  const totalDvKmS = useMemo(
+    () =>
+      transfer?.plan.transfer && plan.status === 'ok'
+        ? match(planTotalDvKmS(transfer, plan.slot.mission), {
+            ok: (dvKmS): number | null => dvKmS,
+            err: () => null,
+          })
+        : undefined,
+    [transfer, plan],
+  );
   const verdict = useMemo(() => planVerdict(plan), [plan]);
   const summary = useVerdicts().px;
 
@@ -39,12 +52,9 @@ export function PlanChecks() {
       <RangeAdvisory />
       {plan.status === 'ok' ? (
         <div className="flex flex-col gap-1.5">
-          {transferDvKmS > 0 ? (
+          {totalDvKmS !== undefined ? (
             <div className="flex flex-col gap-1 rounded-xs border border-border bg-surface-2 px-2 py-1.5">
-              <KV
-                k="Total Δv with transfer"
-                v={formatDvKmS(plan.slot.mission.total_dv_km_s + transferDvKmS)}
-              />
+              <KV k="Total Δv with transfer" v={formatDvKmS(totalDvKmS)} />
             </div>
           ) : null}
           <AnalysisPanel />

@@ -173,7 +173,7 @@ Analytical engine benchmarks (x86-64 cloud VM, single core, `cargo bench -p rpo-
 | `propagate_j2_drag_stm`   | 1.3 us  | J2+drag propagation (1 orbit)                |
 | `classify_separation`     | 2.0 us  | ECI -> mean elements -> ROE -> classify      |
 | `find_closest_approaches` | 451 us  | all closest points, ends included (1 leg)    |
-| `solve_leg`               | 285 us  | Newton-Raphson dv targeting (1 leg)          |
+| `solve_leg`               | 285 us  | Newton-Raphson Δv targeting (1 leg)          |
 | `plan_waypoint_mission`   | 2.2 ms  | full 2-waypoint mission plan (incl. eclipse) |
 | `assess_cola`             | 8.8 ms  | COLA assessment (2-leg mission)              |
 
@@ -236,7 +236,7 @@ let waypoints = vec![Waypoint {
 let mission = plan_waypoint_mission(
     &departure, &waypoints, &MissionConfig::default(), &PropagationModel::J2Stm,
 )?;
-println!("Phase: {phase:?}  dv: {:.3} m/s  legs: {}",
+println!("Phase: {phase:?}  Δv: {:.3} m/s  legs: {}",
     mission.total_dv_km_s * 1000.0, mission.legs.len());
 ```
 

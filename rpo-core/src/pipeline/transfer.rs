@@ -388,7 +388,7 @@ pub fn execute_mission(input: &PipelineInput) -> Result<PipelineOutput, Pipeline
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::elements::eci_ric_dcm::eci_to_ric_relative;
+    use crate::elements::eci_ric_dcm::{eci_to_ric_relative, ric_to_eci_dv};
     use crate::elements::mean_osculating::mean_to_state;
     use crate::elements::roe::compute_roe;
     use crate::elements::roe_to_ric::roe_to_ric;
@@ -427,6 +427,8 @@ mod tests {
     const MULTI_REV_LAMBERT_TOF_S: f64 = 12_000.0;
     /// Pure data-copy fidelity tolerance.
     const COPY_FIDELITY_TOL: f64 = f64::EPSILON;
+    /// Rounding of a few sums and rotations of burns up to 1 km/s.
+    const DV_SUM_TOL_KM_S: f64 = 1e-14;
     /// Minimum e/i magnitude expected after enrichment.
     const ENRICHMENT_NONZERO_TOL: f64 = 1e-10;
     /// Exact-equality tolerance for ROE that should be bitwise identical.
@@ -984,6 +986,30 @@ mod tests {
         assert!(!output.mission.legs.is_empty());
         assert!(output.total_dv_km_s > 0.0);
         assert!(output.total_duration_s > 0.0);
+    }
+
+    /// At the perch the deputy fires once: from the velocity at the end of the
+    /// transfer arc to the one that starts the first leg.
+    #[test]
+    fn total_dv_combines_lambert_arrival_with_first_waypoint_burn() {
+        let input = far_field_input();
+        let transfer = compute_transfer_from_pipeline(&input).unwrap();
+        let output = execute_mission(&input).unwrap();
+        let lambert = output.transfer.as_ref().unwrap();
+        let first_burn = &output.mission.legs[0].departure_maneuver;
+        assert_eq!(first_burn.epoch, transfer.arrival_epoch);
+
+        let first_burn_eci = ric_to_eci_dv(&first_burn.dv_ric_km_s, &transfer.perch_chief).unwrap();
+        let expected_km_s = lambert.departure_dv_eci_km_s.norm()
+            + (lambert.arrival_dv_eci_km_s + first_burn_eci).norm()
+            + output.mission.total_dv_km_s
+            - first_burn.dv_ric_km_s.norm();
+        assert!(
+            (output.total_dv_km_s - expected_km_s).abs() < DV_SUM_TOL_KM_S,
+            "{} km/s, expected {expected_km_s} km/s",
+            output.total_dv_km_s,
+        );
+        assert!(output.total_dv_km_s < lambert.total_dv_km_s + output.mission.total_dv_km_s);
     }
 
     #[test]

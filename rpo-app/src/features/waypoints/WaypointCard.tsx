@@ -2,7 +2,7 @@ import { ChevronDown, ChevronRight } from 'lucide-react';
 
 import type { ManeuverLeg, PropagatorChoice, SafetyRequirements } from 'rpo-wasm';
 
-import { legBurnsKmS } from '@/domain/missionPlan';
+import type { StopBurn } from '@/domain/burns';
 import { Chip } from '@/ui/Chip';
 import { InlineActionButton } from '@/ui/InlineActionButton';
 import { KV } from '@/ui/KV';
@@ -36,6 +36,8 @@ type WaypointCardProps = {
   // Shown, but not editable.
   locked: boolean;
   leg: ManeuverLeg | null;
+  // What is fired at the waypoint. `null` until the plan is solved.
+  burn: StopBurn | null;
   // `null` when formation safety is not set.
   requirements: SafetyRequirements | null;
   propagator: PropagatorChoice;
@@ -64,6 +66,7 @@ export function WaypointCard({
   expanded,
   locked,
   leg,
+  burn,
   requirements,
   propagator,
   onToggle,
@@ -92,8 +95,8 @@ export function WaypointCard({
             ...(leg ? [formatDurationShort(leg.tof_s)] : []),
           ].join(', ')}
         </span>
-        {leg ? (
-          <span className="font-mono text-xs text-text">{`Δv ${formatDvKmS(leg.total_dv_km_s)}`}</span>
+        {burn ? (
+          <span className="font-mono text-xs text-text">{`Δv ${formatDvKmS(burn.dvKmS)}`}</span>
         ) : null}
       </button>
       {expanded ? (
@@ -158,7 +161,7 @@ export function WaypointCard({
             />
           ) : null}
 
-          {leg ? <LegReadout leg={leg} /> : null}
+          {leg && burn ? <WaypointReadout leg={leg} burn={burn} /> : null}
           {leg && requirements ? (
             <SafeAlternativeCard
               waypoint={waypoint}
@@ -183,13 +186,12 @@ export function WaypointCard({
   );
 }
 
-function LegReadout({ leg }: { leg: ManeuverLeg }) {
-  const burns = legBurnsKmS(leg);
+function WaypointReadout({ leg, burn }: { leg: ManeuverLeg; burn: StopBurn }) {
   return (
     <div className="flex flex-col gap-1 border-t border-border pt-1.5">
       <KV
-        k="Departure / arrival Δv"
-        v={`${(burns.departure * 1000).toFixed(2)} / ${formatDvKmS(burns.arrival)}`}
+        k="Arrival / departure Δv"
+        v={`${(burn.arrivalDvKmS * 1000).toFixed(2)} / ${formatDvKmS(burn.departureDvKmS)}`}
       />
       <KV k="Iterations" v={String(leg.iterations)} />
     </div>

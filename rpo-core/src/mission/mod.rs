@@ -1,8 +1,10 @@
 //! Mission-level orchestration: classification, Lambert transfers, targeting, safety, and validation.
 
 pub mod avoidance;
+pub mod burns;
 pub mod closest_approach;
 mod coast;
+mod coast_covariance;
 pub mod cola_assessment;
 pub mod config;
 pub mod covariance;
@@ -21,6 +23,7 @@ pub mod waypoints;
 pub use avoidance::{
     compute_avoidance, AvoidanceError, AvoidanceManeuver, ColaConfig, CorrectionType,
 };
+pub use burns::{combine_burns, mission_burns};
 pub use closest_approach::{find_closest_approaches, ClosestApproach};
 pub use cola_assessment::{
     assess_cola, ColaAssessment, SecondaryViolation, SkippedLeg, UnverifiedBurn,

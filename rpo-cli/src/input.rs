@@ -163,6 +163,11 @@ mod tests {
                 "position_crosstrack_km": sigma, "velocity_radial_km_s": sigma,
                 "velocity_intrack_km_s": sigma, "velocity_crosstrack_km_s": half_width,
             },
+            "navigation": {
+                "position_radial_km": sigma, "position_intrack_km": sigma,
+                "position_crosstrack_km": sigma, "velocity_radial_km_s": sigma,
+                "velocity_intrack_km_s": sigma, "velocity_crosstrack_km_s": half_width,
+            },
             "maneuver": { "magnitude_sigma": 0.01, "pointing_sigma_rad": 0.01 },
             "spacecraft": { "coeff_drag": sigma, "drag_area_m2": sigma, "dry_mass_kg": half_width },
         });

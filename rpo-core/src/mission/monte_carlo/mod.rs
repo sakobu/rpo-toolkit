@@ -72,7 +72,7 @@ pub enum MonteCarloError {
         /// The invalid half-width value.
         value: f64,
     },
-    /// Mission planning failure during closed-loop re-targeting.
+    /// Mission planning failure.
     #[error(transparent)]
     Mission(#[from] MissionError),
     /// Propagation failure during sample execution.

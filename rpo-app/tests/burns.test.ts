@@ -34,26 +34,18 @@ test('there is one stop for the start and one for each waypoint', () => {
 
 test('arrival and departure burns add up as vectors', () => {
   const [start, middle, end] = stopBurns({ legs });
-  assert.deepEqual(start.combinedDvRicKmS, [1, 0, 0]);
-  assert.deepEqual(middle.combinedDvRicKmS, [3, 4, 0]);
-  assert.equal(middle.combinedDvKmS, 5);
-  assert.deepEqual(end.combinedDvRicKmS, [0, 0, 2]);
+  assert.deepEqual(start.dvRicKmS, [1, 0, 0]);
+  assert.deepEqual(middle.dvRicKmS, [3, 4, 0]);
+  assert.equal(middle.dvKmS, 5);
+  assert.deepEqual(end.dvRicKmS, [0, 0, 2]);
 });
 
-test('counted delta-v adds the magnitudes, as the total of the engine does', () => {
-  const burns = stopBurns({ legs });
-  assert.deepEqual(
-    burns.map((b) => b.countedDvKmS),
-    [1, 7, 2],
-  );
-});
-
-test('opposite burns cancel in the combined burn but still count', () => {
+test('opposite burns cancel, and both parts stay known', () => {
   const [, middle] = stopBurns({
     legs: [leg(START, WP1, [1, 0, 0], [2, 0, 0], 1), leg(WP1, WP2, [-2, 0, 0], [1, 0, 0], 1)],
   });
-  assert.equal(middle.combinedDvKmS, 0);
-  assert.equal(middle.countedDvKmS, 4);
+  assert.equal(middle.dvKmS, 0);
+  assert.deepEqual([middle.arrivalDvKmS, middle.departureDvKmS], [2, 2]);
 });
 
 test('a plan without legs has no stops', () => {

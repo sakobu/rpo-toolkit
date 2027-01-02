@@ -111,15 +111,19 @@ Classification and waypoint mission planning.
 | ----------------------- | ----------------- | -------- |
 | `classify_separation`   | `MissionPhase`    | yes      |
 | `plan_waypoint_mission` | `WaypointMission` | yes      |
+| `plan_total_dv`         | `number` (km/s)   | yes      |
 
 ```typescript
 classify_separation(chief: StateVector, deputy: StateVector, config: ProximityConfig): MissionPhase
 plan_waypoint_mission(departure: DepartureState, waypoints: WaypointInput[], config: MissionConfig, propagator: PropagatorChoice): WaypointMission
+plan_total_dv(transfer: TransferResult, mission: WaypointMission): number
 ```
 
 `classify_separation` determines whether two spacecraft are in far-field or proximity regime based on their ECI (Earth-Centered Inertial) state vectors and a threshold. The threshold applies to `delta_r_over_r`, the largest difference between the two orbits in semi-major axis, eccentricity or inclination, relative to the orbit size. Times the chief's semi-major axis it is a distance: the default of 0.005 is about 34 km in LEO. Distance ahead or behind on the same orbit does not count.
 
 `plan_waypoint_mission` plans a multi-waypoint mission from a departure state. The `waypoints` parameter accepts a plain `WaypointInput[]` array, deserialized internally via `serde_wasm_bindgen` -- see [JsValue Parameters](#jsvalue-parameters).
+
+`WaypointMission.total_dv_km_s` counts the arrival burn of a leg and the departure burn of the next as one burn, because both happen at the waypoint at the same instant. `ManeuverLeg.total_dv_km_s` is the cost of that leg flown alone, so the legs can add up to more than the mission. `plan_total_dv` adds the Lambert transfer in the same way: its arrival burn and the first waypoint burn count as one.
 
 ```typescript
 // Classify separation
@@ -158,7 +162,7 @@ compute_transfer_with_enrichment(input: TransferComputationInput, safety_require
 
 `solve_lambert` solves the single-revolution direct problem with `TransferDirection::Auto`.
 
-`solve_lambert_with_config` accepts an explicit `LambertConfig { direction, revolutions }`. For `revolutions == 0`, returns the single-revolution transfer in the requested direction. For `revolutions >= 1`, returns the lower-delta-v transfer of the two in the M=N family in that direction.
+`solve_lambert_with_config` accepts an explicit `LambertConfig { direction, revolutions }`. For `revolutions == 0`, returns the single-revolution transfer in the requested direction. For `revolutions >= 1`, returns the lower-Δv transfer of the two in the M=N family in that direction.
 
 These three functions solve the two-body problem. In LEO, J2 moves the real arrival point by kilometers, so use them for comparing transfers, not for aiming one.
 
@@ -421,7 +425,7 @@ roe_to_ric(roe: QuasiNonsingularROE, chief_mean: MeanElements): RICState
 
 `suggest_enrichment` checks whether perch enrichment is available for a given transfer and pipeline input, designed for the dynamics in `input.propagator`. Returns `undefined` if safety requirements are not configured. For a deputy already in proximity the status is `"proximity_start"`: no transfer ends at a perch, so there is none to design, and the mission starts from the deputy's own state.
 
-`apply_perch_enrichment` re-solves the Lambert transfer so it arrives at the enriched safe perch, keeping the time of flight, direction and revolutions. It returns the updated transfer, including its new delta-v and perch states. Other suggestions change nothing. Throws if no transfer on that branch reaches the enriched perch, or if an enriched perch is applied to a mission that starts in proximity.
+`apply_perch_enrichment` re-solves the Lambert transfer so it arrives at the enriched safe perch, keeping the time of flight, direction and revolutions. It returns the updated transfer, including its new Δv and perch states. Other suggestions change nothing. Throws if no transfer on that branch reaches the enriched perch, or if an enriched perch is applied to a mission that starts in proximity.
 
 `accept_waypoint_enrichment` updates a waypoint's ROE target to enriched values, then re-runs the full mission pipeline. Returns both the new pipeline output and the mutated input/transfer.
 
