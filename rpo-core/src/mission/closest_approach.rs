@@ -19,8 +19,9 @@ use hifitime::Epoch;
 use nalgebra::Vector3;
 use serde::{Deserialize, Serialize};
 
-use crate::mission::coast::Coast;
+use crate::mission::coast::Path;
 use crate::mission::distance_search::DistanceMinimum;
+use crate::mission::types::ManeuverLeg;
 use crate::propagation::propagator::{PropagationError, PropagationModel};
 use crate::types::DepartureState;
 
@@ -113,8 +114,33 @@ pub fn find_closest_approaches(
     propagator: &PropagationModel,
     leg_index: usize,
 ) -> Result<Vec<ClosestApproach>, PropagationError> {
-    let coast = Coast { departure: *departure, duration_s, propagator };
-    let mut approaches: Vec<ClosestApproach> = coast
+    approaches_on(&Path::coast(*departure, duration_s, propagator), leg_index)
+}
+
+/// Find all closest approaches on a planned leg, its start and end included.
+///
+/// Follows the leg through its COLA burns, if it has any. Otherwise the same as
+/// [`find_closest_approaches`].
+///
+/// # Invariants
+/// - `leg` must have been planned with `propagator`
+///
+/// # Errors
+/// As for [`find_closest_approaches`].
+pub fn find_leg_closest_approaches(
+    leg: &ManeuverLeg,
+    propagator: &PropagationModel,
+    leg_index: usize,
+) -> Result<Vec<ClosestApproach>, PropagationError> {
+    approaches_on(&Path::of_leg(leg, propagator), leg_index)
+}
+
+/// Closest approaches on a path, nearest first.
+pub(super) fn approaches_on(
+    path: &Path<'_>,
+    leg_index: usize,
+) -> Result<Vec<ClosestApproach>, PropagationError> {
+    let mut approaches: Vec<ClosestApproach> = path
         .distance_minima()?
         .into_iter()
         .map(|DistanceMinimum { distance_km, at }| ClosestApproach {

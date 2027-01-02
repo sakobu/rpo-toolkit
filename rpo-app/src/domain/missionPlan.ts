@@ -1,4 +1,5 @@
 import type {
+  ColaConfig,
   DepartureState,
   LambertTransfer,
   MissionConfig,
@@ -36,6 +37,7 @@ export type MissionStart = {
 export type MissionSlot = {
   mission: WaypointMission;
   config: MissionConfig;
+  cola: ColaConfig;
   propagator: PropagatorChoice;
   chief: StateVector;
   deputy: StateVector;

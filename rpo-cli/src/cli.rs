@@ -32,12 +32,19 @@ pub struct PorcelainArgs {
     /// Write output to file instead of stdout.
     #[arg(short, long, value_name = "PATH")]
     pub output: Option<PathBuf>,
-    /// Target miss distance for collision avoidance (km). Enables COLA.
+    /// Closest approach a COLA has to keep (km).
     #[arg(long, value_name = "KM")]
     pub cola_threshold: Option<f64>,
     /// Maximum Δv budget for collision avoidance (km/s).
     #[arg(long, value_name = "KM_S", requires = "cola_threshold")]
     pub cola_budget: Option<f64>,
+    /// Put a COLA into the plan on every leg that passes inside the COLA target
+    /// distance: a burn that opens up the closest approach and one that leads back
+    /// to the waypoint on time. Uses `--cola-threshold`, else the `cola` block of
+    /// the input, else the keep-out distance. Planning fails on a leg that cannot
+    /// be cleared.
+    #[arg(long)]
+    pub apply_cola: bool,
     /// Enable formation design enrichment with default 0.1 km separation threshold.
     /// Replaces the perch by one that keeps the separation for a day without burns,
     /// under the J2 and drag of the plan (D'Amico Eq. 2.21), and computes per-leg
@@ -67,6 +74,7 @@ impl PorcelainArgs {
         OverlayFlags {
             cola_threshold: self.cola_threshold,
             cola_budget: self.cola_budget,
+            apply_cola: self.apply_cola,
             auto_enrich: self.auto_enrich,
             auto_enrich_threshold: self.auto_enrich_threshold,
         }

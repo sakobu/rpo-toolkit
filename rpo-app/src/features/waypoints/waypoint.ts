@@ -1,4 +1,4 @@
-import type { WaypointInput } from 'rpo-wasm';
+import type { ColaConfig, WaypointInput } from 'rpo-wasm';
 
 import { boundedNumber } from '@/utils/schema';
 
@@ -39,6 +39,8 @@ export type WaypointDraft = {
   tof_s: number | null;
   // The user declined the safe alternative for this position.
   alternative_dismissed: boolean;
+  // Fly a COLA on the leg to this waypoint while that leg passes too close.
+  cola: boolean;
   // What the stop is for, in missions that come with names.
   label?: string;
 };
@@ -88,10 +90,11 @@ function arrivalVelocity(arrival: WaypointArrival): [number, number, number] | u
   return arrival === 'hold' ? [0, 0, 0] : undefined;
 }
 
-export function toWaypointInput(draft: WaypointDraft): WaypointInput {
+export function toWaypointInput(draft: WaypointDraft, cola: ColaConfig): WaypointInput {
   return {
     position_ric_km: draft.position_ric_km,
     velocity_ric_km_s: arrivalVelocity(draft.arrival),
     tof_s: draft.tof_s ?? undefined,
+    cola: draft.cola ? cola : undefined,
   };
 }

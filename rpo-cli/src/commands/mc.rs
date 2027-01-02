@@ -106,7 +106,7 @@ pub fn run(
 
     // Build canonical output with nominal safety context (free-drift, POCA).
     let safety = compute_safety_analysis(
-        &plan.wp_mission, input.base.config.safety.as_ref(), input.base.cola.as_ref(), &plan.propagator,
+        &plan.wp_mission, &input.base.config, input.base.cola.as_ref(), &plan.propagator,
     );
     let mut result = build_output(
         rpo_core::pipeline::BuildOutputCtx {

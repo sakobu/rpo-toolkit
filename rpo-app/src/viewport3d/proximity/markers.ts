@@ -1,9 +1,13 @@
-import type { AvoidanceManeuver } from 'rpo-wasm';
-
-import { type StopBurn, stopBurns, stopName } from '@/domain/burns';
-import { avoidanceManeuvers, legStartsS, positionAt } from '@/domain/missionAnalysis';
+import {
+  COLA_BURN_NAMES,
+  type ColaBurn,
+  colaBurns,
+  type StopBurn,
+  stopBurns,
+  stopName,
+} from '@/domain/burns';
+import { legStartsS, positionAt } from '@/domain/missionAnalysis';
 import type { MissionAnalysis } from '@/stores/analysis';
-import { secondsBetween } from '@/utils/epoch';
 import { formatDistanceKm, formatDurationShort, formatDvKmS } from '@/utils/format';
 import { vectorMag } from '@/utils/math';
 import type { Vec3 } from '@/viewport3d/types';
@@ -16,7 +20,8 @@ export type MarkerInfo = { title: string; lines: readonly string[] };
 
 export type BurnArrow = {
   key: string;
-  kind: 'planned' | 'cola';
+  /// `suggested` is a COLA burn that is not part of the plan.
+  kind: 'planned' | 'cola' | 'suggested';
   positionRicM: Vec3;
   directionRic: Vec3;
   dvKmS: number;
@@ -80,34 +85,49 @@ const toPlannedArrow = (burn: StopBurn): BurnArrow => ({
   },
 });
 
-function colaArrows({ avoidance, mission }: MissionAnalysis): BurnArrow[] {
-  if (avoidance.status === 'err') return [];
-  const starts = legStartsS(mission);
-  const missionStart = mission.legs[0].departure_maneuver.epoch;
-  const toArrow = (m: AvoidanceManeuver): BurnArrow[] => {
-    const atS = secondsBetween(missionStart, m.epoch);
-    const position = positionAt(mission.legs[m.leg_index].trajectory, atS - starts[m.leg_index]);
-    const dvKmS = vectorMag(m.dv_ric_km_s);
-    if (position === null || dvKmS === 0) return [];
+const COLA_BURN_RESULT: Record<ColaBurn['kind'], (cola: ColaBurn['cola']) => string> = {
+  cola: (cola) => `POCA with COLA ${formatDistanceKm(cola.poca_km)}`,
+  rejoin: (cola) => `POCA if this burn is missed ${formatDistanceKm(cola.missed_rejoin_poca_km)}`,
+};
+
+const toColaArrow =
+  ({ mission }: MissionAnalysis, kind: 'cola' | 'suggested') =>
+  (burn: ColaBurn): BurnArrow[] => {
+    const position = positionAt(mission.legs[burn.legIndex].trajectory, burn.legS);
+    if (position === null || burn.dvKmS === 0) return [];
     return [
       {
-        key: `cola-${m.leg_index}`,
-        kind: 'cola',
+        key: `${burn.kind}-${burn.legIndex}`,
+        kind,
         positionRicM: ricKmToM(position),
-        directionRic: toDirection(m.dv_ric_km_s, dvKmS),
-        dvKmS,
+        directionRic: toDirection(burn.dvRicKmS, burn.dvKmS),
+        dvKmS: burn.dvKmS,
         info: {
-          title: `COLA burn, leg ${m.leg_index + 1}`,
+          title: `${COLA_BURN_NAMES[burn.kind]}, leg ${burn.legIndex + 1}`,
           lines: [
-            `Δv ${formatDvKmS(dvKmS)}, ${at(atS)}`,
-            `Post-COLA POCA ${formatDistanceKm(m.post_avoidance_poca_km)}`,
-            'Advisory, not part of the plan',
+            `Δv ${formatDvKmS(burn.dvKmS)}, ${at(burn.atS)}`,
+            COLA_BURN_RESULT[burn.kind](burn.cola),
+            ...(kind === 'suggested' ? ['Suggested, not part of the plan'] : []),
           ],
         },
       },
     ];
   };
-  return avoidanceManeuvers(avoidance.value.assessment).flatMap(toArrow);
+
+function colaArrows(analysis: MissionAnalysis): BurnArrow[] {
+  const { cola, mission } = analysis;
+  const starts = legStartsS(mission);
+  const planned = mission.legs.flatMap((leg, i) =>
+    leg.cola ? colaBurns(leg.cola, i, starts[i]) : [],
+  );
+  // The rejoin burn of a suggestion is on a path that is not drawn yet.
+  const suggested = (cola.status === 'ok' ? cola.value.assessment.suggestions : [])
+    .flatMap((s) => colaBurns(s.cola, s.leg_index, starts[s.leg_index]))
+    .filter((burn) => burn.kind === 'cola');
+  return [
+    ...planned.flatMap(toColaArrow(analysis, 'cola')),
+    ...suggested.flatMap(toColaArrow(analysis, 'suggested')),
+  ];
 }
 
 function pocaMarkers({ approaches, mission }: MissionAnalysis): PocaMarker[] {

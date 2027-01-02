@@ -9,7 +9,7 @@
 //! The position error is at most `(w h)^4 / 384` of the orbit radius for
 //! samples `h` seconds apart on an orbit with the angular rate `w` (de Boor, *A
 //! Practical Guide to Splines*, Ch. IV). With the sampling of
-//! [`sample_plan`](super::sample_plan), `w h <= 0.1`, this is under 2 m in low
+//! [`LegSampling`](super::LegSampling), `w h <= 0.1`, this is under 2 m in low
 //! Earth orbit, which the spacecraft covers in 0.3 ms.
 
 use hifitime::Duration;

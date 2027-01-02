@@ -7,7 +7,7 @@ import { useUI } from '@/stores/ui';
 import { formatDvKmS } from '@/utils/format';
 
 import { PLAN_COLORS } from './constants';
-import type { MissionMarkers } from './markers';
+import type { BurnArrow, MissionMarkers } from './markers';
 
 type Entry = { label: string; swatch: ReactNode };
 
@@ -28,7 +28,7 @@ export default function SceneLegend({ markers }: { markers: MissionMarkers }) {
   const hasCovariance = useAnalysis((s) => s.analysis?.uncertainty.status === 'ok');
   if (markers.stops.length === 0) return null;
 
-  const hasBurn = (kind: 'planned' | 'cola') => markers.burns.some((b) => b.kind === kind);
+  const hasBurn = (kind: BurnArrow['kind']) => markers.burns.some((b) => b.kind === kind);
   const entries: readonly (Entry & { drawn: boolean })[] = [
     { drawn: true, label: 'Planned', swatch: <Stroke color={PLAN_COLORS.path} /> },
     {
@@ -54,8 +54,13 @@ export default function SceneLegend({ markers }: { markers: MissionMarkers }) {
     },
     {
       drawn: hasBurn('cola'),
-      label: 'COLA burn, advisory',
+      label: 'COLA and rejoin burns',
       swatch: <Arrow color={PLAN_COLORS.cola} />,
+    },
+    {
+      drawn: hasBurn('suggested'),
+      label: 'COLA burn, suggested',
+      swatch: <Arrow color={PLAN_COLORS.colaSuggested} />,
     },
     {
       drawn: shown.covariance && hasCovariance,

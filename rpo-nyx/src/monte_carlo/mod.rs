@@ -240,6 +240,7 @@ mod tests {
             position_ric_km: Vector3::new(0.0, 5.0, 0.0),
             velocity_ric_km_s: Some(Vector3::zeros()),
             tof_s: Some(period),
+            cola: None,
         };
 
         let departure = DepartureState {
@@ -579,6 +580,7 @@ mod tests {
             position_ric_km: Vector3::new(0.0, SAFE_HOLD_DISTANCE_KM, 0.0),
             velocity_ric_km_s: Some(Vector3::zeros()),
             tof_s: Some(iss_like_elements().period().unwrap()),
+            cola: None,
         };
         let deputy = ric_to_eci_state(
             &chief,
@@ -638,6 +640,7 @@ mod tests {
             position_ric_km: Vector3::new(0.0, UNSAFE_WAYPOINT_DISTANCE_KM, 0.0),
             velocity_ric_km_s: Some(Vector3::zeros()),
             tof_s: Some(period),
+            cola: None,
         };
 
         let departure = DepartureState {
@@ -869,6 +872,7 @@ mod tests {
             position_ric_km: Vector3::new(0.0, in_track_km, 0.0),
             velocity_ric_km_s: Some(Vector3::zeros()),
             tof_s: Some(0.7 * departure.chief.period().unwrap()),
+            cola: None,
         };
         let waypoints: Vec<Waypoint> = in_track_km.iter().map(waypoint).collect();
         let mission =

@@ -219,7 +219,7 @@ pub fn determine_verdict(
         let cola_missed = report
             .cola_effectiveness
             .iter()
-            .any(|eff| eff.threshold_met == Some(false));
+            .any(|eff| eff.shortfall_km() > 0.0);
         if tight_margin || cola_missed {
             verdict.qualifier = VerdictQualifier::AtMargin;
         }
@@ -1013,9 +1013,6 @@ mod tests {
                 poca: None,
                 free_drift_poca: None,
                 cola: None,
-                secondary_conjunctions: None,
-                cola_skipped: None,
-                cola_unverified: None,
                 failures: Vec::new(),
             },
             formation_design: Some(formation_design),

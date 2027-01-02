@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import { devtools, subscribeWithSelector } from 'zustand/middleware';
 import { shallow } from 'zustand/shallow';
 
-import { flatMap, map, match, type Result, unwrapOr } from '@railway-ts/pipelines/result';
+import { map, match, type Result, unwrapOr } from '@railway-ts/pipelines/result';
 
 import type {
   ColaAssessment,
@@ -17,6 +17,7 @@ import type {
 
 import {
   type CheckFailure,
+  colaAssessment,
   freeDrift,
   type FreeDriftLeg,
   type LegApproach,
@@ -31,11 +32,9 @@ import type { MissionPlan } from '@/domain/missionPlan';
 import {
   type AnalysisSettings,
   resolveSettings,
-  toColaConfig,
   toManeuverUncertainty,
   toNavigationAccuracy,
 } from '@/features/analysis/analysisSettings';
-import { assessAvoidance } from '@/wasm/cola';
 import { getEngineConstants } from '@/wasm/constants';
 import { computeMissionCovariance } from '@/wasm/covariance';
 import { computeMissionEclipse } from '@/wasm/eclipse';
@@ -55,10 +54,7 @@ export type MissionAnalysis = {
   keepOutKm: number;
   approaches: Computed<(LegApproach | null)[]>;
   freeDrift: Computed<FreeDriftLeg[]>;
-  avoidance: Computed<{
-    assessment: ColaAssessment;
-    config: ColaConfig;
-  }>;
+  cola: Computed<{ assessment: ColaAssessment; config: ColaConfig }>;
   uncertainty: Computed<{ report: MissionCovarianceReport; summary: UncertaintySummary }>;
   eclipse: Computed<{ summary: EclipseSummary; bands: ShadowBands }>;
   /// `null` when no formation safety requirements are set.
@@ -106,22 +102,15 @@ function deriveAnalysis(
   const { mission, propagator, chief } = slot;
   const settings = resolveSettings(overrides, getEngineConstants());
   const keepOutKm = slot.config.safety?.min_distance_3d_km ?? 0;
-  const config = toColaConfig(settings, keepOutKm);
-  const poca = plannedApproaches(safety);
-  const approaches = map(poca, (planned) => legApproaches(mission, planned));
+  const approaches = map(plannedApproaches(safety), (planned) => legApproaches(mission, planned));
 
   return {
     mission,
     keepOutKm,
     approaches: toComputed(approaches),
     freeDrift: toComputed(freeDrift(mission, safety)),
-    avoidance: toComputed(
-      flatMap(poca, (planned) =>
-        map(assessAvoidance({ mission, poca: planned, propagator, config }), (assessment) => ({
-          assessment,
-          config,
-        })),
-      ),
+    cola: toComputed(
+      map(colaAssessment(safety), (assessment) => ({ assessment, config: slot.cola })),
     ),
     uncertainty: toComputed(
       map(

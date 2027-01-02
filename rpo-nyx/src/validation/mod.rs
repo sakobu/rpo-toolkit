@@ -10,7 +10,6 @@ mod transfer;
 
 pub use errors::ValidationError;
 pub use trajectory::{
-    validate_mission_nyx, ColaBurn, ColaValidationInput, ValidationConfig, ValidationPipelineCtx,
+    validate_mission_nyx, ValidationConfig, ValidationPipelineCtx,
 };
 pub use transfer::TransferLeg;
-pub(crate) use trajectory::convert_cola_to_burns;

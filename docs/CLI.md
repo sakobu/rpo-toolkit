@@ -33,14 +33,17 @@ End-to-end analytical mission: classification, Lambert transfer corrected for J2
 | `-i, --input`             | path | required | JSON input file (PipelineInput)                                          |
 | `--json`                  | bool | false    | Output JSON instead of markdown summary                                  |
 | `-o, --output`            | path | none     | Write output to file instead of stdout                                   |
-| `--cola-threshold`        | f64  | none     | Target miss distance for collision avoidance (km). Enables COLA          |
-| `--cola-budget`           | f64  | 0.01     | Maximum Δv budget for COLA (km/s). Requires `--cola-threshold`           |
+| `--cola-threshold`        | f64  | none     | Closest approach a COLA has to keep (km)                                 |
+| `--cola-budget`           | f64  | 0.01     | Maximum Δv budget for COLA (km/s). Requires `--cola-threshold`      |
+| `--apply-cola`            | flag | off      | Put a COLA into the plan on every leg that passes too close             |
 | `--auto-enrich`           | bool | false    | Enable formation design enrichment with 0.1 km separation threshold      |
 | `--auto-enrich-threshold` | f64  | none     | Custom min separation (km) for formation design. Implies `--auto-enrich` |
 
 Free-drift (abort-case) analysis and the closest approaches of every leg, its start and end included, are included automatically when `config.safety` is present in the input. If one of these checks cannot be completed, the plan is still reported, the verdict is `CAUTION`, and a "Safety Checks Not Completed" section gives the leg and the reason. The JSON output lists them under `safety.failures`.
 
-**COLA auto-compute:** When `config.safety` is present and any POCA violates `min_distance_3d_km`, collision avoidance maneuvers are automatically computed using the safety threshold as the target distance and a default budget of 10 m/s. The `--cola-threshold` and `--cola-budget` flags override this auto-derived config. Post-avoidance multi-leg verification detects secondary conjunctions (where an avoidance maneuver on one leg creates a new violation on a downstream leg). Legs where COLA fails (budget exceeded, degenerate geometry) are reported as skipped. A burn whose later legs could not all be checked is listed under "COLA Burns Not Fully Checked" with the reason.
+**COLA:** When `config.safety` is present and a leg passes inside `min_distance_3d_km`, the report suggests a collision avoidance with that distance as the target and a budget of 10 m/s. The `cola` block of the input and `--cola-threshold` / `--cola-budget` override both. A COLA is two burns on the same leg: one that opens up the closest approach, and a rejoin burn that leads back to the waypoint on time, so the later legs stay as planned. It is chosen so that the deputy also stays outside the target until the arrival time if the rejoin burn never fires. The budget covers all the Δv the COLA adds to the plan. Legs that cannot be cleared are listed with the reason.
+
+A suggestion is not part of the plan. `--apply-cola`, or `cola` on a waypoint in the input, puts it there: the Δv, schedule, closest approaches, free drift, covariance and eclipse results then include both burns, and `validate` and `mc` fly them. The COLA is solved again on every run, and nothing is flown on a leg that is clear. With `cola` set on a leg that cannot be cleared, planning fails.
 
 **Formation design:** When `--auto-enrich` is set, the pipeline replaces the perch by one that keeps the separation for a day without burns (see [formation-design.md](formation-design.md)) before waypoint targeting. The design uses the propagator of the plan, with the measured drag when `--auto-drag` is set. `safety_requirements.coast_s` in the input sets another duration. Per-waypoint safe arrivals and per-leg transit e/i separation profiles are computed and displayed alongside the standard mission output.
 
@@ -63,8 +66,9 @@ Mission planning + nyx high-fidelity validation. Compares analytical trajectorie
 | `-o, --output`            | path | none     | Write output to file instead of stdout                                   |
 | `--samples-per-leg`       | u32  | 50       | Comparison points per leg; closest distances are refined between them    |
 | `--auto-drag`             | bool | false    | Auto-derive differential drag rates from spacecraft properties via nyx   |
-| `--cola-threshold`        | f64  | none     | Target miss distance for collision avoidance (km). Enables COLA          |
-| `--cola-budget`           | f64  | 0.01     | Maximum Δv budget for COLA (km/s). Requires `--cola-threshold`           |
+| `--cola-threshold`        | f64  | none     | Closest approach a COLA has to keep (km)                                 |
+| `--cola-budget`           | f64  | 0.01     | Maximum Δv budget for COLA (km/s). Requires `--cola-threshold`      |
+| `--apply-cola`            | flag | off      | Put a COLA into the plan on every leg that passes too close             |
 | `--auto-enrich`           | bool | false    | Enable formation design enrichment with 0.1 km separation threshold      |
 | `--auto-enrich-threshold` | f64  | none     | Custom min separation (km) for formation design. Implies `--auto-enrich` |
 
@@ -79,7 +83,7 @@ cargo run -p rpo-cli -- validate -i examples/validate.json --auto-enrich
 
 Full-physics Monte Carlo ensemble analysis. Requires `monte_carlo` config in the input JSON. Uses rayon for parallel sample execution.
 
-`monte_carlo.mode` is `open_loop` (flies the nominal burns without corrections) or `closed_loop` (re-plans at the start and at every waypoint, from the true relative state plus a new navigation error). Dispersions that the file leaves out come from `navigation_accuracy`, which sets both the start error and the error of each navigation fix, and from `maneuver_uncertainty`. The report lists the errors it assumed. [API.md](API.md#run_mc) lists the assumptions of the closed loop.
+`monte_carlo.mode` is `open_loop` (flies the nominal burns without corrections) or `closed_loop` (re-plans at the start, at every waypoint and before the rejoin burn of a COLA, from the true relative state plus a new navigation error). Dispersions that the file leaves out come from `navigation_accuracy`, which sets both the start error and the error of each navigation fix, and from `maneuver_uncertainty`. The report lists the errors it assumed. [API.md](API.md#run_mc) lists the assumptions of the closed loop.
 
 | Flag                      | Type | Default  | Description                                                              |
 | ------------------------- | ---- | -------- | ------------------------------------------------------------------------ |
@@ -87,8 +91,9 @@ Full-physics Monte Carlo ensemble analysis. Requires `monte_carlo` config in the
 | `--json`                  | bool | false    | Output JSON instead of markdown summary                                  |
 | `-o, --output`            | path | none     | Write output to file instead of stdout                                   |
 | `--auto-drag`             | bool | false    | Auto-derive differential drag rates before MC                            |
-| `--cola-threshold`        | f64  | none     | Target miss distance for collision avoidance (km). Enables COLA          |
-| `--cola-budget`           | f64  | 0.01     | Maximum Δv budget for COLA (km/s). Requires `--cola-threshold`           |
+| `--cola-threshold`        | f64  | none     | Closest approach a COLA has to keep (km)                                 |
+| `--cola-budget`           | f64  | 0.01     | Maximum Δv budget for COLA (km/s). Requires `--cola-threshold`      |
+| `--apply-cola`            | flag | off      | Put a COLA into the plan on every leg that passes too close             |
 | `--auto-enrich`           | bool | false    | Enable formation design enrichment with 0.1 km separation threshold      |
 | `--auto-enrich-threshold` | f64  | none     | Custom min separation (km) for formation design. Implies `--auto-enrich` |
 

@@ -339,7 +339,7 @@ pub fn solve_leg(
 /// a full `ManeuverLeg`. Skips `build_leg` entirely — no trajectory,
 /// epoch arithmetic, or ROE post-processing.
 ///
-/// Used internally by [`optimize_tof`] where only `total_dv` is needed.
+/// Used by [`optimize_tof`], where only `total_dv` is needed.
 fn solve_leg_cost_only(
     departure: &DepartureState,
     target_position: &Vector3<f64>,
@@ -348,11 +348,35 @@ fn solve_leg_cost_only(
     config: &TargetingConfig,
     propagator: &PropagationModel,
 ) -> Result<f64, MissionError> {
+    let burns =
+        solve_leg_burns(departure, target_position, target_velocity, tof_s, config, propagator)?;
+    Ok(burns.departure_dv_ric_km_s.norm() + burns.arrival_dv_ric_km_s.norm())
+}
+
+/// The two burns of a transfer, without the rest of a [`ManeuverLeg`].
+pub(super) struct LegBurns {
+    /// Burn at the start (km/s, RIC).
+    pub(super) departure_dv_ric_km_s: Vector3<f64>,
+    /// Burn at the waypoint (km/s, RIC).
+    pub(super) arrival_dv_ric_km_s: Vector3<f64>,
+}
+
+/// Burns-only variant of [`solve_leg`], for searches that weigh many transfers.
+pub(super) fn solve_leg_burns(
+    departure: &DepartureState,
+    target_position: &Vector3<f64>,
+    target_velocity: &Vector3<f64>,
+    tof_s: f64,
+    config: &TargetingConfig,
+    propagator: &PropagationModel,
+) -> Result<LegBurns, MissionError> {
     let solution = newton_raphson_solve(
         departure, target_position, target_velocity, tof_s, config, propagator,
     )?;
-    let dv2 = solution.target_velocity - solution.arrival.ric.velocity_ric_km_s;
-    Ok(solution.dv1.norm() + dv2.norm())
+    Ok(LegBurns {
+        departure_dv_ric_km_s: solution.dv1,
+        arrival_dv_ric_km_s: solution.target_velocity - solution.arrival.ric.velocity_ric_km_s,
+    })
 }
 
 /// Build a [`ManeuverLeg`] from converged solver results.
@@ -404,6 +428,7 @@ fn build_leg(
         target_velocity_ric_km_s: solution.target_velocity,
         iterations: solution.iterations,
         position_error_km: solution.position_error_km,
+        cola: None,
     })
 }
 

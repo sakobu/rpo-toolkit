@@ -14,7 +14,7 @@ export const MC_MODE_LABELS: Record<MonteCarloMode, string> = {
 
 export const MC_MODE_NOTES: Record<MonteCarloMode, string> = {
   closed_loop:
-    'Re-plans at the start and at every waypoint with the plan’s model, from the true relative state plus a new navigation error. No corrections between waypoints.',
+    'Re-plans at the start, at every waypoint and before the rejoin burn of a COLA with the plan’s model, from the true relative state plus a new navigation error. No other corrections.',
   open_loop:
     'Flies the nominal burns with no corrections. The navigation error only offsets the start state.',
 };

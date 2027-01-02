@@ -5,6 +5,7 @@ use wasm_bindgen::prelude::*;
 use rpo_core::mission::avoidance::ColaConfig;
 use rpo_core::mission::closest_approach::ClosestApproach;
 use rpo_core::mission::cola_assessment::ColaAssessment;
+use rpo_core::mission::config::{MissionConfig, TargetingConfig};
 use rpo_core::mission::types::WaypointMission;
 use rpo_core::mission::AvoidanceManeuver;
 use rpo_core::pipeline::types::{PropagatorChoice, SafetyAnalysis};
@@ -22,52 +23,49 @@ use crate::error::{parse_epoch, WasmError};
 /// # Arguments
 ///
 /// * `mission` — Planned waypoint mission with per-leg maneuver data.
-/// * `safety` — Safety thresholds for POCA alert detection. `None` skips
-///   the whole analysis, and every field of the result is absent or empty.
-/// * `cola` — COLA avoidance configuration. `None` derives it from `safety`:
-///   `min_distance_3d_km` as the target and the default delta-v budget.
+/// * `config` — Configuration the mission was planned with. Without `safety`
+///   the free-drift and closest-approach checks are skipped.
+/// * `cola` — COLA target and budget. `None` derives them from `config.safety`:
+///   `min_distance_3d_km` as the target and the default delta-v budget. Without
+///   either there is no COLA assessment.
 /// * `propagator` — Propagation model choice (J2 or J2+drag).
 #[must_use]
 #[wasm_bindgen]
 pub fn compute_safety_analysis(
     mission: WaypointMission,
-    safety: Option<rpo_core::mission::config::SafetyConfig>,
+    config: MissionConfig,
     cola: Option<ColaConfig>,
     propagator: PropagatorChoice,
 ) -> SafetyAnalysis {
     let model = to_propagation_model(&propagator);
-    rpo_core::pipeline::compute_safety_analysis(&mission, safety.as_ref(), cola.as_ref(), &model)
+    rpo_core::pipeline::compute_safety_analysis(&mission, &config, cola.as_ref(), &model)
 }
 
-/// Assess COLA threat level from pre-computed POCA data.
+/// Find the legs that pass too close, and the COLA that would clear each.
+///
+/// To accept a suggestion, set `cola` to its `config` on the waypoint of the leg
+/// and plan again: the plan then flies exactly the suggested burns.
 ///
 /// # Arguments
 ///
-/// * `poca` — `Vec<Vec<ClosestApproach>>` as `JsValue` (outer = legs, inner = POCAs).
-///   Uses serde-wasm-bindgen because tsify cannot generate `FromWasmAbi` for nested `Vec<Vec<T>>`.
-///
-/// # Errors
-///
-/// Returns [`WasmError`] if deserialization of POCA data fails.
+/// * `mission` — Planned waypoint mission.
+/// * `config` — Target distance and delta-v budget.
+/// * `targeting` — Solver settings the mission was planned with.
+/// * `propagator` — Propagation model the mission was planned with.
+#[must_use]
 #[wasm_bindgen]
 pub fn assess_cola(
     mission: WaypointMission,
-    poca: JsValue,
-    propagator: PropagatorChoice,
     config: ColaConfig,
-) -> Result<ColaAssessment, WasmError> {
-    let poca_data: Vec<Vec<ClosestApproach>> =
-        crate::error::deserialize_js(poca, "poca")?;
+    targeting: TargetingConfig,
+    propagator: PropagatorChoice,
+) -> ColaAssessment {
     let model = to_propagation_model(&propagator);
-    Ok(rpo_core::mission::cola_assessment::assess_cola(
-        &mission,
-        &poca_data,
-        &model,
-        &config,
-    ))
+    rpo_core::mission::cola_assessment::assess_cola(&mission, &config, &targeting, &model)
 }
 
-/// Compute a single avoidance maneuver for a POCA violation.
+/// Compute a single avoidance maneuver for a POCA violation, without the burn
+/// that returns to the plan. [`assess_cola`] has both.
 ///
 /// # Arguments
 ///

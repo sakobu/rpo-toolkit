@@ -5,6 +5,7 @@ import { shallow } from 'zustand/shallow';
 import { match } from '@railway-ts/pipelines/result';
 
 import type {
+  ColaConfig,
   DragConfig,
   MissionConfig,
   MissionPhase,
@@ -28,6 +29,11 @@ import {
   startFromProximity,
   startFromTransfer,
 } from '@/domain/missionPlan';
+import {
+  type ColaSettings,
+  DEFAULT_COLA_SETTINGS,
+  toColaConfig,
+} from '@/features/cola/colaSettings';
 import {
   type AlignmentValue,
   DEFAULT_HOLD_S,
@@ -126,7 +132,8 @@ type WaypointSlice = {
   /// The waypoint shown with its inputs. The others are listed as one line each.
   selectedWaypointId: number | null;
   safetyConfig: SafetyConfig;
-  // Derived from the waypoints, thresholds, dynamics and mission start by the
+  colaSettings: ColaSettings;
+  // Derived from the waypoints, thresholds, COLA settings, dynamics and mission start by the
   // subscription at the bottom of this file. Never set directly.
   missionPlan: MissionPlan;
   addWaypoint: (positionRicKm: WaypointDraft['position_ric_km']) => void;
@@ -135,6 +142,7 @@ type WaypointSlice = {
   removeWaypoint: (id: number) => void;
   clearWaypoints: () => void;
   setSafetyConfig: (patch: Partial<SafetyConfig>) => void;
+  setColaSettings: (patch: Partial<ColaSettings>) => void;
 };
 
 export type PlannerState = MissionSlice & PhaseSlice & WaypointSlice;
@@ -166,6 +174,17 @@ const INITIAL_PROXIMITY: Record<PhaseKey, PhaseRecord> = {
 export function selectProximityConfig(raw: ProximityConfig | null): ProximityConfig {
   return raw ?? { roe_threshold: getEngineConstants().roe_threshold_default };
 }
+
+/// What every COLA of the plan has to achieve. Builds a new object, so compare it
+/// shallowly when used as a store selector. Needs WASM, like the one above.
+export const selectColaConfig = (
+  s: Pick<PlannerState, 'colaSettings' | 'safetyConfig'>,
+): ColaConfig =>
+  toColaConfig(
+    s.colaSettings,
+    s.safetyConfig.min_distance_3d_km,
+    getEngineConstants().cola_budget_default_km_s,
+  );
 
 /// True when the plan is flying the safety-enriched perch, not merely when that
 /// view is selected.
@@ -415,6 +434,7 @@ const createWaypointSlice: StateCreator<
   waypoints: [],
   selectedWaypointId: null,
   safetyConfig: DEFAULT_SAFETY_CONFIG,
+  colaSettings: DEFAULT_COLA_SETTINGS,
   missionPlan: IDLE_PLAN,
   addWaypoint: (positionRicKm) =>
     set(
@@ -426,6 +446,7 @@ const createWaypointSlice: StateCreator<
           arrival: 'transit',
           tof_s: null,
           alternative_dismissed: false,
+          cola: false,
         };
         return { waypoints: [...s.waypoints, added], selectedWaypointId: id };
       },
@@ -466,6 +487,14 @@ const createWaypointSlice: StateCreator<
       false,
       'setSafetyConfig',
     );
+  },
+  setColaSettings: (patch) => {
+    const { colaSettings: previous, phases, editPhase } = get();
+    const colaSettings = { ...previous, ...patch };
+    if (shallow(previous, colaSettings)) return;
+    // Every COLA in the plan is solved for these, so it has to be looked at again.
+    if (phases.px.state === 'done') editPhase('px');
+    set({ colaSettings }, false, 'setColaSettings');
   },
 });
 
@@ -568,12 +597,14 @@ function deriveMissionPlan(s: PlannerState): MissionPlan {
   if (start === null) return IDLE_PLAN;
 
   const config: MissionConfig = { safety: s.safetyConfig };
+  const cola = selectColaConfig(s);
   const propagator = toPropagator(selectActiveDragRates(s));
   return match(
     planMission({
       departure: start.departure,
-      waypoints: s.waypoints.map(toWaypointInput),
+      waypoints: s.waypoints.map((waypoint) => toWaypointInput(waypoint, cola)),
       config,
+      cola,
       propagator,
     }),
     {
@@ -582,6 +613,7 @@ function deriveMissionPlan(s: PlannerState): MissionPlan {
         slot: {
           mission,
           config,
+          cola,
           propagator,
           chief: start.chief,
           deputy: start.deputy,
@@ -599,6 +631,7 @@ usePlanner.subscribe(
     [
       s.waypoints,
       s.safetyConfig,
+      s.colaSettings,
       selectTransfer(s),
       s.classification,
       s.phases.xfr.state,

@@ -14,7 +14,7 @@
 //! | RIC positions (< 1 km) | 1 dp      | `[-69.9, …] m`|
 //! | RIC positions (≥ 1 km) | 4 dp      | `[1.58, …] km`|
 
-use rpo_core::mission::AvoidanceManeuver;
+use rpo_core::mission::ManeuverLeg;
 
 use super::thresholds::velocity::{DOMINANT_COMPONENT_FRACTION, ZERO_MAGNITUDE_KM_S};
 
@@ -271,14 +271,13 @@ pub fn fmt_velocity_target(v: &nalgebra::Vector3<f64>) -> String {
 
 // ── COLA helpers ────────────────────────────────────────────────────────
 
-/// Compute total COLA Δv and burn count from avoidance maneuvers, or `None`
-/// when there are none.
+/// Delta-v that the COLAs of a plan add (km/s) and the number of legs that fly
+/// one, or `None` if no leg does. The plan's totals already contain it.
 #[must_use]
-pub fn cola_dv_summary(cola: Option<&[AvoidanceManeuver]>) -> Option<(f64, usize)> {
-    cola.filter(|maneuvers| !maneuvers.is_empty()).map(|maneuvers| {
-        let total: f64 = maneuvers.iter().map(|m| m.fuel_cost_km_s).sum();
-        (total, maneuvers.len())
-    })
+pub fn cola_dv_summary(legs: &[ManeuverLeg]) -> Option<(f64, usize)> {
+    let extra_dv_km_s: Vec<f64> =
+        legs.iter().filter_map(|leg| leg.cola).map(|cola| cola.extra_dv_km_s).collect();
+    (!extra_dv_km_s.is_empty()).then(|| (extra_dv_km_s.iter().sum(), extra_dv_km_s.len()))
 }
 
 /// Join a list of pre-formatted items with Oxford-comma style:

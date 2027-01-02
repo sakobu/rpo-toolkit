@@ -205,16 +205,6 @@ pub mod safety {
     /// Empirical; re-tune if a real case surfaces a phase just
     /// outside this window.
     pub const ANTIPARALLEL_TOLERANCE_DEG: f64 = 30.0;
-
-    /// Tolerance (metres) for treating numerical pre-COLA and post-COLA
-    /// min 3D distances as equal in the Safety Comparison footnote.
-    /// Below this level the two values are within float-format and
-    /// integer-metre rounding noise, and the "pre and post are
-    /// identical because the primary POCA fires before the COLA burn"
-    /// footnote fires. Chosen at 5 cm so single-cm render rounding
-    /// does not suppress the footnote and integer-metre display does
-    /// not spuriously trigger it.
-    pub const POCA_PRE_POST_EQUAL_TOL_M: f64 = 0.05;
 }
 
 /// Covariance-section display and interpretation thresholds.

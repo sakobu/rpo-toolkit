@@ -13,23 +13,22 @@
 
 use std::fmt::Write;
 
-use rpo_core::mission::MonteCarloReport;
-use rpo_core::pipeline::{PipelineInput, PipelineOutput};
+use rpo_core::mission::{MonteCarloReport, ValidationReport};
+use rpo_core::pipeline::PipelineOutput;
 
-use crate::output::fmt::KM_TO_M;
-use crate::output::insights::{Insight, Severity};
+use crate::output::insights::Insight;
 use crate::output::thresholds::rate as rate_thresh;
+
+use super::safety::format_leg_list;
 
 /// Write the Recommendations section for a mission report.
 ///
 /// # Arguments
 /// - `out` — output buffer; the section markdown is appended.
 /// - `output` — pipeline output used for COLA / eclipse detection.
-/// - `input` — pipeline input (read for `input.base.cola` target).
 pub(crate) fn write_mission_recommendations(
     out: &mut String,
     output: &PipelineOutput,
-    input: &PipelineInput,
 ) {
     let mut items: Vec<String> = Vec::new();
 
@@ -38,16 +37,19 @@ pub(crate) fn write_mission_recommendations(
             .to_string(),
     );
 
-    // Check for COLA application → follow-up advice
-    if let (Some(cola), Some(cola_config)) = (&output.safety.cola, &input.base.cola) {
-        let target_m = cola_config.target_distance_km * KM_TO_M;
-        let any_miss = cola
-            .iter()
-            .any(|m| m.post_avoidance_poca_km < cola_config.target_distance_km);
-        if any_miss {
+    if let Some(cola) = &output.safety.cola {
+        if !cola.suggestions.is_empty() {
+            let legs = leg_numbers(cola.suggestions.iter().map(|s| s.leg_index));
             items.push(format!(
-                "COLA analytical solver did not reach the {target_m:.0} m target \
-                 \u{2014} redesign waypoint offsets or raise COLA budget, then re-run `mission`.",
+                "Accept the COLA on {legs} with `--apply-cola` or with `cola` on the waypoint, \
+                 or change the flight time or waypoint, then re-run `mission`.",
+            ));
+        }
+        if !cola.skipped.is_empty() {
+            let legs = leg_numbers(cola.skipped.iter().map(|s| s.leg_index));
+            items.push(format!(
+                "No COLA was found for a pass on {legs}: change the flight time or waypoint, or \
+                 raise the COLA budget, then re-run `mission`.",
             ));
         }
     }
@@ -73,25 +75,19 @@ pub(crate) fn write_mission_recommendations(
 ///
 /// # Arguments
 /// - `out` — output buffer; the section markdown is appended.
-/// - `output` — pipeline output used for COLA / eclipse detection.
-/// - `insights` — the full insight list; text-matched to drive optional items.
+/// - `output` — pipeline output used for eclipse detection.
+/// - `report` — how the COLAs of the plan flew.
 pub(crate) fn write_validate_recommendations(
     out: &mut String,
     output: &PipelineOutput,
-    insights: &[Insight],
+    report: &ValidationReport,
 ) {
     let mut items: Vec<String> = Vec::new();
 
-    // COLA effectiveness — if any insight mentions a COLA threshold miss, add remedy
-    let cola_missed = insights.iter().any(|i| {
-        matches!(i.severity, Severity::Critical)
-            && i.message.contains("COLA burn")
-            && i.message.contains("did not achieve target")
-    });
-    if cola_missed {
+    if report.cola_effectiveness.iter().any(|eff| eff.shortfall_km() > 0.0) {
         items.push(
-            "COLA burn did not achieve target separation under full physics \
-             \u{2014} consider increasing waypoint offsets or raising the COLA target."
+            "A COLA falls short of its target in full physics: raise the COLA target distance \
+             by the shortfall and plan again."
                 .to_string(),
         );
     }
@@ -107,8 +103,7 @@ pub(crate) fn write_validate_recommendations(
         && !eclipse.summary.intervals.is_empty()
     {
         items.push(
-            "Re-verify burn-in-shadow overlaps against the post-COLA schedule \
-             under Eclipse.".to_string(),
+            "Re-verify the burn-in-shadow overlaps under Eclipse.".to_string(),
         );
     }
 
@@ -165,6 +160,13 @@ pub(crate) fn write_mc_recommendations(
     );
 
     emit_recommendations(out, &items);
+}
+
+/// Name the legs with these indices, each once.
+fn leg_numbers(leg_indices: impl Iterator<Item = usize>) -> String {
+    let mut legs: Vec<usize> = leg_indices.map(|index| index + 1).collect();
+    legs.dedup();
+    format_leg_list(&legs)
 }
 
 /// Emit the Recommendations block header and numbered list.

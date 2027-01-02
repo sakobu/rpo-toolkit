@@ -3,10 +3,9 @@
 use rpo_core::mission::assess_safety;
 use rpo_core::pipeline::{PipelineInput, PipelineOutput};
 
-use crate::output::insights;
 use crate::output::verdict::{determine_verdict, SafetyTier};
 
-use super::helpers::{emit_alert_box, ReportContext};
+use super::helpers::ReportContext;
 use super::sections::{
     cola, configuration, eclipse, formation::write_formation_design_md, free_drift,
     recommendations, safety, schedule, summary, transfer, waypoints,
@@ -28,16 +27,6 @@ pub fn mission_to_markdown(
     let vr = determine_verdict(output, &sc, None);
     summary::write_summary_block_mission(&mut out, &vr, output, &sc, None);
 
-    // Alert box: surface COLA analytical miss warnings early
-    let cola_target_km = input.base.cola.as_ref().map(|c| c.target_distance_km);
-    let alert_insights: Vec<insights::Insight> = if let (Some(cola), Some(target_km)) =
-        (&output.safety.cola, cola_target_km)
-    {
-        insights::cola_analytical_miss_insights(cola, target_km)
-    } else {
-        Vec::new()
-    };
-    let _ = emit_alert_box(&mut out, alert_insights);
     safety::write_failed_checks_section(&mut out, &output.safety.failures);
 
     let prop_label = configuration::propagator_label(input, output, auto_drag);
@@ -47,7 +36,7 @@ pub fn mission_to_markdown(
 
     waypoints::write_waypoint_section(&mut out, output, input);
 
-    schedule::write_maneuver_schedule(&mut out, output);
+    schedule::write_maneuver_schedule(&mut out, output, schedule::ScheduleVariant::Mission);
 
     if let Some(ref safety_metrics) = output.mission.safety {
         let assessment = assess_safety(safety_metrics, &sc);
@@ -88,17 +77,18 @@ pub fn mission_to_markdown(
         );
     }
 
-    cola::write_cola_sections(&mut out, output, input, ReportContext::Mission);
+    cola::write_cola_sections(&mut out, output, ReportContext::Mission);
 
     eclipse::write_eclipse_section(&mut out, output);
 
-    recommendations::write_mission_recommendations(&mut out, output, input);
+    recommendations::write_mission_recommendations(&mut out, output);
 
     out
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::helpers::test_missions::keep_out;
     use super::*;
     use rpo_nyx::pipeline::execute_mission;
     use std::path::PathBuf;
@@ -194,20 +184,6 @@ mod tests {
 
         assert!(md.contains("## Safety Checks Not Completed"), "{md}");
         assert!(md.contains("| closest approach search | 2 | no closed orbit |"), "{md}");
-        assert!(md.contains("avoidance burns were not checked"), "{md}");
-    }
-
-    #[test]
-    fn mission_markdown_names_avoidance_burns_that_could_not_be_checked() {
-        let (input, mut output) = load_example_mission();
-        output.safety.cola_unverified = Some(vec![rpo_core::mission::UnverifiedBurn {
-            original_leg_index: 0,
-            first_unchecked_leg_index: 1,
-            error_message: "no closed orbit".into(),
-        }]);
-        let md = mission_to_markdown(&output, &input, false);
-        assert!(md.contains("## COLA Burns Not Fully Checked"), "{md}");
-        assert!(md.contains("| 1 | 2 | no closed orbit |"), "{md}");
     }
 
     #[test]
@@ -278,10 +254,10 @@ mod tests {
     fn mission_report_says_when_no_avoidance_burn_was_found() {
         let (input, output) = load_example_mission();
         let md = mission_to_markdown(&output, &input, false);
-        assert!(md.contains("No avoidance burn was found"), "got:\n{md}");
+        assert!(md.contains("### No COLA Found"), "got:\n{md}");
         assert!(md.contains("| 3 | no burn location comes up in time for the pass"), "got:\n{md}");
-        assert!(!md.contains("No POCA violations requiring avoidance"), "got:\n{md}");
-        assert!(!md.contains("(0 burns)"), "got:\n{md}");
+        assert!(md.contains("No COLA was found for a pass on leg 3"), "got:\n{md}");
+        assert!(!md.contains("### In the Plan"), "got:\n{md}");
     }
 
     #[test]
@@ -314,34 +290,27 @@ mod tests {
     }
 
     #[test]
-    fn mission_report_cola_callout_quotes_per_leg_values_without_leg_hedge() {
-        // A burn that falls short of the 300 m target must fire the callout.
-        let (input, mut output) = load_example_mission();
-        output.safety.cola = Some(vec![rpo_core::mission::AvoidanceManeuver {
-            epoch: hifitime::Epoch::from_gregorian_utc_at_midnight(2024, 1, 1),
-            dv_ric_km_s: nalgebra::Vector3::new(0.0, 0.0001, 0.0),
-            maneuver_location_rad: 0.0,
-            post_avoidance_poca_km: 0.28,
-            fuel_cost_km_s: 0.0001,
-            correction_type: rpo_core::mission::CorrectionType::InPlane,
-            leg_index: 2,
-        }]);
+    fn mission_report_suggests_a_cola_without_counting_it() {
+        let (input, output) = keep_out(false);
         let md = mission_to_markdown(&output, &input, false);
-        assert!(
-            md.contains("Analytical COLA solver did not reach"),
-            "COLA callout must fire on the leg-3 miss; got:\n{md}"
-        );
-        assert!(
-            !md.contains("leg(s)"),
-            "codegen hedge 'leg(s)' must not appear; got:\n{md}"
-        );
-        assert!(
-            !md.contains("will compound this deficit"),
-            "legacy 'will compound' forecast must not appear; got:\n{md}"
-        );
-        assert!(
-            md.contains("run `validate` before relying on this burn"),
-            "callout must point the operator at `validate`; got:\n{md}"
-        );
+        assert!(md.contains("### Suggested, Not in the Plan"), "got:\n{md}");
+        assert!(md.contains("Accept the COLA on leg 2 with `--apply-cola`"), "got:\n{md}");
+        assert!(!md.contains("COLA (L2)"), "not a burn of the plan; got:\n{md}");
+        assert!(!md.contains("included in the totals"), "got:\n{md}");
+    }
+
+    #[test]
+    fn mission_report_lists_both_burns_of_an_accepted_cola() {
+        let (input, output) = keep_out(true);
+        let md = mission_to_markdown(&output, &input, false);
+        assert!(md.contains("### In the Plan"), "got:\n{md}");
+        assert!(md.contains("No leg passes inside the COLA target distance."), "got:\n{md}");
+        assert!(md.contains("COLA on 1 leg: +0.43 m/s, included in the totals"), "got:\n{md}");
+        // In the order they are flown.
+        let rows: Vec<usize> = ["| WP2 dep |", "| COLA (L2) |", "| Rejoin (L2) |", "| WP2 arr |"]
+            .iter()
+            .map(|row| md.find(row).unwrap_or_else(|| panic!("{row} missing:\n{md}")))
+            .collect();
+        assert!(rows.is_sorted(), "got:\n{md}");
     }
 }

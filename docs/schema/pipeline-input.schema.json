@@ -74,7 +74,7 @@
     },
     "cola": {
       "anyOf": [{ "$ref": "#/$defs/ColaConfig" }, { "type": "null" }],
-      "description": "Collision avoidance configuration. If omitted, COLA auto-computes when config.safety is present and a closest approach falls below min_distance_3d_km (using min_distance_3d_km as target, 10 m/s budget). Explicit config overrides auto-derived values."
+      "description": "Collision avoidance to suggest for legs that pass too close. Suggestions do not change the plan; set cola on a waypoint to fly one. If omitted, suggestions are made when config.safety is present and a closest approach falls below min_distance_3d_km (using min_distance_3d_km as target, 10 m/s budget). Explicit config overrides auto-derived values."
     },
     "safety_requirements": {
       "anyOf": [{ "$ref": "#/$defs/SafetyRequirements" }, { "type": "null" }],
@@ -137,6 +137,10 @@
         "label": {
           "type": ["string", "null"],
           "description": "Human-readable label for display (e.g., \"Approach to 2 km\")."
+        },
+        "cola": {
+          "anyOf": [{ "$ref": "#/$defs/ColaConfig" }, { "type": "null" }],
+          "description": "Collision avoidance to fly on the leg to this waypoint. If the leg passes inside target_distance_km, the plan gets a COLA burn that opens up the closest approach and a rejoin burn that leads back to this waypoint on time. Nothing is added if the leg is clear. Planning fails if the leg cannot be cleared within max_dv_km_s."
         }
       },
       "additionalProperties": false
@@ -468,17 +472,17 @@
     },
     "ColaConfig": {
       "type": "object",
-      "description": "Collision avoidance (COLA) maneuver design configuration. When the closest distance on a leg, its start and end included, falls below target_distance_km, the solver computes the minimum-fuel impulsive correction to push closest approach beyond the target.",
+      "description": "Collision avoidance (COLA) target and budget. When a leg passes inside target_distance_km, the solver finds a COLA burn that keeps the closest approach at the target and a rejoin burn that returns to the waypoint on time.",
       "required": ["target_distance_km", "max_dv_km_s"],
       "properties": {
         "target_distance_km": {
           "type": "number",
-          "description": "Target POCA distance after avoidance maneuver in km.",
+          "description": "Closest approach the COLA has to keep, in km.",
           "exclusiveMinimum": 0
         },
         "max_dv_km_s": {
           "type": "number",
-          "description": "Maximum available Δv budget for avoidance in km/s.",
+          "description": "Most Δv the COLA may add to the plan in km/s, rejoin burn included.",
           "exclusiveMinimum": 0
         }
       },

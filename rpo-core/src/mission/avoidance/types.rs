@@ -15,14 +15,29 @@ use crate::propagation::propagator::PropagationError;
 // Named tolerances
 // ---------------------------------------------------------------------------
 
-/// How far short of the target distance an avoidance burn may end (km).
-/// Scaling closes in on the target from below, so it needs some slack. 1 m is
-/// small next to any keep-out distance.
-pub(super) const COLA_NEWTON_TOL_KM: f64 = 0.001;
+/// How far below the target distance still counts as reached (km). 1 mm is how
+/// closely the targeting solver hits a waypoint
+/// ([`TargetingConfig::position_tol_km`](crate::mission::config::TargetingConfig)),
+/// so a waypoint exactly at the target distance is not a violation.
+pub(crate) const COLA_DISTANCE_TOL_KM: f64 = 1e-6;
+
+/// Shortest coast next to a COLA burn (s). Two impulsive burns at the same time
+/// are one burn. One second is 1e-3 rad of a low orbit, far too little to matter
+/// for where a burn acts.
+pub(super) const COLA_MIN_COAST_S: f64 = 1.0;
+
+/// Spacing of the rejoin times tried first, as an angle travelled by the chief
+/// (rad). The cost of a rejoin varies on the scale of an orbit, so about 60 tries
+/// per orbit find the valley it is lowest in.
+pub(super) const REJOIN_SCAN_ARC_RAD: f64 = 0.1;
+
+/// Step at which the search for the cheapest rejoin time stops (s). Against the
+/// scale of an orbit this is a relative error in time of about 1e-4.
+pub(super) const REJOIN_TIME_TOL_S: f64 = 0.5;
 
 /// Refinement scales toward this multiple of the target distance. Near the
-/// target the distance ratio is almost 1, and scaling by it alone runs out of
-/// iterations while a slightly larger burn would do.
+/// target the distance ratio is almost 1, and scaling by it alone closes in from
+/// below without getting there.
 pub(super) const COLA_AIM_FACTOR: f64 = 1.05;
 
 /// Maximum Newton iterations for distance-ratio refinement.
@@ -59,8 +74,16 @@ pub(super) const COLA_LOCATION_TOL_RAD: f64 = 1e-9;
 pub struct ColaConfig {
     /// Target POCA distance after avoidance (km).
     pub target_distance_km: f64,
-    /// Maximum available delta-v budget (km/s).
+    /// Most delta-v that a COLA may add to the plan (km/s), rejoin burn included.
     pub max_dv_km_s: f64,
+}
+
+impl ColaConfig {
+    /// Whether a distance is less than the COLA has to reach.
+    #[must_use]
+    pub fn is_too_close(&self, distance_km: f64) -> bool {
+        distance_km < self.target_distance_km - COLA_DISTANCE_TOL_KM
+    }
 }
 
 /// Classification of the avoidance correction type.
@@ -77,7 +100,7 @@ pub enum CorrectionType {
     Combined,
 }
 
-/// Avoidance maneuver result from COLA computation.
+/// A single burn that opens up a closest approach, without a return to the plan.
 #[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
 #[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -114,7 +137,11 @@ pub enum AvoidanceError {
         threshold_km: f64,
     },
     /// Required delta-v exceeds the available budget.
-    #[error("required Δv {required_km_s:.6e} km/s exceeds budget {budget_km_s:.6e} km/s")]
+    #[error(
+        "needs {:.3} m/s, more than the budget of {:.3} m/s",
+        required_km_s * 1000.0,
+        budget_km_s * 1000.0
+    )]
     ExceedsBudget {
         /// Required delta-v magnitude (km/s).
         required_km_s: f64,
@@ -146,6 +173,20 @@ pub enum AvoidanceError {
         /// Distance at the start of the leg (km).
         distance_km: f64,
     },
+    /// The leg ends at a waypoint inside the target distance. A COLA returns to
+    /// the waypoint, so only moving it helps.
+    #[error(
+        "the waypoint is {:.1} m from the chief, inside the target distance. Move the waypoint",
+        distance_km * 1000.0
+    )]
+    WaypointTooClose {
+        /// Distance of the waypoint from the chief (km).
+        distance_km: f64,
+    },
+    /// After the COLA burn no rejoin burn leads to the waypoint without coming
+    /// too close again.
+    #[error("no rejoin burn reaches the waypoint on time and stays outside the target distance")]
+    NoRejoin,
     /// ROE geometry is too small for meaningful correction direction.
     #[error("degenerate ROE geometry: |de| = {de_mag:.6e}, |di| = {di_mag:.6e}")]
     DegenerateGeometry {

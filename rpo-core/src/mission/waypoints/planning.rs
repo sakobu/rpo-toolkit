@@ -4,8 +4,9 @@
 //! in RIC space. The arrival state of each leg becomes the departure state
 //! of the next.
 
-use hifitime::Duration;
+use nalgebra::Vector3;
 
+use crate::mission::avoidance::apply_cola;
 use crate::mission::burns::{mission_burns, total_dv_km_s};
 use crate::mission::config::{MissionConfig, SafetyConfig};
 use crate::mission::errors::MissionError;
@@ -47,6 +48,10 @@ fn build_mission(
 /// becomes the departure ROE of leg N+1, and the chief/epoch advance
 /// with the time of flight.
 ///
+/// A waypoint with a [`cola`](Waypoint::cola) gets a COLA and a rejoin burn on its
+/// leg if the leg passes too close to the chief. The leg still reaches the
+/// waypoint on time, so the legs after it stay as they are without the COLA.
+///
 /// # Invariants
 ///
 /// **Validated:**
@@ -65,6 +70,7 @@ fn build_mission(
 ///
 /// # Errors
 /// Returns `MissionError::EmptyWaypoints` if no waypoints are provided,
+/// `MissionError::Cola` if a COLA that a waypoint asks for cannot be flown,
 /// or propagates targeting/propagation errors from individual legs.
 pub fn plan_waypoint_mission(
     initial: &DepartureState,
@@ -76,56 +82,92 @@ pub fn plan_waypoint_mission(
         return Err(MissionError::EmptyWaypoints);
     }
 
-    let targeting_config = &config.targeting;
-    let tof_config = &config.tof;
-    let safety_config = config.safety.as_ref();
+    let legs = plan_legs(initial, waypoints, 0, config, propagator)?;
+    build_mission(legs, config.safety.as_ref(), propagator)
+}
 
+/// Plan the legs to a list of waypoints, each from where the one before it ends.
+///
+/// `first_leg_index` is the place of the first leg in the mission, for errors.
+fn plan_legs(
+    initial: &DepartureState,
+    waypoints: &[Waypoint],
+    first_leg_index: usize,
+    config: &MissionConfig,
+    propagator: &PropagationModel,
+) -> Result<Vec<ManeuverLeg>, MissionError> {
     let mut legs = Vec::with_capacity(waypoints.len());
     let mut current = *initial;
 
-    for wp in waypoints {
-        let velocity_strategy = match wp.velocity_ric_km_s {
-            Some(v) => ArrivalVelocityStrategy::Fixed(v),
-            None => ArrivalVelocityStrategy::MinimumNorm,
+    for (i, wp) in waypoints.iter().enumerate() {
+        let leg = plan_leg(&current, wp, config, propagator)?;
+        let leg = match &wp.cola {
+            Some(cola) => {
+                // The next leg starts at the same waypoint with or without the
+                // COLA, so its departure burn is known before the COLA is.
+                let next_dv = match waypoints.get(i + 1) {
+                    Some(next) => plan_leg(&state_after(&leg), next, config, propagator)?
+                        .departure_maneuver
+                        .dv_ric_km_s,
+                    None => Vector3::zeros(),
+                };
+                let leg_index = first_leg_index + i;
+                apply_cola(&leg, leg_index, &next_dv, cola, &config.targeting, propagator)
+                    .map_err(|source| MissionError::Cola { leg_index, source })?
+            }
+            None => leg,
         };
-
-        let leg = if let Some(tof) = wp.tof_s {
-            // Fixed TOF: resolve the strategy once
-            let target_velocity = velocity_strategy.resolve(
-                &current, &wp.position_ric_km, tof, propagator,
-            )?;
-            solve_leg(
-                &current,
-                &wp.position_ric_km,
-                &target_velocity,
-                tof,
-                targeting_config,
-                propagator,
-            )?
-        } else {
-            // Optimize TOF: strategy is resolved per-TOF inside optimize_tof
-            let (_, leg) = optimize_tof(
-                &current,
-                &wp.position_ric_km,
-                &velocity_strategy,
-                targeting_config,
-                tof_config,
-                propagator,
-            )?;
-            leg
-        };
-
-        // Advance state for next leg: post-arrival becomes departure
-        current = DepartureState {
-            roe: leg.post_arrival_roe,
-            chief: leg.arrival_chief_mean,
-            epoch: current.epoch + Duration::from_seconds(leg.tof_s),
-        };
-
+        current = state_after(&leg);
         legs.push(leg);
     }
+    Ok(legs)
+}
 
-    build_mission(legs, safety_config, propagator)
+/// Where the leg after `leg` starts.
+fn state_after(leg: &ManeuverLeg) -> DepartureState {
+    DepartureState {
+        roe: leg.post_arrival_roe,
+        chief: leg.arrival_chief_mean,
+        epoch: leg.arrival_maneuver.epoch,
+    }
+}
+
+/// Plan the two-burn transfer to one waypoint, without its COLA.
+fn plan_leg(
+    current: &DepartureState,
+    wp: &Waypoint,
+    config: &MissionConfig,
+    propagator: &PropagationModel,
+) -> Result<ManeuverLeg, MissionError> {
+    let velocity_strategy = match wp.velocity_ric_km_s {
+        Some(v) => ArrivalVelocityStrategy::Fixed(v),
+        None => ArrivalVelocityStrategy::MinimumNorm,
+    };
+
+    if let Some(tof) = wp.tof_s {
+        // Fixed TOF: resolve the strategy once
+        let target_velocity =
+            velocity_strategy.resolve(current, &wp.position_ric_km, tof, propagator)?;
+        solve_leg(
+            current,
+            &wp.position_ric_km,
+            &target_velocity,
+            tof,
+            &config.targeting,
+            propagator,
+        )
+    } else {
+        // Optimize TOF: strategy is resolved per-TOF inside optimize_tof
+        let (_, leg) = optimize_tof(
+            current,
+            &wp.position_ric_km,
+            &velocity_strategy,
+            &config.targeting,
+            &config.tof,
+            propagator,
+        )?;
+        Ok(leg)
+    }
 }
 
 /// Incrementally replan a waypoint mission from a given index.
@@ -133,6 +175,9 @@ pub fn plan_waypoint_mission(
 /// Keeps all legs before `modified_index` unchanged and replans from
 /// `modified_index` onward using `new_waypoints`. This avoids recomputing
 /// expensive legs that haven't changed.
+///
+/// The leg before `modified_index` is planned again if it has a COLA, because the
+/// cheapest rejoin depends on the burn that leaves the waypoint.
 ///
 /// # Arguments
 /// - `existing` — the previously computed mission
@@ -185,6 +230,17 @@ pub fn replan_from_waypoint(
         });
     }
 
+    if existing.legs[modified_index - 1].cola.is_some() {
+        return replan_from_waypoint(
+            existing,
+            modified_index - 1,
+            new_waypoints,
+            initial,
+            config,
+            propagator,
+        );
+    }
+
     // Take ownership of legs, keep only those before the modified index
     let mut kept_legs = existing.legs;
     kept_legs.truncate(modified_index);
@@ -198,24 +254,20 @@ pub fn replan_from_waypoint(
     }
 
     // Reconstruct departure state from last kept leg
-    let last_kept = &kept_legs[kept_legs.len() - 1];
-    let replan_departure = DepartureState {
-        roe: last_kept.post_arrival_roe,
-        chief: last_kept.arrival_chief_mean,
-        epoch: last_kept.arrival_maneuver.epoch,
-    };
+    let replan_departure = state_after(&kept_legs[kept_legs.len() - 1]);
 
     // Plan remaining waypoints
-    let tail_mission = plan_waypoint_mission(
+    let tail = plan_legs(
         &replan_departure,
         remaining_waypoints,
+        modified_index,
         config,
         propagator,
     )?;
 
     // Combine kept legs with newly planned legs
     let mut all_legs = kept_legs;
-    all_legs.extend(tail_mission.legs);
+    all_legs.extend(tail);
 
     build_mission(all_legs, config.safety.as_ref(), propagator)
 }
@@ -223,12 +275,12 @@ pub fn replan_from_waypoint(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mission::avoidance::{AvoidanceError, ColaConfig};
     use crate::mission::config::MissionConfig;
     use crate::mission::types::Waypoint;
     use crate::propagation::propagator::PropagationModel;
     use crate::test_helpers::{iss_like_elements, test_epoch};
     use crate::types::{DepartureState, QuasiNonsingularROE};
-    use nalgebra::Vector3;
 
     /// Eclipse times of the same path found with different scan points (s). The
     /// search stops at 1 us, and each leg starts from elements rounded anew.
@@ -298,6 +350,7 @@ mod tests {
             position_ric_km: Vector3::from(position),
             velocity_ric_km_s: Some(Vector3::zeros()),
             tof_s: Some(4_000.0),
+            cola: None,
         });
         let mission =
             plan_waypoint_mission(&initial, &waypoints, &MissionConfig::default(), &PropagationModel::J2Stm)
@@ -335,6 +388,7 @@ mod tests {
             position_ric_km: Vector3::new(0.0, 5.0, 0.0),
             velocity_ric_km_s: Some(Vector3::zeros()),
             tof_s: Some(period),
+            cola: None,
         }];
 
         let mission =
@@ -360,16 +414,19 @@ mod tests {
                 position_ric_km: Vector3::new(0.0, 5.0, 0.0),
                 velocity_ric_km_s: Some(Vector3::zeros()),
                 tof_s: Some(tof),
+                cola: None,
             },
             Waypoint {
                 position_ric_km: Vector3::new(2.0, 3.0, 0.0),
                 velocity_ric_km_s: Some(Vector3::zeros()),
                 tof_s: Some(tof),
+                cola: None,
             },
             Waypoint {
                 position_ric_km: Vector3::new(0.0, 1.0, 0.0),
                 velocity_ric_km_s: Some(Vector3::zeros()),
                 tof_s: Some(tof),
+                cola: None,
             },
         ];
 
@@ -401,11 +458,13 @@ mod tests {
                 position_ric_km: Vector3::new(0.0, 5.0, 0.0),
                 velocity_ric_km_s: Some(Vector3::zeros()),
                 tof_s: Some(tof),
+                cola: None,
             },
             Waypoint {
                 position_ric_km: Vector3::new(0.0, 3.0, 0.0),
                 velocity_ric_km_s: Some(Vector3::zeros()),
                 tof_s: Some(tof),
+                cola: None,
             },
         ];
 
@@ -448,6 +507,7 @@ mod tests {
             position_ric_km: Vector3::new(0.0, 5.0, 0.0),
             velocity_ric_km_s: Some(Vector3::zeros()),
             tof_s: Some(period),
+            cola: None,
         }];
 
         let mission =
@@ -468,16 +528,19 @@ mod tests {
                 position_ric_km: Vector3::new(0.0, 5.0, 0.0),
                 velocity_ric_km_s: Some(Vector3::zeros()),
                 tof_s: Some(tof),
+                cola: None,
             },
             Waypoint {
                 position_ric_km: Vector3::new(2.0, 3.0, 0.0),
                 velocity_ric_km_s: Some(Vector3::zeros()),
                 tof_s: Some(tof),
+                cola: None,
             },
             Waypoint {
                 position_ric_km: Vector3::new(0.0, 1.0, 0.0),
                 velocity_ric_km_s: Some(Vector3::zeros()),
                 tof_s: Some(tof),
+                cola: None,
             },
         ]
     }
@@ -718,6 +781,7 @@ mod tests {
             position_ric_km: target_pos,
             velocity_ric_km_s: Some(Vector3::zeros()),
             tof_s: Some(period),
+            cola: None,
         }];
 
         let mission =
@@ -759,6 +823,7 @@ mod tests {
             position_ric_km: Vector3::new(0.0, 5.0, 0.0),
             velocity_ric_km_s: Some(Vector3::zeros()),
             tof_s: Some(period),
+            cola: None,
         }];
 
         let mission =
@@ -803,16 +868,19 @@ mod tests {
                 position_ric_km: Vector3::new(0.0, 5.0, 0.0),
                 velocity_ric_km_s: Some(Vector3::zeros()),
                 tof_s: Some(tof),
+                cola: None,
             },
             Waypoint {
                 position_ric_km: Vector3::new(2.0, 3.0, 0.0),
                 velocity_ric_km_s: Some(Vector3::zeros()),
                 tof_s: Some(tof),
+                cola: None,
             },
             Waypoint {
                 position_ric_km: Vector3::new(0.0, 1.0, 0.0),
                 velocity_ric_km_s: Some(Vector3::zeros()),
                 tof_s: Some(tof),
+                cola: None,
             },
         ];
 
@@ -877,6 +945,7 @@ mod tests {
             position_ric_km: Vector3::new(0.5, 2.0, 0.3),
             velocity_ric_km_s: None,
             tof_s: Some(departure.chief.period().unwrap() * 0.75),
+            cola: None,
         }];
         let config = default_config();
         let propagator = PropagationModel::J2Stm;
@@ -901,16 +970,19 @@ mod tests {
                 position_ric_km: Vector3::new(0.3, 1.0, 0.0),
                 velocity_ric_km_s: None,
                 tof_s: Some(period * 0.75),
+                cola: None,
             },
             Waypoint {
                 position_ric_km: Vector3::new(0.5, 2.0, 0.2),
                 velocity_ric_km_s: None,
                 tof_s: Some(period * 0.75),
+                cola: None,
             },
             Waypoint {
                 position_ric_km: Vector3::new(0.0, 0.0, 0.0),
                 velocity_ric_km_s: Some(Vector3::zeros()),
                 tof_s: Some(period * 0.75),
+                cola: None,
             },
         ];
         let config = default_config();
@@ -943,7 +1015,8 @@ mod tests {
         let waypoints = vec![Waypoint {
             position_ric_km: Vector3::new(0.5, 2.0, 0.3),
             velocity_ric_km_s: None,
-            tof_s: None, // optimize both TOF and velocity
+            tof_s: None, // optimize both TOF and velocity,
+            cola: None,
         }];
         let config = default_config();
         let propagator = PropagationModel::J2Stm;
@@ -970,6 +1043,7 @@ mod tests {
             position_ric_km: target_pos,
             velocity_ric_km_s: None,
             tof_s: None,
+            cola: None,
         }];
         let mission_mn = plan_waypoint_mission(&departure, &wp_minnorm, &config, &propagator).unwrap();
 
@@ -977,6 +1051,7 @@ mod tests {
             position_ric_km: target_pos,
             velocity_ric_km_s: Some(Vector3::zeros()),
             tof_s: None,
+            cola: None,
         }];
         let mission_zero = plan_waypoint_mission(&departure, &wp_zero, &config, &propagator).unwrap();
 
@@ -1004,6 +1079,7 @@ mod tests {
             position_ric_km: Vector3::new(0.0, 5.0, 0.0),
             velocity_ric_km_s: Some(Vector3::zeros()),
             tof_s: Some(period),
+            cola: None,
         }];
 
         let mission =
@@ -1030,6 +1106,7 @@ mod tests {
             position_ric_km: Vector3::new(0.0, 5.0, 0.0),
             velocity_ric_km_s: Some(Vector3::zeros()),
             tof_s: Some(period),
+            cola: None,
         }];
 
         let mission =
@@ -1066,11 +1143,13 @@ mod tests {
                 position_ric_km: Vector3::new(0.0, 5.0, 0.0),
                 velocity_ric_km_s: Some(Vector3::zeros()),
                 tof_s: Some(tof),
+                cola: None,
             },
             Waypoint {
                 position_ric_km: Vector3::new(2.0, 3.0, 0.0),
                 velocity_ric_km_s: Some(Vector3::zeros()),
                 tof_s: Some(tof),
+                cola: None,
             },
         ];
 
@@ -1101,6 +1180,7 @@ mod tests {
             position_ric_km: Vector3::new(0.0, 5.0, 0.0),
             velocity_ric_km_s: Some(Vector3::zeros()),
             tof_s: Some(period),
+            cola: None,
         }];
 
         let mission =
@@ -1139,6 +1219,7 @@ mod tests {
             position_ric_km: Vector3::new(0.0, 8.0, 0.0),
             velocity_ric_km_s: Some(Vector3::zeros()),
             tof_s: Some(tof),
+            cola: None,
         };
 
         let replanned = replan_from_waypoint(
@@ -1166,6 +1247,7 @@ mod tests {
             position_ric_km: Vector3::new(0.0, 5.0, 0.0),
             velocity_ric_km_s: Some(Vector3::zeros()),
             tof_s: Some(period),
+            cola: None,
         }];
 
         let mission =
@@ -1202,6 +1284,7 @@ mod tests {
                     position_ric_km: Vector3::new(0.0, 5.0, 0.0),
                     velocity_ric_km_s: Some(Vector3::zeros()),
                     tof_s: Some(1.5 * period / f64::from(n_legs)),
+                    cola: None,
                 })
                 .collect();
             plan_waypoint_mission(&departure, &waypoints, &default_config(), &propagator)
@@ -1234,6 +1317,7 @@ mod tests {
             position_ric_km: Vector3::new(0.0, 5.0, 0.0),
             velocity_ric_km_s: Some(Vector3::zeros()),
             tof_s: Some(1.5 * period),
+            cola: None,
         }];
         let mission =
             plan_waypoint_mission(&departure, &waypoints, &default_config(), &propagator)
@@ -1249,6 +1333,145 @@ mod tests {
         ] {
             assert_eq!(a.intervals.len(), b.intervals.len());
             assert!((a.total_shadow_duration_s - b.total_shadow_duration_s).abs() < 1.0e-9);
+        }
+    }
+
+    /// From behind the chief to ahead of it, then away.
+    fn fly_by_waypoints(cola: Option<ColaConfig>) -> Vec<Waypoint> {
+        let tof_s = Some(0.8 * iss_like_elements().period().unwrap());
+        [(-0.35, None), (0.35, cola), (2.0, None)]
+            .map(|(in_track_km, cola)| Waypoint {
+                position_ric_km: Vector3::new(0.0, in_track_km, 0.0),
+                velocity_ric_km_s: Some(Vector3::zeros()),
+                tof_s,
+                cola,
+            })
+            .to_vec()
+    }
+
+    const COLA: ColaConfig = ColaConfig { target_distance_km: 0.25, max_dv_km_s: 0.002 };
+
+    fn plan_fly_by(cola: Option<ColaConfig>) -> Result<WaypointMission, MissionError> {
+        plan_waypoint_mission(
+            &zero_departure(),
+            &fly_by_waypoints(cola),
+            &default_config(),
+            &PropagationModel::J2Stm,
+        )
+    }
+
+    /// The legs after a COLA start from the waypoint as planned, within the 1 mm
+    /// of the targeting solver, so their burns change by about 1 mm times the
+    /// mean motion, 1e-9 km/s.
+    #[test]
+    fn cola_leaves_the_other_legs_as_planned() {
+        let plain = plan_fly_by(None).unwrap();
+        let with_cola = plan_fly_by(Some(COLA)).unwrap();
+        let cola = with_cola.legs[1].cola.expect("the fly-by passes too close");
+        for i in [0, 2] {
+            let (a, b) = (&plain.legs[i], &with_cola.legs[i]);
+            assert!(b.cola.is_none());
+            for (a, b) in [
+                (a.departure_maneuver, b.departure_maneuver),
+                (a.arrival_maneuver, b.arrival_maneuver),
+            ] {
+                let off = (a.dv_ric_km_s - b.dv_ric_km_s).norm();
+                assert!(off < 1e-8, "leg {i}: burn off by {off} km/s");
+                assert_eq!(a.epoch, b.epoch);
+            }
+        }
+        let added_km_s = with_cola.total_dv_km_s - plain.total_dv_km_s;
+        assert!((added_km_s - cola.extra_dv_km_s).abs() < 1e-8);
+        // Departure, COLA, rejoin and the three waypoints.
+        assert_eq!(mission_burns(&with_cola.legs).len(), 6);
+        assert!((with_cola.total_duration_s - plain.total_duration_s).abs() < 1e-9);
+    }
+
+    /// Adding, keeping and removing a COLA while the plan is edited.
+    #[test]
+    fn replanning_adds_keeps_and_removes_a_cola() {
+        let replan = |from: WaypointMission, index: usize, waypoints: &[Waypoint]| {
+            replan_from_waypoint(
+                from,
+                index,
+                waypoints,
+                &zero_departure(),
+                &default_config(),
+                &PropagationModel::J2Stm,
+            )
+            .unwrap()
+        };
+        let plain = plan_fly_by(None).unwrap();
+        let added = replan(plain.clone(), 1, &fly_by_waypoints(Some(COLA)));
+        assert!(added.legs[1].cola.is_some());
+
+        let mut moved = fly_by_waypoints(Some(COLA));
+        moved[2].position_ric_km.y = 3.0;
+        let kept = replan(added.clone(), 2, &moved);
+        // The COLA takes the new burn at its waypoint into account.
+        let fresh = replan(plain.clone(), 0, &moved);
+        let (kept_cola, fresh_cola) = (kept.legs[1].cola.unwrap(), fresh.legs[1].cola.unwrap());
+        assert!((kept_cola.extra_dv_km_s - fresh_cola.extra_dv_km_s).abs() < 1e-12);
+        assert!((kept_cola.extra_dv_km_s - added.legs[1].cola.unwrap().extra_dv_km_s).abs() > 1e-9);
+
+        // An earlier edit solves the COLA anew for the leg as it is now.
+        let mut shifted = fly_by_waypoints(Some(COLA));
+        shifted[0].position_ric_km.y = -0.45;
+        let solved = replan(added.clone(), 0, &shifted);
+        let (before, after) = (added.legs[1].cola.unwrap(), solved.legs[1].cola.unwrap());
+        assert!(before.avoidance.burn.dv_ric_km_s != after.avoidance.burn.dv_ric_km_s);
+        assert!(!COLA.is_too_close(after.poca_km));
+
+        let removed = replan(added, 1, &fly_by_waypoints(None));
+        for (a, b) in plain.legs.iter().zip(&removed.legs) {
+            assert_eq!(a.arrival_maneuver.dv_ric_km_s, b.arrival_maneuver.dv_ric_km_s);
+            assert!(b.cola.is_none());
+        }
+    }
+
+    #[test]
+    fn cola_that_cannot_be_flown_names_its_leg() {
+        let tight = ColaConfig { max_dv_km_s: 1e-6, ..COLA };
+        let result = plan_fly_by(Some(tight));
+        assert!(
+            matches!(
+                result,
+                Err(MissionError::Cola {
+                    leg_index: 1,
+                    source: AvoidanceError::ExceedsBudget { .. }
+                })
+            ),
+            "{result:?}"
+        );
+        // Replanning from the leg itself counts legs from the start as well.
+        let replanned = replan_from_waypoint(
+            plan_fly_by(None).unwrap(),
+            1,
+            &fly_by_waypoints(Some(tight)),
+            &zero_departure(),
+            &default_config(),
+            &PropagationModel::J2Stm,
+        );
+        assert!(matches!(replanned, Err(MissionError::Cola { leg_index: 1, .. })));
+    }
+
+    /// State queries and resampling follow the burns inside a leg.
+    #[test]
+    fn states_follow_the_cola() {
+        use crate::mission::coast::distance_3d_km;
+        use crate::mission::waypoints::{get_mission_state_at_time, resample_leg_trajectory};
+        let model = PropagationModel::J2Stm;
+        let mission = plan_fly_by(Some(COLA)).unwrap();
+        let leg = &mission.legs[1];
+        let cola = leg.cola.unwrap();
+        let resampled = resample_leg_trajectory(leg, 300, &model).unwrap();
+        for state in &resampled {
+            let elapsed_s = mission.legs[0].tof_s
+                + (state.epoch - leg.departure_maneuver.epoch).to_seconds();
+            let queried = get_mission_state_at_time(&mission, elapsed_s, &model).unwrap().unwrap();
+            let gap = (queried.ric.position_ric_km - state.ric.position_ric_km).norm();
+            assert!(gap < 1e-9, "gap of {gap} km at {elapsed_s} s");
+            assert!(distance_3d_km(state) >= cola.poca_km - 1e-9);
         }
     }
 }

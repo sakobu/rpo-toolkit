@@ -32,6 +32,7 @@ export function ValidationReportView({
   elapsedMs: number;
 }) {
   const { analytical_safety: analytical, eclipse_validation: eclipse } = report;
+  const colas = report.cola_effectiveness ?? [];
   const errorPoints = report.leg_points
     .flat()
     .map((p): LinePoint => [p.elapsed_s, p.position_error_km]);
@@ -80,6 +81,20 @@ export function ValidationReportView({
           ],
         }))}
       />
+      {colas.length > 0 ? (
+        <StatTable
+          caption="POCA with COLA"
+          columns={['target', 'plan', 'full physics']}
+          rows={colas.map((entry) => ({
+            label: `Leg ${entry.leg_index + 1}`,
+            cells: [
+              formatDistanceKm(entry.target_distance_km),
+              formatDistanceKm(entry.planned_poca_km),
+              formatDistanceKm(entry.flown_poca_km),
+            ],
+          }))}
+        />
+      ) : null}
       {eclipse ? (
         <div className="flex flex-col gap-1 rounded-xs border border-border bg-surface-2 px-2 py-1.5">
           <Label>Eclipse: analytical vs full physics</Label>

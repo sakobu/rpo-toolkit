@@ -3,6 +3,7 @@ import { ChevronDown, ChevronRight } from 'lucide-react';
 import type { ManeuverLeg, PropagatorChoice, SafetyRequirements } from 'rpo-wasm';
 
 import type { StopBurn } from '@/domain/burns';
+import { ColaToggle } from '@/features/cola/ColaToggle';
 import { Chip } from '@/ui/Chip';
 import { InlineActionButton } from '@/ui/InlineActionButton';
 import { KV } from '@/ui/KV';
@@ -95,6 +96,7 @@ export function WaypointCard({
             ...(leg ? [formatDurationShort(leg.tof_s)] : []),
           ].join(', ')}
         </span>
+        {leg?.cola ? <Chip tone="go">COLA</Chip> : null}
         {burn ? (
           <span className="font-mono text-xs text-text">{`Δv ${formatDvKmS(burn.dvKmS)}`}</span>
         ) : null}
@@ -172,7 +174,13 @@ export function WaypointCard({
               onChange={onChange}
             />
           ) : null}
-          <div className="flex justify-end">
+          {waypoint.cola && leg && !leg.cola ? (
+            <p className="text-xs text-text-dim">
+              COLA applied, but the leg is clear without it. No burns are planned.
+            </p>
+          ) : null}
+          <div className="flex justify-end gap-1.5">
+            {waypoint.cola ? <ColaToggle legIndex={number - 1} applied /> : null}
             <InlineActionButton
               label="Remove"
               tone="abort"
@@ -193,6 +201,12 @@ function WaypointReadout({ leg, burn }: { leg: ManeuverLeg; burn: StopBurn }) {
         k="Arrival / departure Δv"
         v={`${(burn.arrivalDvKmS * 1000).toFixed(2)} / ${formatDvKmS(burn.departureDvKmS)}`}
       />
+      {leg.cola ? (
+        <KV
+          k="COLA / rejoin Δv"
+          v={`${(vectorMag(leg.cola.avoidance.burn.dv_ric_km_s) * 1000).toFixed(2)} / ${formatDvKmS(vectorMag(leg.cola.rejoin.burn.dv_ric_km_s))}`}
+        />
+      ) : null}
       <KV k="Iterations" v={String(leg.iterations)} />
     </div>
   );

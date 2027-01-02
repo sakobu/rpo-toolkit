@@ -2,6 +2,7 @@
 
 use crate::elements::keplerian_conversions::ConversionError;
 use crate::elements::roe_to_ric::RicError;
+use crate::mission::avoidance::AvoidanceError;
 use crate::mission::safety::SafetyError;
 use crate::propagation::lambert::LambertError;
 use crate::propagation::propagator::PropagationError;
@@ -71,6 +72,15 @@ pub enum MissionError {
     /// Kepler equation or derived-quantity failure.
     #[error(transparent)]
     Kepler(#[from] KeplerError),
+    /// The COLA that a waypoint asks for cannot be flown.
+    #[error("COLA on leg {} failed: {source}", leg_index + 1)]
+    Cola {
+        /// Index of the leg, counted from 0.
+        leg_index: usize,
+        /// Why no COLA was found.
+        #[source]
+        source: AvoidanceError,
+    },
     /// Safety analysis of the planned legs failed.
     #[error("safety analysis failed: {0}")]
     Safety(#[from] SafetyError),

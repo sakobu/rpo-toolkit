@@ -46,6 +46,7 @@ fn full_input() -> Value {
     input["config"]["tof"] = json!({
         "min_periods": 0.5, "max_periods": 3.0, "num_starts": 5, "tol_s": 1.0,
     });
+    input["waypoints"][0]["cola"] = json!({ "target_distance_km": 0.1, "max_dv_km_s": 0.01 });
     input["lambert_config"] = json!({ "direction": "auto", "revolutions": 0 });
     let rates = json!({
         "da_dot": 0.0, "dlambda_dot": 0.0, "dex_dot": 0.0,

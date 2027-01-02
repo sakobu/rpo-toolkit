@@ -18,7 +18,7 @@ use crate::output::thresholds::{insight as insight_thresh, mc as mc_thresh, rate
 use super::helpers::{
     emit_alert_box, status_emoji, write_insights,
 };
-use super::sections::{configuration, covariance, recommendations, safety};
+use super::sections::{configuration, covariance, recommendations, safety, schedule};
 
 
 /// Generate a complete markdown report for the `mc` command.
@@ -47,45 +47,29 @@ pub fn mc_to_markdown(
     let prop_label = configuration::propagator_label(input, output, auto_drag);
     configuration::write_configuration_section(&mut out, input, output, prop_label);
 
-    // MC reporting note. Writes the COLA cost into the MC-specific note (not
-    // the generic COLA callout) because the generic callout says "total w/
-    // COLA" which contradicts the MC ensemble's pre-COLA trajectory.
-    if output.safety.cola.as_ref().is_some_and(|c| !c.is_empty())
-        && let Some((cola_dv_km_s, num_burns)) = cola_dv_summary(output.safety.cola.as_deref())
-    {
-        let burn_label = if num_burns == 1 { "burn" } else { "burns" };
-        let cola_m_s = cola_dv_km_s * crate::output::fmt::KM_TO_M;
+    if let Some((extra_dv_km_s, num_legs)) = cola_dv_summary(&output.mission.legs) {
+        let legs = if num_legs == 1 { "leg" } else { "legs" };
+        let flown = match report.config.mode {
+            MonteCarloMode::OpenLoop => "every sample flies the planned burns",
+            MonteCarloMode::ClosedLoop => {
+                "every sample re-plans its burns at the start of the leg and skips them if its \
+                 path is clear"
+            }
+        };
         let _ = writeln!(
             out,
-            "> **Note:** MC samples propagate the baseline (pre-COLA) trajectory \
-             \u{2014} COLA burns are NOT injected (the {num_burns} {burn_label} \
-             totalling {cola_m_s:.2} m/s shown in the nominal schedule). The safety \
-             statistics below describe the mission *before* avoidance maneuvers are \
-             applied \u{2014} the correct view for \"what happens if COLA is skipped \
-             or ineffective\". For a full-physics pre- vs post-COLA comparison on the \
-             nominal trajectory, run `validate`.\n",
+            "> COLA on {num_legs} {legs} (+{} in the plan): {flown}, with the same execution \
+             errors as the other burns.\n",
+            fmt_m_s(extra_dv_km_s, 2),
         );
     }
 
     write_mc_baseline_section(&mut out, baseline, output, &sc);
-    // MC uses the MonteCarlo schedule variant (different title, COLA rows
-    // carry a `†` reference marker). The footnote below is mc-specific
-    // because it explains why the marker is there.
-    super::sections::schedule::write_maneuver_schedule_with(
+    schedule::write_maneuver_schedule(
         &mut out,
         output,
-        super::sections::schedule::ScheduleVariant::MonteCarlo,
+        schedule::ScheduleVariant::MonteCarlo,
     );
-    let has_cola = output.safety.cola.as_ref().is_some_and(|c| !c.is_empty());
-    if has_cola {
-        let _ = writeln!(
-            out,
-            "> \u{2020} COLA row shown for reference only. Monte Carlo samples propagate the \
-             pre-COLA baseline trajectory; this burn is NOT executed in the MC dispersions. The \
-             safety statistics below therefore describe the mission WITHOUT avoidance \
-             maneuvers.\n",
-        );
-    }
     if derived_drag.is_some() {
         let _ = writeln!(
             out,
@@ -278,12 +262,9 @@ fn write_mc_baseline_section(
         ));
     }
 
-    if let Some((cola_dv, num_burns)) = cola_dv_summary(output.safety.cola.as_deref()) {
-        let burn_label = if num_burns == 1 { "burn" } else { "burns" };
-        figures.push(format!(
-            "COLA {} ({num_burns} {burn_label})",
-            fmt_m_s(cola_dv, 2),
-        ));
+    if let Some((extra_dv_km_s, num_legs)) = cola_dv_summary(&output.mission.legs) {
+        let legs = if num_legs == 1 { "leg" } else { "legs" };
+        figures.push(format!("COLA +{} ({num_legs} {legs})", fmt_m_s(extra_dv_km_s, 2)));
     }
 
     let _ = writeln!(
@@ -319,8 +300,8 @@ fn write_mc_config_section(out: &mut String, report: &MonteCarloReport, planning
             "Not used (open loop)".to_string(),
         ),
         MonteCarloMode::ClosedLoop => (
-            "Re-plans at the start and at every waypoint, from the true relative state plus a \
-             new navigation error. No corrections between waypoints.",
+            "Re-plans at the start, at every waypoint and before the rejoin burn of a COLA, \
+             from the true relative state plus a new navigation error. No other corrections.",
             fmt_state_dispersion(errors.navigation.as_ref()),
         ),
     };
@@ -642,10 +623,11 @@ fn write_mc_diagnostics(out: &mut String, report: &MonteCarloReport) {
 
 #[cfg(test)]
 mod tests {
+    use super::super::helpers::test_missions::keep_out;
     use super::*;
     use nalgebra::Vector3;
     use rpo_core::mission::{
-        AvoidanceManeuver, ColaConfig, CorrectionType, MonteCarloConfig,
+        MonteCarloConfig,
         PercentileStats,
     };
     use rpo_core::pipeline::PipelineInput;
@@ -704,71 +686,6 @@ mod tests {
             num_legs: 3,
             is_far_field: false,
         }
-    }
-
-    /// Build a synthetic [`AvoidanceManeuver`] whose `post_avoidance_poca_km`
-    /// is deliberately below the target so that the analytical-miss insight
-    /// *would* fire if the (now-deleted) `cola_analytical_miss_insights` call
-    /// were still present in the MC renderer.
-    fn make_subthreshold_maneuver() -> AvoidanceManeuver {
-        AvoidanceManeuver {
-            epoch: hifitime::Epoch::from_gregorian_utc_at_midnight(2026, 1, 1),
-            dv_ric_km_s: Vector3::new(0.0, 0.0001, 0.0),
-            maneuver_location_rad: 0.0,
-            post_avoidance_poca_km: 0.050,
-            fuel_cost_km_s: 0.0001,
-            correction_type: CorrectionType::InPlane,
-            leg_index: 1,
-        }
-    }
-
-    /// The MC renderer must not append [`insights::cola_analytical_miss_insights`]
-    /// to its insight list when `output.safety.cola` and `input.base.cola` are
-    /// both set. That warning is narratively wrong in `mc.md`: MC samples
-    /// propagate the pre-COLA baseline, so a warning *about* the analytical
-    /// COLA solver belongs in the mission renderer, not here. This test asserts
-    /// that the two phrases produced by `cola_analytical_miss_insights` do not
-    /// appear in the MC markdown even when the output would otherwise trigger
-    /// them.
-    #[test]
-    fn mc_markdown_does_not_leak_cola_analytical_miss_warning() {
-        // Load a real mission input (mission.json already has a `cola` block)
-        // and run execute_mission so we get a fully-populated PipelineOutput.
-        let mut input: PipelineInput = serde_json::from_str(
-            &std::fs::read_to_string(examples_dir().join("mission.json")).unwrap(),
-        )
-        .unwrap();
-
-        let mut output = execute_mission(&input).unwrap();
-
-        // Force-inject a sub-threshold COLA maneuver so the analytical-miss
-        // insight *would* fire if the renderer still called it. This keeps
-        // the test independent of whether mission.json's nominal geometry
-        // actually needs avoidance.
-        output.safety.cola = Some(vec![make_subthreshold_maneuver()]);
-
-        // Ensure `input.base.cola.target_distance_km` is comfortably above the
-        // injected 0.050 km post-avoidance POCA so the insight is unambiguously
-        // triggered (pre-fix).
-        input.base.cola = Some(ColaConfig {
-            target_distance_km: 0.300,
-            max_dv_km_s: 0.010,
-        });
-
-        let report = make_mc_report();
-        let baseline = make_mc_baseline();
-
-        let md = mc_to_markdown(&output, &input, &report, &baseline, None);
-
-        assert!(
-            !md.contains("COLA burn on leg"),
-            "MC report must not emit the analytical COLA miss warning \u{2014} \
-             MC never applies COLA to samples. Got:\n{md}",
-        );
-        assert!(
-            !md.contains("solver failed before full-physics validation"),
-            "MC report must not emit the analytical solver-failure phrase. Got:\n{md}",
-        );
     }
 
     // ── Report-wording regression tests ─────────────────────────────
@@ -882,37 +799,19 @@ mod tests {
         }
     }
 
-    /// Set up an `(input, output)` pair based on `examples/mission.json`
-    /// with a COLA maneuver force-injected so the Note block and `†`
-    /// marker fire. Safety config carries the 100 m e/i threshold.
-    fn mission_with_cola_injected() -> (PipelineInput, rpo_core::pipeline::PipelineOutput) {
-        let mut input: PipelineInput = serde_json::from_str(
+    /// `examples/mission.json` and its plan.
+    fn example_mission() -> (PipelineInput, rpo_core::pipeline::PipelineOutput) {
+        let input: PipelineInput = serde_json::from_str(
             &std::fs::read_to_string(examples_dir().join("mission.json")).unwrap(),
         )
         .unwrap();
-        input.base.cola = Some(ColaConfig {
-            target_distance_km: 0.300,
-            max_dv_km_s: 0.010,
-        });
-        let mut output = execute_mission(&input).unwrap();
-        // Force-inject a COLA maneuver regardless of whether the nominal
-        // geometry triggers one, so the Note block and `†` marker always
-        // fire in these wording tests.
-        output.safety.cola = Some(vec![AvoidanceManeuver {
-            epoch: hifitime::Epoch::from_gregorian_utc_at_midnight(2024, 1, 1),
-            dv_ric_km_s: Vector3::new(-0.000_688, 0.0, 0.000_468),
-            maneuver_location_rad: 1.79,
-            post_avoidance_poca_km: 0.281,
-            fuel_cost_km_s: 0.000_83,
-            correction_type: CorrectionType::Combined,
-            leg_index: 2,
-        }]);
+        let output = execute_mission(&input).unwrap();
         (input, output)
     }
 
     #[test]
     fn mc_report_verdict_attributes_nominal_failure_not_dispersion() {
-        let (input, output) = mission_with_cola_injected();
+        let (input, output) = example_mission();
         let report = mc_report_with_nominal_failure();
         let baseline = mc_baseline_realistic();
         let md = mc_to_markdown(&output, &input, &report, &baseline, None);
@@ -933,7 +832,7 @@ mod tests {
 
     #[test]
     fn mc_report_uses_waypoint_miss_dispersion_metric_name() {
-        let (input, output) = mission_with_cola_injected();
+        let (input, output) = example_mission();
         let report = mc_report_with_nominal_failure();
         let baseline = mc_baseline_realistic();
         let md = mc_to_markdown(&output, &input, &report, &baseline, None);
@@ -950,7 +849,7 @@ mod tests {
 
     #[test]
     fn mc_report_says_why_a_safety_check_failed() {
-        let (input, mut output) = mission_with_cola_injected();
+        let (input, mut output) = example_mission();
         output.safety.failures = vec![rpo_core::pipeline::SafetyCheckFailure {
             check: rpo_core::pipeline::SafetyCheck::FreeDrift,
             leg_index: 0,
@@ -962,8 +861,8 @@ mod tests {
     }
 
     #[test]
-    fn mc_report_renames_schedule_header_and_marks_cola_row() {
-        let (input, output) = mission_with_cola_injected();
+    fn mc_report_renames_schedule_header() {
+        let (input, output) = example_mission();
         let report = mc_report_with_nominal_failure();
         let baseline = mc_baseline_realistic();
         let md = mc_to_markdown(&output, &input, &report, &baseline, None);
@@ -972,36 +871,27 @@ mod tests {
             md.contains("## Nominal Maneuver Schedule (reference)"),
             "Maneuver Schedule header must be renamed in mc.md; got:\n{md}"
         );
-        assert!(
-            md.contains("COLA (L3) \u{2020}"),
-            "COLA row must carry the `†` reference marker; got:\n{md}"
-        );
-        assert!(
-            md.contains("COLA row shown for reference only"),
-            "mc.md must carry the COLA footnote; got:\n{md}"
-        );
     }
 
     #[test]
-    fn mc_report_note_block_strengthens_wording() {
-        let (input, output) = mission_with_cola_injected();
-        let report = mc_report_with_nominal_failure();
-        let baseline = mc_baseline_realistic();
-        let md = mc_to_markdown(&output, &input, &report, &baseline, None);
+    fn mc_report_says_that_samples_fly_the_cola() {
+        let report = make_mc_report();
+        let baseline = make_mc_baseline();
+        let note = "COLA on 1 leg (+0.43 m/s in the plan): every sample re-plans its burns";
 
-        assert!(
-            md.contains("COLA burns are NOT injected"),
-            "Note block must emphasize NOT injected; got:\n{md}"
-        );
-        assert!(
-            !md.contains("treat MC safety margins as **optimistic**"),
-            "legacy 'optimistic' framing must not return; got:\n{md}"
-        );
+        let (input, output) = keep_out(true);
+        let md = mc_to_markdown(&output, &input, &report, &baseline, None);
+        assert!(md.contains(note), "got:\n{md}");
+        assert!(md.contains("| COLA (L2) |") && md.contains("| Rejoin (L2) |"), "got:\n{md}");
+
+        let (input, output) = keep_out(false);
+        let md = mc_to_markdown(&output, &input, &report, &baseline, None);
+        assert!(!md.contains("> COLA on") && !md.contains("| COLA (L2) |"), "got:\n{md}");
     }
 
     #[test]
     fn mc_report_says_what_is_simulated() {
-        let (input, output) = mission_with_cola_injected();
+        let (input, output) = example_mission();
         let report = mc_report_with_nominal_failure();
         let baseline = mc_baseline_realistic();
         let md = mc_to_markdown(&output, &input, &report, &baseline, None);
@@ -1020,7 +910,7 @@ mod tests {
     /// plays no part open loop.
     #[test]
     fn mc_report_states_the_navigation_error() {
-        let (input, output) = mission_with_cola_injected();
+        let (input, output) = example_mission();
         let baseline = mc_baseline_realistic();
         let mut report = mc_report_with_nominal_failure();
         report.config.dispersions.navigation = Some(StateDispersion::default());
@@ -1038,7 +928,7 @@ mod tests {
 
     #[test]
     fn mc_report_passive_safety_header_scoped_to_ensemble_abort_case() {
-        let (input, output) = mission_with_cola_injected();
+        let (input, output) = example_mission();
         let report = mc_report_with_nominal_failure();
         let baseline = mc_baseline_realistic();
         let md = mc_to_markdown(&output, &input, &report, &baseline, None);
@@ -1051,7 +941,7 @@ mod tests {
 
     #[test]
     fn mc_report_emits_final_waypoint_p95_over_one_km_insight() {
-        let (input, output) = mission_with_cola_injected();
+        let (input, output) = example_mission();
         let report = mc_report_with_nominal_failure();
         let baseline = mc_baseline_realistic();
         let md = mc_to_markdown(&output, &input, &report, &baseline, None);
@@ -1079,15 +969,11 @@ mod tests {
     /// and asserts the Diagnostics section is omitted entirely.
     #[test]
     fn mc_markdown_has_no_empty_diagnostics_heading_in_closed_loop() {
-        let mut input: PipelineInput = serde_json::from_str(
+        let input: PipelineInput = serde_json::from_str(
             &std::fs::read_to_string(examples_dir().join("mc.json")).unwrap(),
         )
         .unwrap();
-        // Strip any COLA config so the renderer doesn't inject unrelated callouts.
-        input.base.cola = None;
-
-        let mut output = execute_mission(&input).unwrap();
-        output.safety.cola = None;
+        let output = execute_mission(&input).unwrap();
 
         let report = make_mc_report(); // closed-loop, covariance_cross_check = None
         let baseline = make_mc_baseline();

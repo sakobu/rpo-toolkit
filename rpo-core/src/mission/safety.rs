@@ -31,7 +31,7 @@ use serde::{Deserialize, Serialize};
 use crate::propagation::propagator::{PropagatedState, PropagationError, PropagationModel};
 use crate::types::{DepartureState, MeanElements, QuasiNonsingularROE};
 
-use super::coast::{distance_3d_km, distance_rc_km, Coast};
+use super::coast::{distance_3d_km, distance_rc_km, Path};
 use super::config::SafetyConfig;
 use super::distance_search::find_minimum_distance;
 use super::rc_ellipse::min_rc_separation;
@@ -335,14 +335,18 @@ pub fn analyze_coast_safety(
     duration_s: f64,
     propagator: &PropagationModel,
 ) -> Result<SafetyMetrics, SafetyError> {
-    let coast = Coast { departure: *departure, duration_s, propagator };
-    let scan = coast.scan()?;
+    analyze_path_safety(&Path::coast(*departure, duration_s, propagator))
+}
+
+/// See [`analyze_coast_safety`]. Follows the path through its burns.
+fn analyze_path_safety(path: &Path<'_>) -> Result<SafetyMetrics, SafetyError> {
+    let scan = path.scan()?;
     let passive = worst_passive_safety(scan.iter().map(|(_, state)| state))?;
     let in_3d =
-        find_minimum_distance(&scan, |t| coast.state_at(t), |s| Ok(distance_3d_km(s)))?
+        find_minimum_distance(&scan, |t| path.state_at(t), |s| Ok(distance_3d_km(s)))?
             .ok_or(SafetyError::EmptyTrajectory)?;
     let in_rc =
-        find_minimum_distance(&scan, |t| coast.state_at(t), |s| Ok(distance_rc_km(s)))?
+        find_minimum_distance(&scan, |t| path.state_at(t), |s| Ok(distance_rc_km(s)))?
             .ok_or(SafetyError::EmptyTrajectory)?;
 
     Ok(SafetyMetrics {
@@ -378,7 +382,7 @@ pub fn analyze_mission_safety(
     let mut worst: Option<SafetyMetrics> = None;
     let mut leg_start_s = 0.0;
     for (leg_index, leg) in legs.iter().enumerate() {
-        let mut on_leg = analyze_coast_safety(&leg.coast_departure(), leg.tof_s, propagator)?;
+        let mut on_leg = analyze_path_safety(&Path::of_leg(leg, propagator))?;
         on_leg.operational.min_rc_leg_index = leg_index;
         on_leg.operational.min_3d_leg_index = leg_index;
         on_leg.operational.min_rc_elapsed_s += leg_start_s;

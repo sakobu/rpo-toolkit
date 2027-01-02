@@ -1,5 +1,6 @@
 //! Post-plan trajectory queries: exact state evaluation and resampling.
 
+use crate::mission::coast::Path;
 use crate::mission::types::{ManeuverLeg, WaypointMission};
 use crate::propagation::propagator::{PropagatedState, PropagationError, PropagationModel};
 
@@ -7,8 +8,8 @@ use crate::propagation::propagator::{PropagatedState, PropagationError, Propagat
 ///
 /// Re-evaluates the closed-form propagation model at the exact query time,
 /// avoiding discretization error from sampled trajectory lookup. Uses the
-/// explicit initial conditions (`post_departure_roe`, `departure_chief_mean`,
-/// `departure_maneuver.epoch`) stored on each leg.
+/// explicit initial conditions stored on each leg
+/// ([`ManeuverLeg::segments`]).
 ///
 /// Returns `Ok(None)` exclusively when `elapsed_s` is out of bounds (negative
 /// or past the mission end).
@@ -58,7 +59,8 @@ pub(super) fn get_state_on_legs(
 ///
 /// Same closed-form evaluation as [`get_mission_state_at_time`], for callers
 /// that already know the leg. At a boundary between two legs this keeps the
-/// velocity on the side of the burn the caller asks for.
+/// velocity on the side of the burn the caller asks for. At a COLA burn inside
+/// the leg the state is the one after the burn.
 ///
 /// # Invariants
 /// - `leg_elapsed_s` must be finite, and within `[0, leg.tof_s]` to be on the leg
@@ -76,12 +78,7 @@ pub fn get_leg_state_at_time(
     leg_elapsed_s: f64,
     propagator: &PropagationModel,
 ) -> Result<PropagatedState, PropagationError> {
-    propagator.propagate(
-        &leg.post_departure_roe,
-        &leg.departure_chief_mean,
-        leg.departure_maneuver.epoch,
-        leg_elapsed_s,
-    )
+    Path::of_leg(leg, propagator).state_at(leg_elapsed_s)
 }
 
 /// Resample a leg's trajectory at a specified number of steps using exact propagation.
@@ -92,7 +89,8 @@ pub fn get_leg_state_at_time(
 /// stored `trajectory` vector.
 ///
 /// `n_steps` intervals produces `n_steps + 1` states, including both the
-/// t=0 and t=tof endpoints.
+/// t=0 and t=tof endpoints. A leg with a COLA gets up to two more, so that both
+/// of its burns are among them.
 ///
 /// # Invariants
 /// - `n_steps > 0`
@@ -110,13 +108,7 @@ pub fn resample_leg_trajectory(
     n_steps: usize,
     propagator: &PropagationModel,
 ) -> Result<Vec<PropagatedState>, PropagationError> {
-    propagator.propagate_with_steps(
-        &leg.post_departure_roe,
-        &leg.departure_chief_mean,
-        leg.departure_maneuver.epoch,
-        leg.tof_s,
-        n_steps,
-    )
+    Path::of_leg(leg, propagator).sample(n_steps)
 }
 
 #[cfg(test)]
@@ -165,6 +157,7 @@ mod tests {
             position_ric_km: Vector3::new(0.0, 5.0, 0.0),
             velocity_ric_km_s: Some(Vector3::zeros()),
             tof_s: Some(period),
+            cola: None,
         }];
 
         let mission =
@@ -202,6 +195,7 @@ mod tests {
             position_ric_km: Vector3::new(0.0, 5.0, 0.0),
             velocity_ric_km_s: Some(Vector3::zeros()),
             tof_s: Some(period),
+            cola: None,
         }];
 
         let mission =
@@ -241,11 +235,13 @@ mod tests {
                 position_ric_km: Vector3::new(0.0, 5.0, 0.0),
                 velocity_ric_km_s: Some(Vector3::zeros()),
                 tof_s: Some(tof),
+                cola: None,
             },
             Waypoint {
                 position_ric_km: Vector3::new(2.0, 3.0, 0.0),
                 velocity_ric_km_s: Some(Vector3::zeros()),
                 tof_s: Some(tof),
+                cola: None,
             },
         ];
 
@@ -280,6 +276,7 @@ mod tests {
             position_ric_km: Vector3::new(0.0, 5.0, 0.0),
             velocity_ric_km_s: Some(Vector3::zeros()),
             tof_s: Some(period),
+            cola: None,
         }];
 
         let mission =
@@ -311,6 +308,7 @@ mod tests {
             position_ric_km: Vector3::new(0.0, 5.0, 0.0),
             velocity_ric_km_s: Some(Vector3::zeros()),
             tof_s: Some(period),
+            cola: None,
         }];
 
         let mission =
@@ -341,11 +339,13 @@ mod tests {
                 position_ric_km: Vector3::new(0.0, 5.0, 0.0),
                 velocity_ric_km_s: Some(Vector3::zeros()),
                 tof_s: Some(tof),
+                cola: None,
             },
             Waypoint {
                 position_ric_km: Vector3::new(2.0, 3.0, 0.0),
                 velocity_ric_km_s: Some(Vector3::zeros()),
                 tof_s: Some(tof),
+                cola: None,
             },
         ];
 

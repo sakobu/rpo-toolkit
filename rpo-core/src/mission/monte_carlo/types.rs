@@ -235,7 +235,8 @@ pub struct DispersionConfig {
     /// Offset of the true deputy state from the plan at mission start.
     pub state: Option<StateDispersion>,
     /// Error of the state that closed-loop re-planning starts from, drawn anew at
-    /// mission start and at each waypoint. `None` means perfect navigation.
+    /// mission start, at each waypoint and before the rejoin burn of a COLA. `None`
+    /// means perfect navigation.
     /// Not used open loop.
     #[serde(default)]
     pub navigation: Option<StateDispersion>,
@@ -304,14 +305,15 @@ pub enum MonteCarloMode {
     /// Fly the nominal burns with execution errors, without corrections.
     #[default]
     OpenLoop,
-    /// Re-plan at mission start and at every waypoint.
+    /// Re-plan at mission start, at every waypoint and before the rejoin burn of a COLA.
     ///
     /// Each time the deputy gets its state with a new navigation error
     /// ([`DispersionConfig::navigation`]) and computes from it the arrival burn
     /// and the burn to the next waypoint. Waypoints, flight times and the
     /// planning model stay those of the nominal plan, and there are no
-    /// corrections between waypoints. If a re-plan finds no burn, the nominal
-    /// departure burn of that leg is flown and the sample counts as not converged.
+    /// corrections between waypoints except at the rejoin burn of a COLA. If a
+    /// re-plan finds no burn, the planned burns are flown instead (for a leg, its
+    /// departure burn and its COLA) and the sample counts as not converged.
     ClosedLoop,
 }
 

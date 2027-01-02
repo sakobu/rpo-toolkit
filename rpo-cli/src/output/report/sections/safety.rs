@@ -6,7 +6,7 @@ use rpo_core::mission::{
     assess_safety, RcContext, SafetyAssessment, SafetyConfig, SafetyMetrics, ValidationReport,
 };
 
-use rpo_core::pipeline::{SafetyCheck, SafetyCheckFailure};
+use rpo_core::pipeline::SafetyCheckFailure;
 
 use crate::output::fmt::{fmt_m, fmt_ric_position, oxford_join, KM_TO_M};
 use crate::output::thresholds::{insight as insight_thresh, safety as safety_thresh};
@@ -30,12 +30,6 @@ pub(crate) fn write_failed_checks_section(out: &mut String, failures: &[SafetyCh
             safety_check_label(failure.check),
             failure.leg_index + 1,
             failure.error_message,
-        );
-    }
-    if failures.iter().any(|f| f.check == SafetyCheck::ClosestApproach) {
-        let _ = writeln!(
-            out,
-            "\nAvoidance needs the closest approaches, so avoidance burns were not checked either.",
         );
     }
     let _ = writeln!(out);
@@ -300,110 +294,22 @@ pub(crate) fn write_safety_comparison(
     let sc = config.safety.unwrap_or_default();
     let v = SafetyComparisonValues::from_report(report);
 
-    // Prefer pre-COLA numerical safety as the analytical comparison baseline —
-    // analytical propagation does not model COLA burns, so pre-COLA is the
-    // apples-to-apples pair. When no COLA burn was applied, fall back to the
-    // single numerical baseline. Mirrors `validation_insights` in insights.rs
-    // so the rendered markdown and the insight list agree on both the delta
-    // percentage and the "Nyx" label.
-    let (cmp_3d, cmp_ei, annotation_mode) = match &report.pre_cola_numerical_safety {
-        Some(pre) => (
-            pre.operational.min_distance_3d_km,
-            pre.passive.min_ei_separation_km,
-            SafetyAnnotationMode::PreCola,
-        ),
-        None => (v.num_3d_km, v.num_ei_km, SafetyAnnotationMode::Standard),
-    };
+    let noncons_3d = analytical_overestimate(v.ana_3d_km, v.num_3d_km).is_some();
+    let noncons_ei = analytical_overestimate(v.ana_ei_km, v.num_ei_km).is_some();
 
-    let noncons_3d = analytical_overestimate(v.ana_3d_km, cmp_3d).is_some();
-    let noncons_ei = analytical_overestimate(v.ana_ei_km, cmp_ei).is_some();
-
-    if let Some(pre_cola) = &report.pre_cola_numerical_safety {
-        write_safety_comparison_with_cola(out, &v, pre_cola, &sc, noncons_3d, noncons_ei);
-    } else {
-        write_safety_comparison_without_cola(out, &v, &sc, noncons_3d, noncons_ei);
-    }
+    write_safety_comparison_table(out, &v, &sc, noncons_3d, noncons_ei);
 
     write_safety_annotations(out, &SafetyAnnotationCtx {
         noncons_ei,
         ana_3d_km: v.ana_3d_km,
-        num_3d_km: cmp_3d,
+        num_3d_km: v.num_3d_km,
         config: &sc,
-        mode: annotation_mode,
     });
 }
 
-/// 3-column safety comparison table (analytical / pre-COLA / post-COLA).
-fn write_safety_comparison_with_cola(
-    out: &mut String,
-    v: &SafetyComparisonValues,
-    pre_cola: &rpo_core::mission::SafetyMetrics,
-    sc: &rpo_core::mission::SafetyConfig,
-    noncons_3d: bool,
-    noncons_ei: bool,
-) {
-    let _ = writeln!(
-        out,
-        "### Safety Comparison (Analytical vs Numerical + COLA)\n",
-    );
-    let _ = writeln!(
-        out,
-        "> Numerical columns: pre-COLA is the baseline Nyx trajectory without COLA impulses;\n\
-         > post-COLA reflects the trajectory with COLA burns injected.\n",
-    );
-    let _ = writeln!(
-        out,
-        "| Metric | Analytical | Numerical (pre-COLA) | Numerical (post-COLA) | Threshold |",
-    );
-    let _ = writeln!(out, "| --- | --- | --- | --- | --- |");
-
-    let pre_rc = pre_cola.operational.min_rc_separation_km;
-    let pre_3d = pre_cola.operational.min_distance_3d_km;
-    let pre_ei = pre_cola.passive.min_ei_separation_km;
-
-    let _ = writeln!(
-        out,
-        "| Min R/C-plane distance (m) | {:.1} | {:.1} | {:.1} | \u{2014} |",
-        v.ana_rc_km * KM_TO_M, pre_rc * KM_TO_M, v.num_rc_km * KM_TO_M,
-    );
-    let _ = writeln!(
-        out,
-        "| 3D distance (m) | {:.1} | {:.1} | {:.1} | {:.0}{} |",
-        v.ana_3d_km * KM_TO_M, pre_3d * KM_TO_M, v.num_3d_km * KM_TO_M,
-        sc.min_distance_3d_km * KM_TO_M, if noncons_3d { " \\*" } else { "" },
-    );
-    let _ = writeln!(
-        out,
-        "| e/i separation (m) | {:.1} | {:.1} | {:.1} | {:.0}{} |",
-        v.ana_ei_km * KM_TO_M, pre_ei * KM_TO_M, v.num_ei_km * KM_TO_M,
-        sc.min_ei_separation_km * KM_TO_M, if noncons_ei { " \\*" } else { "" },
-    );
-    let _ = writeln!(out);
-
-    // Explanatory footnote: pre-COLA and post-COLA 3D distances are
-    // identical whenever the primary POCA occurs before the COLA burn
-    // fires. Up to the burn epoch the two trajectories are identical, so
-    // the overall minimum is unchanged. Without this note, a reader
-    // comparing the pre-COLA column (70.8 m) against the post-burn POCA
-    // in the COLA Burns table (e.g. 121.9 m) thinks the report is
-    // internally inconsistent.
-    let pre_post_equal =
-        (pre_3d - v.num_3d_km).abs() * KM_TO_M < safety_thresh::POCA_PRE_POST_EQUAL_TOL_M;
-    if pre_post_equal {
-        let _ = writeln!(
-            out,
-            "> Numerical pre-COLA and post-COLA min 3D are identical because the primary POCA \
-             occurs before the COLA burn fires \u{2014} up to the burn epoch the two \
-             trajectories are identical, so the overall minimum is unchanged. The COLA burn \
-             targets a later conjunction; its post-burn effectiveness is reported separately \
-             in \"COLA Burns Injected into Nyx Propagation\" below.\n",
-        );
-    }
-}
-
-/// 2-column safety comparison table (analytical / numerical), used when no
-/// COLA burn was injected.
-fn write_safety_comparison_without_cola(
+/// Safety comparison table (analytical / numerical). Both columns describe the
+/// plan with the COLAs it contains.
+fn write_safety_comparison_table(
     out: &mut String,
     v: &SafetyComparisonValues,
     sc: &rpo_core::mission::SafetyConfig,
@@ -434,16 +340,6 @@ fn write_safety_comparison_without_cola(
     let _ = writeln!(out);
 }
 
-/// Whether safety annotations reference a COLA trajectory.
-enum SafetyAnnotationMode {
-    /// No COLA burns — Nyx label is just "Nyx".
-    Standard,
-    /// COLA burns injected — analytical comparison uses the pre-COLA baseline
-    /// (apples-to-apples, since analytical propagation does not model COLA).
-    /// Nyx label includes "pre-COLA".
-    PreCola,
-}
-
 /// Context for writing non-conservative footnotes and 3D overestimation
 /// annotations. `noncons_3d` is intentionally omitted — the annotation
 /// function recomputes `analytical_overestimate(ana_3d_km, num_3d_km)`
@@ -453,7 +349,6 @@ struct SafetyAnnotationCtx<'a> {
     ana_3d_km: f64,
     num_3d_km: f64,
     config: &'a rpo_core::mission::SafetyConfig,
-    mode: SafetyAnnotationMode,
 }
 
 /// Write the Safety Comparison annotation beneath the table.
@@ -486,10 +381,6 @@ fn write_safety_annotations(out: &mut String, ctx: &SafetyAnnotationCtx<'_>) {
     match (overestimate.as_ref(), ctx.noncons_ei) {
         (Some(ovr), _) => {
             let thr_ratio = margin_ratio(ctx.num_3d_km, ctx.config.min_distance_3d_km);
-            let nyx_label = match ctx.mode {
-                SafetyAnnotationMode::PreCola => "Nyx pre-COLA trajectory",
-                SafetyAnnotationMode::Standard => "Nyx",
-            };
             // Margin-reduction clause only fires when analytical passed the
             // keep-out — otherwise "reduction" is meaningless.
             let reduction_clause = if ana_margin_m > 0.0 {
@@ -506,7 +397,7 @@ fn write_safety_annotations(out: &mut String, ctx: &SafetyAnnotationCtx<'_>) {
             let _ = writeln!(
                 out,
                 "\n\\* Analytical overestimates min 3D distance: {ana_3d_m:.0} m analytical vs \
-                 {num_3d_m:.0} m {nyx_label} (+{:.0} m, ~{:.1}\u{00d7}).{reduction_clause} \
+                 {num_3d_m:.0} m Nyx (+{:.0} m, ~{:.1}\u{00d7}).{reduction_clause} \
                  The Nyx value governs for operations \u{2014} it sits {nyx_margin_m:.0} m \
                  above the {threshold_m:.0} m keep-out ({thr_ratio:.1}\u{00d7} threshold).\n",
                 ovr.delta_m,

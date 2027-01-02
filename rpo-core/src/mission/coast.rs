@@ -1,56 +1,165 @@
-//! A coast between two maneuvers as a continuous path.
+//! The planned motion of the deputy as a continuous path.
 //!
-//! Distances along a coast are searched on the closed-form propagation model,
+//! Distances along the path are searched on the closed-form propagation model,
 //! not read at trajectory samples, so they do not depend on any sampling. Safety
 //! metrics, closest approaches and collision avoidance all use this path.
 
 use num_traits::ToPrimitive;
 
 use crate::mission::distance_search::{find_distance_minima, DistanceMinimum, MAX_SCAN_ARC_RAD};
+use crate::mission::types::{LegSegment, ManeuverLeg};
 use crate::propagation::propagator::{PropagatedState, PropagationError, PropagationModel};
 use crate::types::{DepartureState, MeanElements};
 
-/// A coast without maneuvers, starting at `departure`.
-pub(crate) struct Coast<'a> {
-    /// State at the start of the coast, after any burn there.
-    pub(crate) departure: DepartureState,
-    /// Length of the coast (s), not negative.
-    pub(crate) duration_s: f64,
-    /// Model that defines the path.
-    pub(crate) propagator: &'a PropagationModel,
+/// One coast without maneuvers.
+#[derive(Clone, Copy)]
+struct Arc {
+    /// State at the start of the arc, after any burn there.
+    departure: DepartureState,
+    /// Time from the start of the path (s).
+    start_s: f64,
+    /// Length of the arc (s), not negative.
+    duration_s: f64,
 }
 
-impl Coast<'_> {
-    /// State at a time from the start of the coast (s).
+/// The path of the deputy between two points in time: one coast, or several with
+/// a burn between them.
+///
+/// The position is continuous. The velocity jumps at the burns.
+pub(crate) struct Path<'a> {
+    first: Arc,
+    /// Each starts where the one before it ends.
+    later: Vec<Arc>,
+    /// Model that defines the path.
+    propagator: &'a PropagationModel,
+}
+
+impl<'a> Path<'a> {
+    /// A coast without maneuvers.
+    pub(crate) fn coast(
+        departure: DepartureState,
+        duration_s: f64,
+        propagator: &'a PropagationModel,
+    ) -> Self {
+        Self {
+            first: Arc { departure, start_s: 0.0, duration_s },
+            later: Vec::new(),
+            propagator,
+        }
+    }
+
+    /// The path of a planned leg, through its COLA burns if it has any.
+    pub(crate) fn of_leg(leg: &ManeuverLeg, propagator: &'a PropagationModel) -> Self {
+        let arc = |segment: &LegSegment| Arc {
+            departure: segment.coast,
+            start_s: segment.start_s,
+            duration_s: segment.duration_s,
+        };
+        Self {
+            first: arc(&leg.departure_segment()),
+            later: leg
+                .cola
+                .iter()
+                .flat_map(|cola| [arc(&cola.avoidance), arc(&cola.rejoin)])
+                .collect(),
+            propagator,
+        }
+    }
+
+    /// Model that defines the path.
+    pub(crate) fn propagator(&self) -> &'a PropagationModel {
+        self.propagator
+    }
+
+    fn arcs(&self) -> impl DoubleEndedIterator<Item = &Arc> {
+        std::iter::once(&self.first).chain(&self.later)
+    }
+
+    /// State at a time from the start of the path (s). At a burn this is the
+    /// state after it.
     pub(crate) fn state_at(&self, elapsed_s: f64) -> Result<PropagatedState, PropagationError> {
-        self.propagator.propagate(
-            &self.departure.roe,
-            &self.departure.chief,
-            self.departure.epoch,
-            elapsed_s,
-        )
+        let arc = self
+            .later
+            .iter()
+            .rfind(|arc| arc.start_s <= elapsed_s)
+            .unwrap_or(&self.first);
+        let state = self.propagator.propagate(
+            &arc.departure.roe,
+            &arc.departure.chief,
+            arc.departure.epoch,
+            elapsed_s - arc.start_s,
+        )?;
+        Ok(PropagatedState { elapsed_s, ..state })
     }
 
     /// States close enough together to search the path between them, both ends
-    /// included, with their times from the start of the coast (s).
+    /// included, with their times from the start of the path (s).
     pub(crate) fn scan(&self) -> Result<Vec<(f64, PropagatedState)>, PropagationError> {
-        let states = self.propagator.propagate_with_steps(
-            &self.departure.roe,
-            &self.departure.chief,
-            self.departure.epoch,
-            self.duration_s,
+        let states = self.sample_arcs(|arc| {
             // u32 -> usize: always safe (usize >= 32 bits)
-            scan_steps(&self.departure.chief, self.duration_s, MAX_SCAN_ARC_RAD)? as usize,
-        )?;
+            Ok(scan_steps(&arc.departure.chief, arc.duration_s, MAX_SCAN_ARC_RAD)? as usize)
+        })?;
         Ok(states.into_iter().map(|state| (state.elapsed_s, state)).collect())
     }
 
-    /// Every local minimum of the 3D distance over the coast, in time order. The
+    /// States at most `1 / n_steps` of the path apart, both ends and every burn
+    /// included. One coast gives exactly `n_steps + 1` states, and each burn adds
+    /// at most one more.
+    pub(crate) fn sample(&self, n_steps: usize) -> Result<Vec<PropagatedState>, PropagationError> {
+        if self.later.is_empty() {
+            return self.sample_arcs(|_| Ok(n_steps));
+        }
+        let steps =
+            u32::try_from(n_steps).map_err(|_| PropagationError::StepCountOverflow { n_steps })?;
+        if steps == 0 {
+            return Err(PropagationError::ZeroSteps);
+        }
+        let total_s: f64 = self.arcs().map(|arc| arc.duration_s).sum();
+        self.sample_arcs(|arc| {
+            (f64::from(steps) * arc.duration_s / total_s)
+                .ceil()
+                .max(1.0)
+                .to_usize()
+                .ok_or(PropagationError::CoastTooLong { duration_s: arc.duration_s })
+        })
+    }
+
+    /// Evenly spaced states on each arc. Where two arcs meet only the state after
+    /// the burn is kept, so the times increase strictly.
+    fn sample_arcs(
+        &self,
+        steps_on: impl Fn(&Arc) -> Result<usize, PropagationError>,
+    ) -> Result<Vec<PropagatedState>, PropagationError> {
+        let mut states: Vec<PropagatedState> = Vec::new();
+        for arc in self.arcs() {
+            states.pop();
+            let on_arc = self.propagator.propagate_with_steps(
+                &arc.departure.roe,
+                &arc.departure.chief,
+                arc.departure.epoch,
+                arc.duration_s,
+                steps_on(arc)?,
+            )?;
+            states.extend(on_arc.into_iter().map(|state| PropagatedState {
+                elapsed_s: arc.start_s + state.elapsed_s,
+                ..state
+            }));
+        }
+        Ok(states)
+    }
+
+    /// Every local minimum of the 3D distance over the path, in time order. The
     /// ends count where the distance grows away from them.
     pub(crate) fn distance_minima(
         &self,
     ) -> Result<Vec<DistanceMinimum<PropagatedState>>, PropagationError> {
         find_distance_minima(&self.scan()?, |t| self.state_at(t), |s| Ok(distance_3d_km(s)))
+    }
+
+    /// Smallest 3D distance over the path (km).
+    pub(crate) fn min_distance_km(&self) -> Result<f64, PropagationError> {
+        let minima = self.distance_minima()?;
+        Ok(minima.iter().map(|m| m.distance_km).fold(f64::INFINITY, f64::min))
     }
 }
 
