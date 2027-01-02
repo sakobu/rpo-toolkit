@@ -29,6 +29,7 @@ import {
   startFromProximity,
   startFromTransfer,
 } from '@/domain/missionPlan';
+import { nextTofEdit, plannedTofsS, type TofEdit } from '@/domain/tofEdit';
 import {
   type ColaSettings,
   DEFAULT_COLA_SETTINGS,
@@ -136,6 +137,8 @@ type WaypointSlice = {
   // Derived from the waypoints, thresholds, COLA settings, dynamics and mission start by the
   // subscription at the bottom of this file. Never set directly.
   missionPlan: MissionPlan;
+  /// The last edit of the plan, with the TOFs from before it.
+  tofEdit: TofEdit | null;
   addWaypoint: (positionRicKm: WaypointDraft['position_ric_km']) => void;
   selectWaypoint: (id: number | null) => void;
   updateWaypoint: (id: number, patch: WaypointPatch) => void;
@@ -436,6 +439,7 @@ const createWaypointSlice: StateCreator<
   safetyConfig: DEFAULT_SAFETY_CONFIG,
   colaSettings: DEFAULT_COLA_SETTINGS,
   missionPlan: IDLE_PLAN,
+  tofEdit: null,
   addWaypoint: (positionRicKm) =>
     set(
       (s) => {
@@ -637,11 +641,27 @@ usePlanner.subscribe(
       s.phases.xfr.state,
       selectActiveDragRates(s),
     ] as const,
-  () =>
+  (
+    [waypoints, , , transfer, classification, transferPhase],
+    [waypointsBefore, , , ...startBefore],
+  ) => {
+    const state = usePlanner.getState();
+    const legsBefore = selectMissionSlot(state)?.mission.legs ?? [];
+    // With another start it is another plan, not an edit of this one.
+    const sameStart = shallow([transfer, classification, transferPhase], startBefore.slice(0, 3));
+    const tofEdit = sameStart
+      ? nextTofEdit(
+          state.tofEdit,
+          waypointsBefore,
+          waypoints,
+          plannedTofsS(waypointsBefore, legsBefore),
+        )
+      : null;
     usePlanner.setState(
-      { missionPlan: deriveMissionPlan(usePlanner.getState()) },
+      { missionPlan: deriveMissionPlan(state), tofEdit },
       false,
       'deriveMissionPlan',
-    ),
+    );
+  },
   { equalityFn: shallow },
 );

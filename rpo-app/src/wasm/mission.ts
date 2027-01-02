@@ -38,8 +38,9 @@ export type PlanMissionResult = {
 
 /**
  * Target every waypoint leg, then run the closest-approach, free-drift and
- * COLA analysis on the result. Both calls are analytical and take a few
- * milliseconds, so this is safe to run on every edit.
+ * COLA analysis on the result. Both calls are analytical. A few waypoints take
+ * some milliseconds with given TOFs and about 0.1 s with auto TOFs, so this can run
+ * on every edit.
  */
 export function planMission({
   departure,

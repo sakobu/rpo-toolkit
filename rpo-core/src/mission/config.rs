@@ -83,9 +83,11 @@ pub struct TofOptConfig {
     pub min_periods: f64,
     /// Maximum TOF as fraction of orbital period (default: 3.0)
     pub max_periods: f64,
-    /// Number of initial TOF samples for multi-start (default: 5)
-    pub num_starts: u32,
-    /// Golden section convergence tolerance in seconds (default: 1.0)
+    /// TOF samples per orbital period in the first search (default: 24)
+    pub steps_per_period: u32,
+    /// Number of different plans of the first search to refine (default: 40)
+    pub num_candidates: u32,
+    /// Time step at which the refinement stops in seconds (default: 1.0)
     pub tol_s: f64,
 }
 
@@ -94,7 +96,8 @@ impl Default for TofOptConfig {
         Self {
             min_periods: 0.5,
             max_periods: 3.0,
-            num_starts: 5,
+            steps_per_period: 24,
+            num_candidates: 40,
             tol_s: 1.0,
         }
     }

@@ -1,5 +1,6 @@
 //! Mission-level orchestration: classification, Lambert transfers, targeting, safety, and validation.
 
+mod arrival_times;
 pub mod avoidance;
 pub mod burns;
 pub mod closest_approach;
@@ -52,7 +53,7 @@ pub use safety::{
     assess_safety, compute_ei_separation,
     EiSeparation, RcContext, SafetyAssessment, SafetyError,
 };
-pub use targeting::{optimize_tof, solve_leg, ArrivalVelocityStrategy};
+pub use targeting::{solve_leg, ArrivalVelocityStrategy};
 pub use types::{
     ColaEffectivenessEntry, EclipseIntervalComparison, EclipseValidation, EclipseValidationPoint,
     LegCola, LegSegment, LegValidationSummary, Maneuver, ManeuverLeg, MissionPhase, MissionPlan, OperationalSafety,

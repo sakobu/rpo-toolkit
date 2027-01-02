@@ -131,7 +131,7 @@
         },
         "tof_s": {
           "type": ["number", "null"],
-          "description": "Time-of-flight hint in seconds. If omitted, the solver optimizes TOF via golden-section search.",
+          "description": "Time of flight in seconds. If omitted, the planner chooses it, together with every other omitted one, to minimize the total delta-v of the mission.",
           "exclusiveMinimum": 0
         },
         "label": {
@@ -284,7 +284,8 @@
           "default": {
             "min_periods": 0.5,
             "max_periods": 3.0,
-            "num_starts": 5,
+            "steps_per_period": 24,
+            "num_candidates": 40,
             "tol_s": 1.0
           }
         },
@@ -331,8 +332,8 @@
     },
     "TofOptConfig": {
       "type": "object",
-      "description": "Time-of-flight optimization via golden-section search. If this block is given, all fields are required.",
-      "required": ["min_periods", "max_periods", "num_starts", "tol_s"],
+      "description": "Time-of-flight optimization. All waypoints without tof_s are chosen together, to minimize the total delta-v of the mission. If this block is given, all fields are required.",
+      "required": ["min_periods", "max_periods", "steps_per_period", "num_candidates", "tol_s"],
       "properties": {
         "min_periods": {
           "type": "number",
@@ -344,15 +345,21 @@
           "description": "Maximum TOF as fraction of the chief orbital period.",
           "exclusiveMinimum": 0
         },
-        "num_starts": {
+        "steps_per_period": {
           "type": "integer",
-          "description": "Number of initial TOF samples for multi-start optimization.",
+          "description": "TOF samples per orbital period in the first search over all free TOFs.",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "num_candidates": {
+          "type": "integer",
+          "description": "Number of different plans of the first search to refine.",
           "minimum": 1,
           "maximum": 4294967295
         },
         "tol_s": {
           "type": "number",
-          "description": "Golden-section convergence tolerance in seconds.",
+          "description": "Time step in seconds at which the refinement stops.",
           "exclusiveMinimum": 0
         }
       },

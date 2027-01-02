@@ -51,15 +51,13 @@ pub enum MissionError {
     EmptyWaypoints,
     /// TOF optimization failed to find a valid solution.
     #[error(
-        "TOF optimization failed — no valid TOF in [{min_tof:.1}, {max_tof:.1}] s ({num_starts} starts)"
+        "TOF optimization failed — no valid TOF in [{min_tof:.1}, {max_tof:.1}] s"
     )]
     TofOptimizationFailure {
         /// Minimum TOF searched (seconds)
         min_tof: f64,
         /// Maximum TOF searched (seconds)
         max_tof: f64,
-        /// Number of multi-start samples evaluated
-        num_starts: u32,
     },
     /// Replan index is out of bounds for the waypoint list.
     #[error("replan index {index} out of bounds for {num_waypoints} waypoints")]
